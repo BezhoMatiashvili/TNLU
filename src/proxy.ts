@@ -1,0 +1,48 @@
+import { NextRequest, NextResponse } from "next/server";
+import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth/session";
+
+// /chat, /chat-widget.js and /api/chat are the public-facing chat widget — visitors
+// hitting these have no admin session (they aren't logged into the dashboard), so
+// they must bypass the cookie check below entirely, unlike every other route here.
+const PUBLIC_PATHS = ["/login", "/chat", "/chat-widget.js", "/api/chat"];
+
+export async function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+
+  if (
+    PUBLIC_PATHS.some((path) => pathname === path) ||
+    pathname.startsWith("/api/auth/")
+  ) {
+    return NextResponse.next();
+  }
+
+  // The MCP server has no browser session — it authenticates to /api/ads/*
+  // with the shared INTERNAL_API_TOKEN header instead. Let it past the
+  // cookie check here; the route handler re-validates the header itself
+  // (isAuthorizedRequest), so this is not the only line of defense.
+  if (pathname.startsWith("/api/ads/")) {
+    const internalToken = process.env.INTERNAL_API_TOKEN;
+    const headerToken = request.headers.get("x-internal-api-token");
+    if (internalToken && headerToken === internalToken) {
+      return NextResponse.next();
+    }
+  }
+
+  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  const session = token ? await verifySessionToken(token) : null;
+
+  if (!session) {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const loginUrl = new URL("/login", request.url);
+    loginUrl.searchParams.set("next", pathname);
+    return NextResponse.redirect(loginUrl);
+  }
+
+  return NextResponse.next();
+}
+
+export const config = {
+  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+};

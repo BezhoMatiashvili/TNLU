@@ -1,0 +1,368 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model FbPage {
+  id             String   @id @default(uuid())
+  pageId         String   @unique
+  name           String
+  category       String?
+  website        String?
+  about          String?
+  fanCount       Int?
+  followersCount Int?
+  rawJson        Json
+  updatedAt      DateTime @updatedAt
+
+  @@map("fb_page")
+}
+
+/// Daily point-in-time snapshot of follower/fan counts.
+/// Meta's Page node exposes these as point-in-time fields, not a time series,
+/// so the trend history starts the day this app first runs — no retroactive backfill exists.
+model PageSnapshot {
+  id             String   @id @default(uuid())
+  pageId         String
+  date           DateTime @db.Date
+  fanCount       Int
+  followersCount Int
+  rawJson        Json
+  createdAt      DateTime @default(now())
+
+  @@unique([pageId, date])
+  @@map("page_snapshot")
+}
+
+/// Long format (metric name + value) so new Graph API metrics need no migration
+/// and deprecated ones simply stop arriving.
+model PageInsightDaily {
+  id      String   @id @default(uuid())
+  pageId  String
+  date    DateTime @db.Date
+  metric  String
+  period  String
+  value   Decimal
+  rawJson Json
+
+  @@unique([pageId, date, metric, period])
+  @@map("page_insight_daily")
+}
+
+model AdAccount {
+  id              String   @id @default(uuid())
+  adAccountId     String   @unique
+  businessId      String?
+  name            String
+  currency        String
+  timezoneName    String
+  accountStatus   Int
+  isDedicatedTnlu Boolean  @default(false)
+  rawJson         Json
+  updatedAt       DateTime @updatedAt
+
+  campaigns Campaign[]
+
+  @@map("ad_account")
+}
+
+/// autoMatched is recomputed every sync from a name-keyword match (see AppSetting).
+/// manualOverride is the owner's explicit call from the Campaigns page and always wins,
+/// surviving re-sync. Effective scope = COALESCE(manualOverride, autoMatched OR
+/// adAccount.isDedicatedTnlu) — computed in queries, never stored as a single flag a
+/// re-sync could clobber.
+model Campaign {
+  id             String    @id @default(uuid())
+  campaignId     String    @unique
+  adAccountId    String
+  adAccount      AdAccount @relation(fields: [adAccountId], references: [adAccountId])
+  name           String
+  status         String
+  objective      String?
+  dailyBudget    Decimal?
+  lifetimeBudget Decimal?
+  startTime      DateTime?
+  stopTime       DateTime?
+  autoMatched    Boolean   @default(false)
+  manualOverride Boolean?
+  rawJson        Json
+  updatedAt      DateTime  @updatedAt
+
+  adSets AdSet[]
+
+  @@index([adAccountId])
+  @@map("campaign")
+}
+
+model AdSet {
+  id            String   @id @default(uuid())
+  adsetId       String   @unique
+  campaignId    String
+  campaign      Campaign @relation(fields: [campaignId], references: [campaignId])
+  name          String
+  status        String
+  dailyBudget   Decimal?
+  targetingJson Json?
+  rawJson       Json
+  updatedAt     DateTime @updatedAt
+
+  ads Ad[]
+
+  @@index([campaignId])
+  @@map("ad_set")
+}
+
+model Ad {
+  id         String   @id @default(uuid())
+  adId       String   @unique
+  adsetId    String
+  adSet      AdSet    @relation(fields: [adsetId], references: [adsetId])
+  campaignId String
+  name       String
+  status     String
+  creativeId String?
+  postId     String?
+  rawJson    Json
+  updatedAt  DateTime @updatedAt
+
+  insights AdInsightDaily[]
+
+  @@index([adsetId])
+  @@map("ad")
+}
+
+/// The actual Facebook Page post an ad's creative promotes (postId is
+/// effective_object_story_id, "{page_id}_{post_id}") — fetched with the Page
+/// access token, so only posts on Pages this app manages (TNLU Security) can
+/// be fetched; ads referencing other Pages' posts (a shared ad account can
+/// mix other businesses' campaigns) simply have no Post row.
+model Post {
+  id           String    @id @default(uuid())
+  postId       String    @unique
+  pageId       String
+  message      String?
+  createdTime  DateTime?
+  permalinkUrl String?
+  statusType   String?
+  rawJson      Json
+  updatedAt    DateTime  @updatedAt
+
+  @@map("post")
+}
+
+/// Meta restates attribution up to ~28 days back, so every sync re-fetches and
+/// UPSERTs the trailing 30-day window on (adId, date) — never append-only.
+model AdInsightDaily {
+  id          String   @id @default(uuid())
+  adId        String
+  ad          Ad       @relation(fields: [adId], references: [adId])
+  adsetId     String
+  campaignId  String
+  adAccountId String
+  date        DateTime @db.Date
+  impressions Int      @default(0)
+  clicks      Int      @default(0)
+  spend       Decimal  @default(0)
+  reach       Int?
+  cpc         Decimal?
+  cpm         Decimal?
+  ctr         Decimal?
+  actionsJson Json?
+  leadsCount  Int?
+  costPerLead Decimal?
+  rawJson     Json
+
+  @@unique([adId, date])
+  @@index([date])
+  @@map("ad_insight_daily")
+}
+
+/// hasContactInfo is common to be false — Leads Center submissions frequently
+/// carry only a name. Rows are never deleted; this table is the permanent archive.
+model Lead {
+  id             String   @id @default(uuid())
+  leadId         String   @unique
+  pageId         String
+  formId         String
+  formName       String?
+  campaignId     String?
+  adId           String?
+  createdTime    DateTime
+  fullName       String?
+  email          String?
+  phone          String?
+  hasContactInfo Boolean
+  rawFieldData   Json
+  status         String   @default("new")
+  notes          String?
+  rawJson        Json
+  syncedAt       DateTime @default(now())
+
+  @@index([createdTime])
+  @@map("lead")
+}
+
+model Conversation {
+  id              String   @id @default(uuid())
+  conversationId  String   @unique
+  pageId          String
+  platform        String   @default("facebook")
+  participantName String?
+  participantPsid String?
+  updatedTime     DateTime
+  unreadCount     Int      @default(0)
+  snippet         String?
+  botEnabled      Boolean  @default(false)
+  rawJson         Json
+  syncedAt        DateTime @default(now())
+
+  messages Message[]
+  analysis ConversationAnalysis?
+
+  @@index([updatedTime])
+  @@map("conversation")
+}
+
+/// senderType: 'customer' | 'page_human' | 'page_bot'
+model Message {
+  id             String       @id @default(uuid())
+  messageId      String       @unique
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [conversationId])
+  senderId       String?
+  senderName     String?
+  senderType     String
+  messageText    String?
+  createdTime    DateTime
+  rawJson        Json
+
+  @@index([conversationId, createdTime])
+  @@map("message")
+}
+
+/// A comment on a Facebook/Instagram Page post — separate Graph API surface from
+/// Messenger conversations (Comment/Message). postId is a plain string with no FK,
+/// same convention as Ad.campaignId: comments can land on posts with no matching
+/// Post row (Post only tracks posts an ad's creative promotes).
+model Comment {
+  id              String   @id @default(uuid())
+  commentId       String   @unique
+  postId          String
+  pageId          String
+  parentCommentId String?
+  authorId        String?
+  authorName      String?
+  message         String?
+  createdTime     DateTime
+  botEnabled      Boolean  @default(true)
+  rawJson         Json
+  syncedAt        DateTime @default(now())
+
+  @@index([postId])
+  @@map("comment")
+}
+
+/// Idempotency guard for the bot across every channel: insert BEFORE calling the
+/// send/reply API, only send if the insert wins the unique constraint. Prevents a
+/// duplicate poll tick (or a send that succeeds while this insert fails) from
+/// double-replying a real prospective customer. channel distinguishes the three
+/// surfaces sharing this one guard: 'messenger', 'comment', 'website'.
+model BotReplyAttempt {
+  id                  String   @id @default(uuid())
+  channel             String   @default("messenger")
+  conversationId      String?
+  commentId           String?
+  replyingToMessageId String
+  sentMessageId       String?
+  status              String
+  errorMessage        String?
+  createdAt           DateTime @default(now())
+
+  @@unique([channel, replyingToMessageId])
+  @@map("bot_reply_attempt")
+}
+
+/// Audit trail for every ads WRITE (create/pause/resume/budget change) — distinct
+/// from SyncRun, which only logs reads. Both a preview and its execution log a row.
+model WriteActionLog {
+  id               String   @id @default(uuid())
+  actor            String
+  actionType       String
+  targetType       String
+  targetId         String
+  adAccountId      String
+  requestedPayload Json
+  previousValue    Json?
+  newValue         Json?
+  metaResponse     Json?
+  status           String
+  dryRun           Boolean  @default(true)
+  confirmed        Boolean  @default(false)
+  errorMessage     String?
+  performedAt      DateTime @default(now())
+
+  @@index([performedAt])
+  @@map("write_action_log")
+}
+
+/// One row per Conversation, upserted by an offline LLM pass over the full chat
+/// transcript (scripts/analyze-conversations.ts) — never written by the sync or
+/// bot code paths. outcomeTier is the ground truth for "was this a sale", not
+/// confidence alone, because the business is cash-on-delivery: no chat message
+/// ever confirms a payment actually landed, so "confirmed_order" means the
+/// customer explicitly committed to buy and gave contact/delivery details, not
+/// that revenue was collected. rawVerdict keeps the full model output so the
+/// corpus can be re-aggregated without re-calling the LLM.
+model ConversationAnalysis {
+  id                 String    @id @default(uuid())
+  conversationId     String    @unique
+  conversation       Conversation @relation(fields: [conversationId], references: [conversationId])
+  outcomeTier        String
+  productModel       String?
+  productRaw         String?
+  priceGel           Decimal?
+  quantity           Int?
+  customerName       String?
+  customerPhone      String?
+  hasAddress         Boolean   @default(false)
+  demandSummary      String?
+  unmetNeedsJson     Json?
+  objectionsJson     Json?
+  evidenceQuote      String?
+  evidenceMessageIds Json?
+  confidence         Decimal?
+  modelUsed          String
+  rawVerdict         Json
+  analyzedAt         DateTime  @default(now())
+
+  @@index([outcomeTier])
+  @@map("conversation_analysis")
+}
+
+model SyncRun {
+  id            String    @id @default(uuid())
+  syncType      String
+  startedAt     DateTime  @default(now())
+  finishedAt    DateTime?
+  status        String    @default("running")
+  recordsSynced Int       @default(0)
+  errorMessage  String?
+  rawLog        Json?
+
+  @@index([syncType, startedAt])
+  @@map("sync_run")
+}
+
+/// Key/value config: tnlu_campaign_keywords, required_campaign_name_prefix,
+/// sync_interval_fast_minutes, sync_interval_slow_minutes, ads_write_enabled,
+/// bot_enabled_global, max_daily_budget_per_campaign, bot_system_prompt (string),
+/// bot_faqs (array of {q, a}).
+model AppSetting {
+  key   String @id
+  value Json
+
+  @@map("app_setting")
+}

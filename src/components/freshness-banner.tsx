@@ -1,0 +1,54 @@
+import { getSyncStatusByType } from "@/lib/analytics/metrics";
+import { timeAgo } from "@/lib/analytics/format";
+import { Badge } from "@/components/ui/badge";
+import { Icon } from "@/components/ui/icon";
+
+const STALE_AFTER_HOURS = 48;
+const LABELS: Record<string, string> = {
+  page: "Page",
+  ads: "Ads",
+  leads: "Leads",
+  conversations: "Conversations",
+};
+
+export async function FreshnessBanner() {
+  const statuses = await getSyncStatusByType();
+  const now = new Date();
+
+  const rows = statuses.map((s, i) => {
+    const type = ["page", "ads", "leads", "conversations"][i];
+    if (!s) return { type, state: "never" as const, run: null };
+    const hoursOld = (now.getTime() - s.startedAt.getTime()) / 3_600_000;
+    if (s.status === "error") return { type, state: "error" as const, run: s };
+    if (s.status === "running") return { type, state: "running" as const, run: s };
+    if (hoursOld > STALE_AFTER_HOURS) return { type, state: "stale" as const, run: s };
+    return { type, state: "fresh" as const, run: s };
+  });
+
+  const hasIssue = rows.some((r) => r.state === "stale" || r.state === "error" || r.state === "never");
+
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface px-4 py-2 text-xs">
+      <span className="flex items-center gap-1 font-medium text-foreground-muted">
+        <Icon name={hasIssue ? "alertCircle" : "checkCircle"} className={hasIssue ? "text-warning" : "text-success"} />
+        Data freshness
+      </span>
+      {rows.map((r) => (
+        <span key={r.type} className="flex items-center gap-1">
+          <span className="text-foreground-muted">{LABELS[r.type]}:</span>
+          {r.state === "never" && <Badge variant="neutral">never synced</Badge>}
+          {r.state === "running" && <Badge variant="accent">syncing…</Badge>}
+          {r.state === "error" && (
+            <Badge variant="critical">error · {r.run ? timeAgo(r.run.startedAt, now) : ""}</Badge>
+          )}
+          {r.state === "stale" && (
+            <Badge variant="warning">stale · {r.run ? timeAgo(r.run.startedAt, now) : ""}</Badge>
+          )}
+          {r.state === "fresh" && (
+            <Badge variant="success">{r.run ? timeAgo(r.run.startedAt, now) : ""}</Badge>
+          )}
+        </span>
+      ))}
+    </div>
+  );
+}

@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f7f8fa;
+  --surface: #ffffff;
+  --border: #e2e5ea;
+  --foreground: #14171f;
+  --foreground-muted: #5b6270;
+  --accent: #2563eb;
+  --accent-foreground: #ffffff;
+  --success: #16a34a;
+  --warning: #d97706;
+  --critical: #dc2626;
+
+  /* Categorical chart-series palette — kept separate from the status colors
+     above. Never reuse --success/--warning/--critical as a chart series;
+     they're reserved for state (sync status, lead status, etc). */
+  --chart-1: #2a78d6; /* blue    — primary series (spend) */
+  --chart-2: #eb6834; /* orange  — secondary series (leads) */
+  --chart-3: #1baf7a; /* aqua    — tertiary series (messages / CPL) */
+  --chart-4: #eda100; /* yellow  — 4th series, if ever needed */
+  --chart-5: #e87ba4; /* magenta — 5th series, if ever needed */
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-border: var(--border);
+  --color-foreground: var(--foreground);
+  --color-foreground-muted: var(--foreground-muted);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-critical: var(--critical);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0b0d10;
+    --surface: #14171c;
+    --border: #262b33;
+    --foreground: #e8eaed;
+    --foreground-muted: #9aa1ac;
+    --accent: #4f8ff7;
+    --accent-foreground: #0b0d10;
+    --success: #22c55e;
+    --warning: #f59e0b;
+    --critical: #ef4444;
+
+    --chart-1: #3987e5;
+    --chart-2: #d95926;
+    --chart-3: #199e70;
+    --chart-4: #c98500;
+    --chart-5: #d55181;
+  }
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans), Arial, Helvetica, sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

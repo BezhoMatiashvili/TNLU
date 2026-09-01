@@ -1,0 +1,41 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { cn } from "@/lib/utils";
+import { Icon, type IconName } from "@/components/ui/icon";
+
+const LINKS: { href: string; label: string; icon: IconName }[] = [
+  { href: "/", label: "Overview", icon: "home" },
+  { href: "/campaigns", label: "Campaigns", icon: "megaphone" },
+  { href: "/leads", label: "Leads", icon: "users" },
+  { href: "/conversations", label: "Conversations", icon: "message" },
+  { href: "/settings", label: "Settings", icon: "settings" },
+];
+
+export function SidebarNav() {
+  const pathname = usePathname();
+
+  return (
+    <nav className="flex flex-col gap-1">
+      {LINKS.map((link) => {
+        const active = link.href === "/" ? pathname === "/" : pathname.startsWith(link.href);
+        return (
+          <Link
+            key={link.href}
+            href={link.href}
+            className={cn(
+              "flex items-center gap-2 rounded-md border-l-2 px-3 py-2 text-sm font-medium",
+              active
+                ? "border-accent bg-accent/10 text-accent"
+                : "border-transparent text-foreground-muted hover:bg-border/40 hover:text-foreground",
+            )}
+          >
+            <Icon name={link.icon} />
+            {link.label}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
