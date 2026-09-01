@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth/session";
+import { safeCompare } from "@/lib/auth/timingSafeEqual";
 
 /**
  * Checked inside each /api/ads/* route handler itself, not only via
@@ -10,7 +11,7 @@ import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth/session";
 export async function isAuthorizedRequest(request: NextRequest): Promise<boolean> {
   const internalToken = process.env.INTERNAL_API_TOKEN;
   const headerToken = request.headers.get("x-internal-api-token");
-  if (internalToken && headerToken === internalToken) {
+  if (internalToken && headerToken && safeCompare(headerToken, internalToken)) {
     return true;
   }
 
@@ -26,5 +27,5 @@ export async function isAuthorizedRequest(request: NextRequest): Promise<boolean
 export function actorFromRequest(request: NextRequest): string {
   const internalToken = process.env.INTERNAL_API_TOKEN;
   const headerToken = request.headers.get("x-internal-api-token");
-  return internalToken && headerToken === internalToken ? "mcp-client" : "dashboard-ui";
+  return internalToken && headerToken && safeCompare(headerToken, internalToken) ? "mcp-client" : "dashboard-ui";
 }

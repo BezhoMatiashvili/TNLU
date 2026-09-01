@@ -5,19 +5,17 @@
   var scriptEl = document.currentScript;
   var apiBase = (scriptEl && scriptEl.getAttribute("data-api-base")) || "";
 
-  function getSessionId() {
-    try {
-      var existing = localStorage.getItem(STORAGE_KEY);
-      if (existing) return existing;
-      var id = (crypto.randomUUID && crypto.randomUUID()) || String(Date.now()) + Math.random();
-      localStorage.setItem(STORAGE_KEY, id);
-      return id;
-    } catch {
-      return String(Date.now()) + Math.random();
-    }
+  // The server mints sessionId (a high-entropy bearer token for this
+  // conversation) and returns it on first reply; we just persist whatever it
+  // gives us. We never invent one ourselves — a client-chosen id wouldn't be
+  // recognized as an existing conversation anyway, so it would only start a
+  // fresh one instead of resuming the visitor's actual history.
+  var sessionId = null;
+  try {
+    sessionId = localStorage.getItem(STORAGE_KEY);
+  } catch {
+    sessionId = null;
   }
-
-  var sessionId = getSessionId();
 
   var style = document.createElement("style");
   style.textContent =
@@ -82,7 +80,7 @@
     fetch(apiBase + "/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId: sessionId, message: text }),
+      body: JSON.stringify({ sessionId: sessionId || undefined, message: text }),
     })
       .then(function (res) {
         return res.json().then(function (data) {
@@ -91,6 +89,14 @@
       })
       .then(function (result) {
         if (result.ok) {
+          if (result.data.sessionId) {
+            sessionId = result.data.sessionId;
+            try {
+              localStorage.setItem(STORAGE_KEY, sessionId);
+            } catch {
+              /* localStorage unavailable — session just won't persist across page loads */
+            }
+          }
           appendMessage(result.data.reply, "bot");
         } else {
           appendMessage(result.data.error || "Something went wrong.", "bot");

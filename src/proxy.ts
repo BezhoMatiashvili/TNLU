@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth/session";
+import { safeCompare } from "@/lib/auth/timingSafeEqual";
 
 // /chat, /chat-widget.js and /api/chat are the public-facing chat widget — visitors
 // hitting these have no admin session (they aren't logged into the dashboard), so
@@ -23,7 +24,7 @@ export async function proxy(request: NextRequest) {
   if (pathname.startsWith("/api/ads/")) {
     const internalToken = process.env.INTERNAL_API_TOKEN;
     const headerToken = request.headers.get("x-internal-api-token");
-    if (internalToken && headerToken === internalToken) {
+    if (internalToken && headerToken && safeCompare(headerToken, internalToken)) {
       return NextResponse.next();
     }
   }
