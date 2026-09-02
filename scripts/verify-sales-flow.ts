@@ -18,15 +18,18 @@ import { setStockCount } from "../src/lib/sales/stock";
  */
 const BASE_URL = process.env.DASHBOARD_URL ?? "http://127.0.0.1:3000";
 const TEST_SKU = "wifi-indoor";
-const TEST_STOCK = 3;
+const TEST_STOCK = 5;
 const KEEP = process.argv.includes("--keep");
 
 const INQUIRY_TURNS = [
   "გამარჯობა, შიდა კამერა მაინტერესებს",
   "რა ღირს?",
 ];
+// Two units, on purpose: a single unit hides the failure this test exists to catch —
+// a follow-up pass that re-states a narrower basket and hands stock back one unit at a time.
 const COMMITMENT_TURN =
-  "კარგი, ვიყიდი. ჩემი სახელია ნინო ბერიძე, ტელეფონი 555123456, მისამართი თბილისი ვაჟა-ფშაველას 12";
+  "კარგი, ორი ცალი ვიყიდი. ჩემი სახელია ნინო ბერიძე, ტელეფონი 555123456, მისამართი თბილისი ვაჟა-ფშაველას 12";
+const FOLLOW_UP_TURN = "დიდი მადლობა! როდის მოიტანთ?";
 
 let passed = 0;
 let failed = 0;
@@ -163,8 +166,49 @@ async function main() {
       );
     }
 
-    // --- part 3: the ledger must reconcile for every product ---------------------
-    console.log("\n3. Ledger integrity across the whole catalog:");
+    // --- part 3: a follow-up message must not disturb the booked order -----------
+    // The commitment stays in the transcript forever, so every later message still
+    // reads as a commitment. Nothing may move a second time because of that.
+    console.log("\n3. Customer sends a follow-up message after the order:");
+    const beforeFollowUp = await prisma.product.findUniqueOrThrow({ where: { id: product.id } });
+    const orderedBefore = orders[0]
+      ? await prisma.orderItem.aggregate({ where: { orderId: orders[0].id }, _sum: { quantity: true } })
+      : null;
+
+    const followUp = await send(sessionId, FOLLOW_UP_TURN);
+    console.log(`   customer: ${FOLLOW_UP_TURN}`);
+    console.log(`   bot:      ${followUp.reply.replace(/\n/g, " ").slice(0, 160)}`);
+
+    const ordersAfter = await prisma.order.findMany({ where: { conversationId }, include: { items: true } });
+    check(
+      "still exactly one order after a follow-up",
+      ordersAfter.length === orders.length,
+      `${orders.length} -> ${ordersAfter.length}`,
+    );
+
+    const orderedAfter = ordersAfter[0]
+      ? await prisma.orderItem.aggregate({ where: { orderId: ordersAfter[0].id }, _sum: { quantity: true } })
+      : null;
+    check(
+      "order quantity unchanged by a follow-up",
+      (orderedAfter?._sum.quantity ?? 0) === (orderedBefore?._sum.quantity ?? 0),
+      `${orderedBefore?._sum.quantity ?? 0} -> ${orderedAfter?._sum.quantity ?? 0} unit(s)`,
+    );
+
+    const afterFollowUp = await prisma.product.findUniqueOrThrow({ where: { id: product.id } });
+    check(
+      "stock unchanged by a follow-up",
+      afterFollowUp.stockQty === beforeFollowUp.stockQty,
+      `${beforeFollowUp.stockQty} -> ${afterFollowUp.stockQty}`,
+    );
+
+    const restores = await prisma.stockMovement.count({
+      where: { refType: "order", refId: ordersAfter[0]?.id, reason: "cancel_restore" },
+    });
+    check("no stock silently handed back", restores === 0, `${restores} cancel_restore movement(s)`);
+
+    // --- part 4: the ledger must reconcile for every product ---------------------
+    console.log("\n4. Ledger integrity across the whole catalog:");
     const allProducts = await prisma.product.findMany();
     const sums = await prisma.stockMovement.groupBy({ by: ["productId"], _sum: { delta: true } });
     const sumByProduct = new Map(sums.map((s) => [s.productId, s._sum.delta ?? 0]));

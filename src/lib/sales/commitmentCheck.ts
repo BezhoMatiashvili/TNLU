@@ -1,6 +1,6 @@
 import { requireEnv } from "@/lib/meta/client";
 import { listActiveProducts } from "@/lib/sales/catalog";
-import { recordOrder, type RecordOrderResult } from "@/lib/sales/orders";
+import { getOpenOrderForConversation, recordOrder, type RecordOrderResult } from "@/lib/sales/orders";
 import { prisma } from "@/lib/db";
 import type { ChatTurn } from "@/lib/bot/llm";
 
@@ -123,6 +123,18 @@ export async function recordSaleIfMissed(args: {
   const products = await listActiveProducts();
   if (products.length === 0) return null;
 
+  // What is already booked decides what this pass may do, and it must be read BEFORE
+  // classifying. The commitment stays in the transcript forever, so on every later
+  // message ("thanks", "when will it arrive?") the classifier keeps answering
+  // committed: true — correctly. Acting on that naively is the trap: recordOrder takes
+  // its items as the COMPLETE basket, and this pass can only ever name one product and
+  // usually no quantity, so re-booking would quietly shrink a 2-unit order to 1 and
+  // hand the difference back to stock, over and over, one message at a time.
+  const openOrder = await getOpenOrderForConversation(args.conversationId);
+  if (openOrder?.customerName && openOrder.customerPhone && openOrder.deliveryAddress) {
+    return null; // already booked with everything needed — nothing to add, and no LLM call needed
+  }
+
   const verdict = await classify(
     buildTranscript(args.history, args.userMessage, args.botReply),
     products.map((p) => p.sku),
@@ -130,7 +142,7 @@ export async function recordSaleIfMissed(args: {
   if (!verdict?.committed) return null;
 
   const product = products.find((p) => p.sku.toLowerCase() === (verdict.sku ?? "").toLowerCase());
-  if (!product) return null;
+  if (!openOrder && !product) return null;
 
   // The model is asked for the rule and can still get it wrong, so the two-detail
   // requirement is re-checked here in code rather than trusted from the verdict.
@@ -141,8 +153,16 @@ export async function recordSaleIfMissed(args: {
 
   const quantity = Number.isInteger(verdict.quantity) && (verdict.quantity ?? 0) > 0 ? verdict.quantity! : 1;
 
+  // An existing order's basket is re-stated verbatim, never re-derived: this pass exists
+  // to fill in the customer details the tool path missed, not to revise what was bought.
+  // Restating it unchanged makes the stock delta exactly zero. Only when nothing is
+  // booked yet does the classifier's own reading of the product decide the basket.
+  const items = openOrder
+    ? openOrder.items.map((item) => ({ sku: item.product.sku, quantity: item.quantity }))
+    : [{ sku: product!.sku, quantity }];
+
   const result = await recordOrder({
-    items: [{ sku: product.sku, quantity }],
+    items,
     conversationId: args.conversationId,
     channel: args.channel,
     source: "bot-safety-net",
@@ -151,12 +171,16 @@ export async function recordSaleIfMissed(args: {
     customerPhone: verdict.customerPhone,
     deliveryAddress: verdict.deliveryAddress,
     evidenceQuote: verdict.evidenceQuote,
-    notes: "Booked by the safety net — the assistant confirmed a sale in chat without calling record_order.",
+    notes: openOrder
+      ? "Details completed by the safety net — the assistant collected them without calling record_order."
+      : "Booked by the safety net — the assistant confirmed a sale in chat without calling record_order.",
     rawToolCall: verdict as unknown,
   });
 
   console.warn(
-    `[sales] safety net booked order #${result.orderNumber} (${product.sku} x${quantity}) for ${args.conversationId} — the model did not call record_order`,
+    `[sales] safety net ${openOrder ? "completed" : "booked"} order #${result.orderNumber} ` +
+      `(${items.map((i) => `${i.sku} x${i.quantity}`).join(", ")}) for ${args.conversationId} — ` +
+      "the model did not call record_order",
   );
   return result;
 }
