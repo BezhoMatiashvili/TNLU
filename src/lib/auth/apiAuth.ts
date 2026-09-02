@@ -25,7 +25,17 @@ export async function isAuthorizedRequest(request: NextRequest): Promise<boolean
 }
 
 export function actorFromRequest(request: NextRequest): string {
+  return isInternalTokenRequest(request) ? "mcp-client" : "dashboard-ui";
+}
+
+/**
+ * True when the caller presented the server-side shared secret — the MCP server, or an
+ * operator script. Distinct from isAuthorizedRequest, which also accepts a browser
+ * session: this answers "is this us, not a visitor", which is what the public chat
+ * endpoint needs to tell an operator test apart from a real customer.
+ */
+export function isInternalTokenRequest(request: NextRequest): boolean {
   const internalToken = process.env.INTERNAL_API_TOKEN;
   const headerToken = request.headers.get("x-internal-api-token");
-  return internalToken && headerToken && safeCompare(headerToken, internalToken) ? "mcp-client" : "dashboard-ui";
+  return Boolean(internalToken && headerToken && safeCompare(headerToken, internalToken));
 }

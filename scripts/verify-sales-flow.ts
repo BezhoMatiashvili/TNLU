@@ -20,6 +20,7 @@ const BASE_URL = process.env.DASHBOARD_URL ?? "http://127.0.0.1:3000";
 const TEST_SKU = "wifi-indoor";
 const TEST_STOCK = 5;
 const KEEP = process.argv.includes("--keep");
+const INTERNAL_TOKEN = process.env.INTERNAL_API_TOKEN ?? "";
 
 const INQUIRY_TURNS = [
   "გამარჯობა, შიდა კამერა მაინტერესებს",
@@ -47,7 +48,11 @@ function check(label: string, ok: boolean, detail: string) {
 async function send(sessionId: string | null, message: string) {
   const res = await fetch(`${BASE_URL}/api/chat`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    // Authenticating as the operator is what lets this run WITHOUT switching the bot on
+    // globally — see the comment in /api/chat. Turning bot_enabled_global on here would
+    // also arm the background poller, and any real Messenger thread or Page comment from
+    // the last 24 hours could get an automated reply while the test runs.
+    headers: { "Content-Type": "application/json", "x-internal-api-token": INTERNAL_TOKEN },
     body: JSON.stringify({ sessionId, message }),
   });
   const body = (await res.json().catch(() => ({}))) as { sessionId?: string; reply?: string; error?: string };
@@ -67,23 +72,20 @@ async function main() {
   }
   if (!process.env.OPENROUTER_API_KEY) throw new Error("OPENROUTER_API_KEY is not set in .env.");
 
+  if (!INTERNAL_TOKEN) throw new Error("INTERNAL_API_TOKEN is not set in .env — needed to test without arming the live bot.");
+
   const botSetting = await prisma.appSetting.findUnique({ where: { key: "bot_enabled_global" } });
-  const botWasEnabled = botSetting?.value === true;
   const originalStock = product.stockQty;
 
   console.log(`\nVerifying against ${BASE_URL} · product "${product.name}" (${TEST_SKU})`);
-  console.log(`bot_enabled_global was ${botWasEnabled}; stock was ${originalStock}\n`);
+  console.log(
+    `bot_enabled_global stays ${botSetting?.value === true} — this test authenticates instead of ` +
+      `switching the live bot on; stock was ${originalStock}\n`,
+  );
 
   let sessionId: string | null = null;
 
   try {
-    // The bot has to be on for /api/chat to answer at all; both this and the stock
-    // count are restored in the finally block, whatever happens in between.
-    await prisma.appSetting.upsert({
-      where: { key: "bot_enabled_global" },
-      create: { key: "bot_enabled_global", value: true },
-      update: { value: true },
-    });
     await prisma.$transaction((tx) =>
       setStockCount(tx, {
         productId: product.id,
@@ -244,14 +246,9 @@ async function main() {
       }),
     );
     await prisma.stockMovement.deleteMany({ where: { actor: "verify-script" } });
-    await prisma.appSetting.upsert({
-      where: { key: "bot_enabled_global" },
-      create: { key: "bot_enabled_global", value: botWasEnabled },
-      update: { value: botWasEnabled },
-    });
 
     console.log(
-      `\nrestored: bot_enabled_global=${botWasEnabled}, ${TEST_SKU} stock=${originalStock}` +
+      `\nrestored: ${TEST_SKU} stock=${originalStock}` +
         (KEEP ? " (test order kept)" : ", test conversation and order removed"),
     );
   }

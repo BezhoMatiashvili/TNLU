@@ -5,6 +5,7 @@ import { replyToWebsiteMessage } from "@/lib/bot/reply";
 import { isBotEnabledGlobally } from "@/lib/bot/context";
 import type { ChatTurn } from "@/lib/bot/llm";
 import { clientIp, createRateLimiter } from "@/lib/rateLimit";
+import { isInternalTokenRequest } from "@/lib/auth/apiAuth";
 
 const MAX_MESSAGE_LENGTH = 2000;
 const HISTORY_TURNS = 10;
@@ -31,7 +32,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Too many messages — please slow down." }, { status: 429 });
   }
 
-  if (!(await isBotEnabledGlobally())) {
+  // bot_enabled_global is the kill switch for CUSTOMERS. A caller holding the
+  // server-side INTERNAL_API_TOKEN is the operator testing their own widget, and must
+  // not have to switch the bot on globally to do it — that same flag also arms the
+  // Messenger and comment auto-reply poller, so flipping it for a test opens a window
+  // where the scheduler can answer real customers on the live Page.
+  const operatorTest = isInternalTokenRequest(request);
+  if (!operatorTest && !(await isBotEnabledGlobally())) {
     return NextResponse.json({ error: "Chat is currently offline." }, { status: 503 });
   }
 
