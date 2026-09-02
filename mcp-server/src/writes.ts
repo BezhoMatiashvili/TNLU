@@ -1,14 +1,14 @@
 const DASHBOARD_URL = process.env.DASHBOARD_URL ?? "http://127.0.0.1:3000";
 
 /**
- * All writes go through the dashboard's own /api/ads/* routes over HTTP,
+ * All writes go through the dashboard's own /api/ads/* and /api/sales/* routes over HTTP,
  * never a direct Marketing API call from this process — one implementation
  * of scope enforcement, the ADS_WRITE_ENABLED double-gate, and the
  * WriteActionLog audit trail, shared by the browser UI and this MCP server.
  * If the dashboard isn't running, this fails with an explicit message
  * instead of hanging.
  */
-async function callAdsApi(path: string, body: unknown): Promise<unknown> {
+async function callDashboardApi(path: string, body: unknown): Promise<unknown> {
   const internalToken = process.env.INTERNAL_API_TOKEN;
   if (!internalToken) {
     throw new Error("INTERNAL_API_TOKEN is not set in .env.");
@@ -44,15 +44,15 @@ export type CreateCampaignArgs = {
 };
 
 export function createCampaignTool(args: CreateCampaignArgs) {
-  return callAdsApi("/api/ads/campaigns", args);
+  return callDashboardApi("/api/ads/campaigns", args);
 }
 
 export function pauseCampaignTool(campaignId: string, adAccountId: string, confirm: boolean) {
-  return callAdsApi(`/api/ads/campaigns/${campaignId}`, { action: "pause", adAccountId, confirm });
+  return callDashboardApi(`/api/ads/campaigns/${campaignId}`, { action: "pause", adAccountId, confirm });
 }
 
 export function resumeCampaignTool(campaignId: string, adAccountId: string, confirm: boolean) {
-  return callAdsApi(`/api/ads/campaigns/${campaignId}`, { action: "resume", adAccountId, confirm });
+  return callDashboardApi(`/api/ads/campaigns/${campaignId}`, { action: "resume", adAccountId, confirm });
 }
 
 export function updateBudgetTool(
@@ -61,5 +61,27 @@ export function updateBudgetTool(
   dailyBudget: number,
   confirm: boolean,
 ) {
-  return callAdsApi(`/api/ads/campaigns/${campaignId}`, { action: "budget", adAccountId, dailyBudget, confirm });
+  return callDashboardApi(`/api/ads/campaigns/${campaignId}`, { action: "budget", adAccountId, dailyBudget, confirm });
+}
+
+// --- Sales & stock -----------------------------------------------------------
+
+/**
+ * Adjust stock. Exactly one of setTo (an absolute count, "I counted 12") or delta (a
+ * relative change, "3 arrived") — the dashboard route applies it through the same
+ * ledger writer the bot's sales use, so nothing here can move a number without
+ * recording why.
+ */
+export function adjustStockTool(args: {
+  sku: string;
+  setTo?: number;
+  delta?: number;
+  reason?: string;
+  note?: string;
+}) {
+  return callDashboardApi("/api/sales/stock", args);
+}
+
+export function setOrderStatusTool(orderId: string, status: string) {
+  return callDashboardApi(`/api/sales/orders/${orderId}`, { status });
 }

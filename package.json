@@ -12,7 +12,9 @@
     "db:studio": "prisma studio",
     "mcp:server": "tsx mcp-server/src/index.ts",
     "sync:once": "tsx scripts/sync-once.ts",
-    "sync:backfill-history": "tsx scripts/sync-once.ts --full-history"
+    "sync:backfill-history": "tsx scripts/sync-once.ts --full-history",
+    "seed:products": "tsx scripts/seed-products.ts",
+    "verify:sales": "tsx scripts/verify-sales-flow.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",

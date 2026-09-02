@@ -10,6 +10,7 @@ const LINKS: { href: string; label: string; icon: IconName }[] = [
   { href: "/campaigns", label: "Campaigns", icon: "megaphone" },
   { href: "/leads", label: "Leads", icon: "users" },
   { href: "/conversations", label: "Conversations", icon: "message" },
+  { href: "/orders", label: "Orders", icon: "package" },
   { href: "/settings", label: "Settings", icon: "settings" },
 ];
 

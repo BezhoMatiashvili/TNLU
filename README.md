@@ -92,6 +92,63 @@ node -e "console.log(require('bcryptjs').hashSync('your-new-password', 10))"
 - Full architecture, schema rationale, and build order: see the approved plan this project was
   built from, and the milestones below.
 
+## Sales & stock
+
+The bot does not just describe products — it sells them. When a customer commits in a
+Messenger thread or the website widget, the order is written to the database and the stock
+it consumes is decremented in the same transaction.
+
+**How a sale happens**
+
+1. The active catalog (name, price, in stock / out of stock) is injected into the bot's
+   system prompt, so it quotes real prices and cannot invent a product. Cost and margin are
+   never included — that prompt goes to an external LLM.
+2. The bot has three tools: `check_stock` (search the catalog with live counts),
+   `record_order` (book the sale and move stock), `cancel_order` (put the units back).
+3. `record_order` only fires on an explicit customer commitment plus at least two of
+   name / phone / address — the same test `scripts/analyze-conversations.ts` applies to the
+   business's own 2,374 analysed conversations. The bot *asking* whether someone wants to
+   order is never treated as evidence.
+4. Every call re-states the complete basket. Calling it twice in one conversation updates
+   the same open order and moves stock by the difference, so "yes" followed by "yes, I
+   confirm" cannot book two cameras.
+5. If the model confirms a sale in words but fails to call the tool — observed live on
+   `google/gemini-2.5-flash-lite` — a second narrow classification pass catches it and books
+   the order anyway (`src/lib/sales/commitmentCheck.ts`). Set the `bot_sale_safety_net`
+   app_setting to `false` to switch that off.
+
+**Tables** — `product` (catalog, `stockQty` running total), `customer_order` +
+`order_item` (the sale), `stock_movement` (append-only ledger: every change with its
+reason, actor and resulting balance). `SUM(stock_movement.delta)` per product always equals
+`product.stockQty`; the verification script checks this.
+
+**Stock is only ever changed through `src/lib/sales/stock.ts`** (`applyStockDelta` /
+`setStockCount`), inside a transaction, so no number can move without a ledger row saying
+why. Writing `product.stockQty` directly is a bug.
+
+Stock is allowed to go negative — for a cash-on-delivery business still entering its real
+counts, a visible backorder (shown in red on **Orders**) beats a bot turning away a paying
+customer. The bot is separately told never to *offer* something at zero stock.
+
+**Commands**
+
+```bash
+npm run seed:products    # load the catalog (prices from real quoted-price data); never resets counts
+npm run verify:sales     # end-to-end: drives a real Georgian conversation through /api/chat
+                         # and checks the order, the stock and the ledger. Needs the app running.
+```
+
+`verify:sales` checks both directions: an enquiry must book nothing, and a commitment must
+book exactly one order with the stock decremented. It restores the bot flag, the stock count
+and removes its test data afterwards.
+
+**Model requirement**: `OPENROUTER_MODEL` must support tool calling. `google/gemini-2.5-flash-lite`
+works but drops tool calls often enough that the safety net matters; `google/gemini-2.5-flash`
+is markedly more reliable if the extra cost is acceptable.
+
+Enter real stock counts on the **Orders** page — nothing is guessed, and until a count is
+entered the bot treats that product as out of stock.
+
 ## Build order
 
 - ✅ **M1–M3**: scaffold, full Prisma schema + migration, auth, dashboard shell with honest

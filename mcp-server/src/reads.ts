@@ -136,3 +136,103 @@ export async function getSyncStatus() {
   );
   return latest.filter(Boolean);
 }
+
+// --- Sales & stock -----------------------------------------------------------
+// Same local Postgres, same rows the Orders page renders. Reads only: every stock
+// or order MUTATION goes through the dashboard API (see writes.ts), so the ledger
+// has exactly one writer no matter which client asked.
+
+export async function listOrders(opts: { status?: string; limit?: number } = {}) {
+  const orders = await prisma.order.findMany({
+    where: opts.status ? { status: opts.status } : undefined,
+    take: opts.limit ?? 50,
+    orderBy: { createdAt: "desc" },
+    include: { items: { include: { product: { select: { sku: true, name: true } } } } },
+  });
+
+  return orders.map((order) => ({
+    orderNumber: order.orderNumber,
+    orderId: order.id,
+    status: order.status,
+    channel: order.channel,
+    source: order.source,
+    customerName: order.customerName,
+    customerPhone: order.customerPhone,
+    deliveryAddress: order.deliveryAddress,
+    totalGel: Number(order.totalGel),
+    items: order.items.map((item) => ({
+      sku: item.product.sku,
+      name: item.product.name,
+      quantity: item.quantity,
+      unitPriceGel: Number(item.unitPriceGel),
+    })),
+    evidenceQuote: order.evidenceQuote,
+    conversationId: order.conversationId,
+    createdAt: order.createdAt,
+  }));
+}
+
+export async function getStock() {
+  const products = await prisma.product.findMany({
+    orderBy: [{ isActive: "desc" }, { name: "asc" }],
+    select: { sku: true, name: true, nameKa: true, salePriceGel: true, stockQty: true, isActive: true, category: true },
+  });
+  return products.map((product) => ({
+    ...product,
+    salePriceGel: Number(product.salePriceGel),
+    oversold: product.stockQty < 0,
+  }));
+}
+
+export async function getStockMovements(opts: { sku?: string; limit?: number } = {}) {
+  return prisma.stockMovement.findMany({
+    where: opts.sku ? { product: { sku: opts.sku } } : undefined,
+    take: opts.limit ?? 50,
+    orderBy: { createdAt: "desc" },
+    select: {
+      delta: true,
+      reason: true,
+      balanceAfter: true,
+      actor: true,
+      note: true,
+      refType: true,
+      refId: true,
+      createdAt: true,
+      product: { select: { sku: true, name: true } },
+    },
+  });
+}
+
+export async function getSalesSummary(opts: { days?: number } = {}) {
+  const days = opts.days ?? 30;
+  const since = new Date();
+  since.setDate(since.getDate() - days);
+
+  const orders = await prisma.order.findMany({
+    where: { createdAt: { gte: since } },
+    include: { items: { include: { product: { select: { sku: true, name: true } } } } },
+  });
+
+  // Cancelled orders are excluded from every total, exactly as their stock is given
+  // back — the money view and the shelf view must never disagree.
+  const live = orders.filter((order) => order.status !== "cancelled");
+  const byProduct = new Map<string, { name: string; units: number; valueGel: number }>();
+  for (const order of live) {
+    for (const item of order.items) {
+      const entry = byProduct.get(item.product.sku) ?? { name: item.product.name, units: 0, valueGel: 0 };
+      entry.units += item.quantity;
+      entry.valueGel += item.quantity * Number(item.unitPriceGel);
+      byProduct.set(item.product.sku, entry);
+    }
+  }
+
+  return {
+    windowDays: days,
+    ordersBooked: live.length,
+    ordersCancelled: orders.length - live.length,
+    ordersPending: orders.filter((order) => order.status === "pending").length,
+    ordersDelivered: orders.filter((order) => order.status === "delivered").length,
+    valueBookedGel: Math.round(live.reduce((sum, order) => sum + Number(order.totalGel), 0) * 100) / 100,
+    byProduct: [...byProduct.entries()].map(([sku, value]) => ({ sku, ...value })),
+  };
+}

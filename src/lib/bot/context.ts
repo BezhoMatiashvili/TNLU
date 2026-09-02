@@ -1,4 +1,7 @@
 import { prisma } from "@/lib/db";
+import { formatCatalogForPrompt, listActiveProducts } from "@/lib/sales/catalog";
+import { getOpenOrderForConversation } from "@/lib/sales/orders";
+import { SALE_COMMITMENT_RULE } from "@/lib/bot/tools";
 
 const DEFAULT_SYSTEM_PROMPT =
   "You are the customer-support assistant for a business's Facebook/Instagram page and website chat. " +
@@ -7,12 +10,30 @@ const DEFAULT_SYSTEM_PROMPT =
 
 export type Faq = { q: string; a: string };
 
+export type SystemPromptOptions = {
+  /**
+   * Include the live catalog and the selling rules. On for channels where the bot can
+   * actually take an order (Messenger, website widget); off for comment replies, which
+   * are public and have no thread to hold a customer's phone number or address.
+   */
+  sales?: boolean;
+  /** Thread whose already-recorded order the bot should be reminded of. */
+  conversationId?: string | null;
+  /** Skus that have photos available to send — supplied by the product-image workstream. */
+  skusWithPhotos?: string[];
+};
+
 /**
  * Everything the bot is allowed to know. Deliberately excludes Lead, Campaign,
  * AdInsightDaily, and WriteActionLog — this context reaches an external LLM
  * answering real customers, so internal ops/spend/lead data must never be in it.
+ * The catalog is included, but only its customer-facing side: name, price, whether it
+ * is in stock. Unit cost and margin stay out for the same reason.
  */
-export async function buildSystemPrompt(pageId: string): Promise<string> {
+export async function buildSystemPrompt(
+  pageId: string,
+  options: SystemPromptOptions = {},
+): Promise<string> {
   const [promptSetting, faqSetting, page] = await Promise.all([
     prisma.appSetting.findUnique({ where: { key: "bot_system_prompt" } }),
     prisma.appSetting.findUnique({ where: { key: "bot_faqs" } }),
@@ -41,7 +62,66 @@ export async function buildSystemPrompt(pageId: string): Promise<string> {
     parts.push(`Frequently asked questions:\n${faqText}`);
   }
 
+  if (options.sales) {
+    const products = await listActiveProducts();
+    parts.push(formatCatalogForPrompt(products, { skusWithPhotos: options.skusWithPhotos }));
+    parts.push(sellingRules());
+
+    // Telling the bot what it has already booked is what stops a second order for the
+    // same customer: the tool layer would merge the duplicate anyway, but a bot that
+    // knows it already has the sale asks for the missing address instead of re-selling
+    // the camera from scratch.
+    if (options.conversationId) {
+      const openOrder = await getOpenOrderForConversation(options.conversationId);
+      if (openOrder) {
+        const lines = openOrder.items
+          .map((item) => `${item.quantity} x ${item.product.name} (sku=${item.product.sku})`)
+          .join(", ");
+        const missing = [
+          openOrder.customerName ? null : "name",
+          openOrder.customerPhone ? null : "phone",
+          openOrder.deliveryAddress ? null : "address",
+        ].filter(Boolean);
+        parts.push(
+          [
+            `An order is ALREADY RECORDED for this customer: order #${openOrder.orderNumber} — ${lines}` +
+              ` — total ${Number(openOrder.totalGel)} GEL.`,
+            missing.length > 0
+              ? `Still missing: ${missing.join(", ")}. Ask for it, then call record_order again with the same items.`
+              : "It has every detail needed. Do not record it again; just confirm and answer questions.",
+          ].join(" "),
+        );
+      }
+    }
+  }
+
   return parts.join("\n\n");
+}
+
+/**
+ * How to behave as a salesperson for this specific business. The cash-on-delivery
+ * framing is not a detail: nothing in a chat ever confirms money changed hands, so
+ * "recorded" here means "the customer committed and a courier will collect cash",
+ * never "paid".
+ */
+function sellingRules(): string {
+  return [
+    "SELLING:",
+    "This business is CASH ON DELIVERY — the customer pays the courier at the door. Never ask for",
+    "card details, prepayment, or a bank transfer.",
+    "",
+    "Use check_stock before quoting any price or promising any product, and quote only what it",
+    "returns. Never invent a product, a price, a discount, or a delivery date.",
+    "",
+    SALE_COMMITMENT_RULE,
+    "",
+    "When the customer does commit, call record_order — do not just say 'noted'. An order that is",
+    "only in the chat and not in the database does not exist, and the stock it needs is still being",
+    "offered to everyone else.",
+    "",
+    "Reply in the language the customer is writing in (Georgian, Georgian in Latin letters, or",
+    "English). Keep replies short — this is a chat, not a brochure.",
+  ].join("\n");
 }
 
 export async function isBotEnabledGlobally(): Promise<boolean> {

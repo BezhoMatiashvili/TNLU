@@ -94,7 +94,7 @@ export async function POST(request: NextRequest) {
   });
 
   try {
-    const reply = await replyToWebsiteMessage(conversation.conversationId, history, message);
+    const { text: reply } = await replyToWebsiteMessage(conversation.conversationId, history, message);
 
     await prisma.message.create({
       data: {

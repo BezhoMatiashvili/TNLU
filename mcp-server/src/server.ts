@@ -229,6 +229,129 @@ server.registerTool(
   },
 );
 
+// --- Sales & stock tools: the operational side of the business, as opposed to the
+// ads side above. Reads hit the local DB directly; the two writes go through the
+// dashboard so the stock ledger keeps a single writer. ---
+
+server.registerTool(
+  "list_orders",
+  {
+    description:
+      "List customer orders recorded by the bot or the dashboard, newest first. Optionally filter by " +
+      "status: pending (customer committed, awaiting delivery), delivered (courier collected the cash), " +
+      "or cancelled. Cash on delivery — 'delivered' is the only status that means money was collected.",
+    inputSchema: {
+      status: z.enum(["pending", "delivered", "cancelled"]).optional(),
+      limit: z.number().int().positive().optional(),
+    },
+  },
+  async ({ status, limit }) => {
+    try {
+      return textResult(await reads.listOrders({ status, limit }));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "get_stock",
+  {
+    description:
+      "Current stock level and sale price for every product in the catalog. A negative stockQty " +
+      "(oversold: true) means more has been promised to customers than is physically held.",
+    inputSchema: {},
+  },
+  async () => {
+    try {
+      return textResult(await reads.getStock());
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "get_stock_movements",
+  {
+    description:
+      "The stock ledger: every change to stock with its reason (sale, cancel_restore, purchase, " +
+      "adjustment, initial_count), who caused it, and the resulting balance. Use this to answer " +
+      "'why is the count what it is'. Optionally filter to one sku.",
+    inputSchema: { sku: z.string().optional(), limit: z.number().int().positive().optional() },
+  },
+  async ({ sku, limit }) => {
+    try {
+      return textResult(await reads.getStockMovements({ sku, limit }));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "get_sales_summary",
+  {
+    description:
+      "Units and value sold over a trailing window (default 30 days), broken down by product. " +
+      "Cancelled orders are excluded, matching how their stock is returned.",
+    inputSchema: { days: z.number().int().positive().optional() },
+  },
+  async ({ days }) => {
+    try {
+      return textResult(await reads.getSalesSummary({ days }));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "adjust_stock",
+  {
+    description:
+      "Change a product's stock. Pass exactly one of setTo (absolute — 'I counted 12 on the shelf') " +
+      "or delta (relative — 3 for a delivery received, -1 for breakage). Every change is written to the " +
+      "stock ledger with its reason, so this can never silently move a number. This affects what the " +
+      "bot offers customers: a product at 0 or below is not offered at all.",
+    inputSchema: {
+      sku: z.string(),
+      setTo: z.number().int().nonnegative().optional(),
+      delta: z.number().int().optional(),
+      reason: z.enum(["purchase", "adjustment", "initial_count"]).optional(),
+      note: z.string().optional(),
+    },
+  },
+  async ({ sku, setTo, delta, reason, note }) => {
+    try {
+      return textResult(await writes.adjustStockTool({ sku, setTo, delta, reason, note }));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "set_order_status",
+  {
+    description:
+      "Move an order to pending, delivered, or cancelled (orderId comes from list_orders). Stock follows " +
+      "automatically: cancelling returns the units to stock, reopening takes them out again. Use " +
+      "'delivered' when the courier has handed the goods over and collected the cash.",
+    inputSchema: {
+      orderId: z.string(),
+      status: z.enum(["pending", "delivered", "cancelled"]),
+    },
+  },
+  async ({ orderId, status }) => {
+    try {
+      return textResult(await writes.setOrderStatusTool(orderId, status));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);

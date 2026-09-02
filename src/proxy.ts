@@ -18,10 +18,10 @@ export async function proxy(request: NextRequest) {
   }
 
   // The MCP server has no browser session — it authenticates to /api/ads/*
-  // with the shared INTERNAL_API_TOKEN header instead. Let it past the
+  // and /api/sales/* with the shared INTERNAL_API_TOKEN header instead. Let it past the
   // cookie check here; the route handler re-validates the header itself
   // (isAuthorizedRequest), so this is not the only line of defense.
-  if (pathname.startsWith("/api/ads/")) {
+  if (pathname.startsWith("/api/ads/") || pathname.startsWith("/api/sales/")) {
     const internalToken = process.env.INTERNAL_API_TOKEN;
     const headerToken = request.headers.get("x-internal-api-token");
     if (internalToken && headerToken && safeCompare(headerToken, internalToken)) {

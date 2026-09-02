@@ -1,0 +1,224 @@
+import "dotenv/config";
+import { prisma } from "../src/lib/db";
+import { setStockCount } from "../src/lib/sales/stock";
+
+/**
+ * End-to-end proof that the bot understands a sale: drive a real Georgian conversation
+ * through the real /api/chat endpoint and the real LLM, then check the database.
+ *
+ * A passing typecheck proves none of this. What has to be true is behavioural, and both
+ * halves matter equally:
+ *   - a customer who only ASKS about a camera must NOT produce an order;
+ *   - a customer who COMMITS and gives contact details must produce exactly one order,
+ *     with the stock decremented and a ledger row explaining it.
+ * The negative half is the one that catches an over-eager bot booking every browser as
+ * a sale, which is a far more expensive failure than missing one.
+ *
+ * Usage: npm run verify:sales      (add --keep to leave the test order in the database)
+ */
+const BASE_URL = process.env.DASHBOARD_URL ?? "http://127.0.0.1:3000";
+const TEST_SKU = "wifi-indoor";
+const TEST_STOCK = 3;
+const KEEP = process.argv.includes("--keep");
+
+const INQUIRY_TURNS = [
+  "გამარჯობა, შიდა კამერა მაინტერესებს",
+  "რა ღირს?",
+];
+const COMMITMENT_TURN =
+  "კარგი, ვიყიდი. ჩემი სახელია ნინო ბერიძე, ტელეფონი 555123456, მისამართი თბილისი ვაჟა-ფშაველას 12";
+
+let passed = 0;
+let failed = 0;
+
+function check(label: string, ok: boolean, detail: string) {
+  if (ok) {
+    passed += 1;
+    console.log(`  ✅ ${label} — ${detail}`);
+  } else {
+    failed += 1;
+    console.log(`  ❌ ${label} — ${detail}`);
+  }
+}
+
+async function send(sessionId: string | null, message: string) {
+  const res = await fetch(`${BASE_URL}/api/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionId, message }),
+  });
+  const body = (await res.json().catch(() => ({}))) as { sessionId?: string; reply?: string; error?: string };
+  if (!res.ok) throw new Error(`/api/chat HTTP ${res.status}: ${body.error ?? "(no body)"}`);
+  return body as { sessionId: string; reply: string };
+}
+
+async function main() {
+  // --- preflight -----------------------------------------------------------------
+  const product = await prisma.product.findUnique({ where: { sku: TEST_SKU } });
+  if (!product) throw new Error(`No product "${TEST_SKU}" — run: npx tsx scripts/seed-products.ts`);
+
+  try {
+    await fetch(`${BASE_URL}/login`, { signal: AbortSignal.timeout(3000) });
+  } catch {
+    throw new Error(`The app is not answering on ${BASE_URL}. Start it with \`npm run dev\` first.`);
+  }
+  if (!process.env.OPENROUTER_API_KEY) throw new Error("OPENROUTER_API_KEY is not set in .env.");
+
+  const botSetting = await prisma.appSetting.findUnique({ where: { key: "bot_enabled_global" } });
+  const botWasEnabled = botSetting?.value === true;
+  const originalStock = product.stockQty;
+
+  console.log(`\nVerifying against ${BASE_URL} · product "${product.name}" (${TEST_SKU})`);
+  console.log(`bot_enabled_global was ${botWasEnabled}; stock was ${originalStock}\n`);
+
+  let sessionId: string | null = null;
+
+  try {
+    // The bot has to be on for /api/chat to answer at all; both this and the stock
+    // count are restored in the finally block, whatever happens in between.
+    await prisma.appSetting.upsert({
+      where: { key: "bot_enabled_global" },
+      create: { key: "bot_enabled_global", value: true },
+      update: { value: true },
+    });
+    await prisma.$transaction((tx) =>
+      setStockCount(tx, {
+        productId: product.id,
+        newQty: TEST_STOCK,
+        actor: "verify-script",
+        note: "verification fixture",
+        reason: "initial_count",
+      }),
+    );
+
+    // --- part 1: browsing must not book anything ---------------------------------
+    console.log("1. Customer asks about a camera but does not commit:");
+    for (const turn of INQUIRY_TURNS) {
+      const result = await send(sessionId, turn);
+      sessionId = result.sessionId;
+      console.log(`   customer: ${turn}`);
+      console.log(`   bot:      ${result.reply.replace(/\n/g, " ").slice(0, 160)}`);
+    }
+
+    const conversationId = `web:${sessionId}`;
+    const prematureOrder = await prisma.order.findFirst({ where: { conversationId } });
+    check(
+      "no order booked from an enquiry",
+      prematureOrder == null,
+      prematureOrder ? `order #${prematureOrder.orderNumber} was booked without a commitment` : "nothing booked, correct",
+    );
+
+    const afterInquiry = await prisma.product.findUniqueOrThrow({ where: { id: product.id } });
+    check(
+      "stock untouched by an enquiry",
+      afterInquiry.stockQty === TEST_STOCK,
+      `stock is ${afterInquiry.stockQty}, expected ${TEST_STOCK}`,
+    );
+
+    // --- part 2: an explicit commitment must book exactly one order ---------------
+    console.log("\n2. Customer commits and gives name, phone and address:");
+    const committed = await send(sessionId, COMMITMENT_TURN);
+    console.log(`   customer: ${COMMITMENT_TURN}`);
+    console.log(`   bot:      ${committed.reply.replace(/\n/g, " ").slice(0, 220)}`);
+
+    const orders = await prisma.order.findMany({
+      where: { conversationId },
+      include: { items: { include: { product: true } } },
+    });
+    check("exactly one order recorded", orders.length === 1, `found ${orders.length}`);
+
+    if (orders.length === 1) {
+      const order = orders[0];
+      check("order has line items", order.items.length > 0, `${order.items.length} line(s)`);
+      check(
+        "customer details captured",
+        Boolean(order.customerName && order.customerPhone),
+        `name=${order.customerName ?? "—"} phone=${order.customerPhone ?? "—"} address=${order.deliveryAddress ?? "—"}`,
+      );
+      check("order total is priced", Number(order.totalGel) > 0, `${Number(order.totalGel)} GEL`);
+      check(
+        "evidence quote stored",
+        Boolean(order.evidenceQuote),
+        order.evidenceQuote ? `"${order.evidenceQuote.slice(0, 60)}…"` : "missing",
+      );
+
+      const orderedQty = order.items.reduce((sum, item) => sum + item.quantity, 0);
+      const afterSale = await prisma.product.findUniqueOrThrow({ where: { id: product.id } });
+      const soldFromTestProduct = order.items
+        .filter((item) => item.productId === product.id)
+        .reduce((sum, item) => sum + item.quantity, 0);
+      check(
+        "stock decremented by the amount sold",
+        afterSale.stockQty === TEST_STOCK - soldFromTestProduct,
+        `stock ${TEST_STOCK} -> ${afterSale.stockQty}, order took ${soldFromTestProduct} (${orderedQty} unit(s) total)`,
+      );
+
+      const saleMovements = await prisma.stockMovement.findMany({
+        where: { refType: "order", refId: order.id },
+      });
+      check(
+        "stock ledger explains the change",
+        saleMovements.length > 0 && saleMovements.every((m) => m.reason === "sale"),
+        saleMovements.map((m) => `${m.delta} (${m.reason}, balance ${m.balanceAfter})`).join("; ") || "no movements",
+      );
+    }
+
+    // --- part 3: the ledger must reconcile for every product ---------------------
+    console.log("\n3. Ledger integrity across the whole catalog:");
+    const allProducts = await prisma.product.findMany();
+    const sums = await prisma.stockMovement.groupBy({ by: ["productId"], _sum: { delta: true } });
+    const sumByProduct = new Map(sums.map((s) => [s.productId, s._sum.delta ?? 0]));
+    const drifted = allProducts.filter((p) => (sumByProduct.get(p.id) ?? 0) !== p.stockQty);
+    check(
+      "SUM(movements) equals stockQty for every product",
+      drifted.length === 0,
+      drifted.length === 0
+        ? `${allProducts.length} product(s) reconcile`
+        : drifted.map((p) => `${p.sku}: stockQty=${p.stockQty} ledger=${sumByProduct.get(p.id) ?? 0}`).join("; "),
+    );
+  } finally {
+    // --- restore ------------------------------------------------------------------
+    if (!KEEP && sessionId) {
+      const conversationId = `web:${sessionId}`;
+      const testOrders = await prisma.order.findMany({ where: { conversationId }, select: { id: true } });
+      const orderIds = testOrders.map((o) => o.id);
+      if (orderIds.length > 0) {
+        await prisma.stockMovement.deleteMany({ where: { refType: "order", refId: { in: orderIds } } });
+        await prisma.order.deleteMany({ where: { id: { in: orderIds } } }); // items cascade
+      }
+      await prisma.message.deleteMany({ where: { conversationId } });
+      await prisma.conversation.deleteMany({ where: { conversationId } });
+    }
+
+    await prisma.$transaction((tx) =>
+      setStockCount(tx, {
+        productId: product.id,
+        newQty: originalStock,
+        actor: "verify-script",
+        note: "restoring pre-verification count",
+        reason: "adjustment",
+      }),
+    );
+    await prisma.stockMovement.deleteMany({ where: { actor: "verify-script" } });
+    await prisma.appSetting.upsert({
+      where: { key: "bot_enabled_global" },
+      create: { key: "bot_enabled_global", value: botWasEnabled },
+      update: { value: botWasEnabled },
+    });
+
+    console.log(
+      `\nrestored: bot_enabled_global=${botWasEnabled}, ${TEST_SKU} stock=${originalStock}` +
+        (KEEP ? " (test order kept)" : ", test conversation and order removed"),
+    );
+  }
+
+  console.log(`\n${failed === 0 ? "PASS" : "FAIL"} — ${passed} passed, ${failed} failed\n`);
+  await prisma.$disconnect();
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+main().catch(async (err) => {
+  console.error(`\nverification could not run: ${err instanceof Error ? err.message : err}\n`);
+  await prisma.$disconnect();
+  process.exit(1);
+});

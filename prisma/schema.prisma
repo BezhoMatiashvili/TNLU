@@ -366,3 +366,154 @@ model AppSetting {
 
   @@map("app_setting")
 }
+
+// ---------------------------------------------------------------------------
+// Sales & stock — the operational core, shared by three workstreams:
+//   * this one (bot books orders, stock goes DOWN)
+//   * the purchasing module (goods received from China, stock goes UP)
+//   * the catalog/admin UI (product rows, images, manual stock counts)
+// Product and StockMovement are therefore deliberately generic and owned in one
+// place. Anything specific to one workstream (ProductImage, Supplier,
+// PurchaseOrder…) belongs in that workstream's own additive models, never as
+// extra columns here.
+//
+// Unlike ConversationAnalysis — an offline LLM pass that *infers* what probably
+// happened in past chats — these tables are written in real time: the bot calls
+// record_order the moment a customer commits, and that same call moves stock.
+// ---------------------------------------------------------------------------
+
+/// The sellable catalog. Every active row is injected into the bot's system prompt
+/// (name/price/stock only — never unit cost or margin, since that prompt reaches an
+/// external LLM), so the bot quotes real prices and can never invent a product.
+///
+/// `aliases` carries the phrasings customers actually type — Georgian script,
+/// Latin-letter transliteration ("mainteresebs 4g kamera"), and English all have to
+/// land on the same product, because that is how this page's inbox really reads.
+///
+/// salePriceGel is named for what it is: the price customers pay, in GEL. Unit cost
+/// is NOT here — it lives on purchase-order lines, in whatever currency the supplier
+/// invoiced, and averaging that into a product-level "cost" is a decision nobody has
+/// made yet.
+model Product {
+  id           String   @id @default(uuid())
+  sku          String   @unique
+  name         String
+  nameKa       String?
+  aliases      String[] @default([])
+  category     String?
+  description  String?
+  salePriceGel Decimal  @db.Decimal(12, 2)
+  /// Running total. The StockMovement ledger is the source of truth this is derived
+  /// from; both are written in one transaction (see lib/sales/stock.ts) so
+  /// SUM(delta) per product must always equal stockQty.
+  stockQty     Int      @default(0)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  orderItems         OrderItem[]
+  stockMovements     StockMovement[]
+
+  @@index([isActive])
+  @@map("product")
+}
+
+/// One customer order. The business is cash-on-delivery, so `status` tracks physical
+/// fulfilment, not payment: pending (customer committed in chat) -> delivered
+/// (courier handed it over and collected cash) or cancelled.
+///
+/// Stock moves at "pending", not at delivery — the unit is physically spoken for the
+/// moment the bot promises it to someone, and a camera promised to two customers is
+/// the failure this whole table exists to prevent.
+///
+/// At most ONE non-terminal (pending) order exists per conversation: recordOrder()
+/// updates the open one instead of inserting a second. Without that rule a customer
+/// saying "yes" and then "yes, I confirm" two messages later would book — and
+/// decrement stock for — the same camera twice. BotReplyAttempt does not help here;
+/// it dedupes replies, not orders.
+model Order {
+  id              String    @id @default(uuid())
+  orderNumber     Int       @unique @default(autoincrement())
+  conversationId  String?
+  channel         String    @default("messenger")
+  source          String    @default("bot")
+  status          String    @default("pending")
+  customerName    String?
+  customerPhone   String?
+  deliveryAddress String?
+  totalGel        Decimal   @default(0) @db.Decimal(12, 2)
+  notes           String?
+  /// Verbatim customer message that triggered the booking — the audit answer to
+  /// "why does the bot think this person bought something?"
+  evidenceQuote   String?
+  rawToolCall     Json?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deliveredAt     DateTime?
+  cancelledAt     DateTime?
+
+  items OrderItem[]
+
+  @@index([status])
+  @@index([createdAt])
+  @@index([conversationId])
+  @@map("customer_order")
+}
+
+/// unitPriceGel is copied from Product at booking time, never joined at read time — a
+/// later price change must not silently rewrite what past customers were quoted.
+model OrderItem {
+  id           String  @id @default(uuid())
+  orderId      String
+  order        Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId    String
+  product      Product @relation(fields: [productId], references: [id])
+  quantity     Int
+  unitPriceGel Decimal @db.Decimal(12, 2)
+
+  @@unique([orderId, productId])
+  @@index([productId])
+  @@map("order_item")
+}
+
+/// Append-only stock ledger — every reason stock ever changed, for every workstream.
+/// Product.stockQty is the fast running total; this table is why it holds that value.
+///
+/// reason: 'sale' | 'cancel_restore' | 'purchase' | 'adjustment' | 'initial_count'
+/// (plain strings, matching this schema's existing convention — no Prisma enums
+/// anywhere in this file, so a new reason needs no migration).
+///
+/// refType/refId are a deliberately loose pointer rather than an FK, because the row
+/// being referenced lives in a different workstream's table: 'order' -> Order.id,
+/// 'purchase_order' -> the purchasing module's PurchaseOrder.id, null for a manual
+/// count. An FK here would force every workstream's tables to exist before any of
+/// them could ship.
+model StockMovement {
+  id           String   @id @default(uuid())
+  productId    String
+  product      Product  @relation(fields: [productId], references: [id])
+  delta        Int
+  reason       String
+  refType      String?
+  refId        String?
+  actor        String   @default("bot")
+  note         String?
+  /// stockQty immediately after this row was applied. Makes the ledger readable on
+  /// its own ("it went 12 -> 11 here") without re-summing every prior row.
+  balanceAfter Int
+  createdAt    DateTime @default(now())
+
+  @@index([productId, createdAt])
+  @@index([createdAt])
+  @@index([refType, refId])
+  @@map("stock_movement")
+}
+
+// ---------------------------------------------------------------------------
+// Purchasing — goods bought from suppliers (China) and received into stock.
+// Additive to the shared sales/stock models above. Stock moves ONLY when a
+// purchase order is received, and only through lib/sales/stock.ts
+// (applyStockDelta), never by writing Product.stockQty here.
+// Single currency: GEL. Non-goals: partial receipts, multi-currency,
+// un-receiving, supplier deletion (deactivate instead).
+// ---------------------------------------------------------------------------
