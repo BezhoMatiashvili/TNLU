@@ -5,6 +5,8 @@ import { replyToWebsiteMessage } from "@/lib/bot/reply";
 import { isBotEnabledGlobally } from "@/lib/bot/context";
 import type { ChatTurn } from "@/lib/bot/llm";
 import { clientIp, createRateLimiter } from "@/lib/rateLimit";
+import { listActiveProductsWithImages, productImageUrl } from "@/lib/inventory/images";
+import { alreadySentPhotoSkus, isPhotoLabel, photoLabel, planImageSends } from "@/lib/inventory/botTool";
 import { isInternalTokenRequest } from "@/lib/auth/apiAuth";
 
 const MAX_MESSAGE_LENGTH = 2000;
@@ -86,7 +88,7 @@ export async function POST(request: NextRequest) {
   });
   const history: ChatTurn[] = priorMessages
     .reverse()
-    .filter((m) => m.messageText)
+    .filter((m) => m.messageText && !isPhotoLabel(m.messageText))
     .map((m) => ({ role: m.senderType === "customer" ? "user" : "assistant", content: m.messageText! }));
 
   await prisma.message.create({
@@ -101,7 +103,7 @@ export async function POST(request: NextRequest) {
   });
 
   try {
-    const { text: reply } = await replyToWebsiteMessage(conversation.conversationId, history, message);
+    const { text: reply, actions } = await replyToWebsiteMessage(conversation.conversationId, history, message);
 
     await prisma.message.create({
       data: {
@@ -115,7 +117,43 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    return NextResponse.json({ sessionId, reply });
+    // Product photos the tools asked for: one Message row per photo (labelled so the
+    // history and the don't-resend rule see it) and the URLs the widget renders. Any
+    // failure here degrades to a text-only reply — the text is already persisted.
+    let images: { url: string; thumbUrl: string; alt: string; productId: string; width: number; height: number }[] = [];
+    try {
+      const [catalog, alreadySentSkus] = await Promise.all([
+        listActiveProductsWithImages(),
+        alreadySentPhotoSkus(conversation.conversationId),
+      ]);
+      const planned = planImageSends(actions, catalog, alreadySentSkus);
+      for (const image of planned) {
+        await prisma.message.create({
+          data: {
+            messageId: randomUUID(),
+            conversationId: conversation.conversationId,
+            senderId: pageId,
+            senderType: "page_bot",
+            messageText: photoLabel(image.name, image.sku),
+            createdTime: new Date(),
+            rawJson: { sentByBot: true, productImage: { imageId: image.imageId, productId: image.productId, sku: image.sku } },
+          },
+        });
+      }
+      images = planned.map((image) => ({
+        url: productImageUrl(image.imageId, "full"),
+        thumbUrl: productImageUrl(image.imageId, "thumb"),
+        alt: image.name,
+        productId: image.productId,
+        width: image.width,
+        height: image.height,
+      }));
+    } catch (err) {
+      console.error("[chat] product images failed:", err instanceof Error ? err.message : String(err));
+      images = [];
+    }
+
+    return NextResponse.json({ sessionId, reply, images });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error("[chat] website reply failed:", message);

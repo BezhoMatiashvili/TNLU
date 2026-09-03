@@ -63,7 +63,23 @@ export async function syncConversations(): Promise<{ recordsSynced: number }> {
           // senderType is set only on create — a resync must never downgrade a
           // message we've already tagged 'page_bot' (once the bot exists) back to
           // 'page_human'/'customer' just because it reads the same from.id again.
-          const senderType = msg.from.id === pageId ? "page_human" : "customer";
+          //
+          // A Messenger DM sent from replyToMessage() is already tagged 'page_bot'
+          // by the time this runs (it pre-inserts the Message row before the next
+          // sync tick can see it), so the upsert here hits the update branch and
+          // never touches senderType. A comment-triggered private-reply DM has no
+          // such pre-insert (no Conversation exists yet at send time) — its first
+          // sync tick hits the CREATE branch, so without this lookup it would be
+          // mistagged 'page_human'. Scoped to page-originated messages only (the
+          // minority) to avoid an extra query per customer message.
+          let senderType = msg.from.id === pageId ? "page_human" : "customer";
+          if (senderType === "page_human") {
+            const botAttempt = await prisma.botReplyAttempt.findFirst({
+              where: { sentMessageId: msg.id },
+              select: { id: true },
+            });
+            if (botAttempt) senderType = "page_bot";
+          }
           await prisma.message.upsert({
             where: { messageId: msg.id },
             create: {
@@ -76,8 +92,12 @@ export async function syncConversations(): Promise<{ recordsSynced: number }> {
               createdTime: new Date(msg.created_time),
               rawJson: msg,
             },
+            // Only `from,message,created_time` are requested, so an attachment-only
+            // message (a product photo the bot sent) comes back with an empty
+            // `message`; keeping the stored "[photo] …" label in that case is what lets
+            // the bot's history and its don't-resend rule see the photo.
             update: {
-              messageText: msg.message ?? null,
+              ...(msg.message ? { messageText: msg.message } : {}),
               rawJson: msg,
             },
           });

@@ -111,6 +111,49 @@ export async function graphRequest<T = unknown>(
 }
 
 /**
+ * Multipart POST for the few Graph endpoints that take raw file bytes (the Messenger
+ * attachment upload). Same error mapping as graphRequest; never retried — the only
+ * caller uploads a product photo whose duplicate would just waste a Meta attachment id.
+ */
+export async function graphMultipartRequest<T = unknown>(
+  path: string,
+  options: {
+    accessToken: string;
+    fields: Record<string, string>;
+    file: { field: string; bytes: Uint8Array<ArrayBuffer>; mimeType: string; filename: string };
+  },
+): Promise<T> {
+  const { version } = getConfig();
+  const url = `${GRAPH_HOST}/${version}/${path.replace(/^\/+/, "")}`;
+
+  const form = new FormData();
+  form.set("access_token", options.accessToken);
+  for (const [key, value] of Object.entries(options.fields)) form.set(key, value);
+  form.set(
+    options.file.field,
+    new Blob([options.file.bytes], { type: options.file.mimeType }),
+    options.file.filename,
+  );
+
+  const response = await fetch(url, { method: "POST", body: form });
+  const json = (await response.json().catch(() => null)) as
+    | (T & { error?: { message: string; type?: string; code?: number; error_subcode?: number; fbtrace_id?: string } })
+    | null;
+
+  if (response.ok && json && !("error" in json && json.error)) {
+    return json as T;
+  }
+  const error = json?.error;
+  throw new MetaApiError(
+    error?.message ?? `Graph API request failed with HTTP ${response.status}`,
+    error?.code,
+    error?.error_subcode,
+    error?.type,
+    error?.fbtrace_id,
+  );
+}
+
+/**
  * Graph API pagination follows `paging.next` as an opaque full URL — fetch it directly
  * rather than re-deriving path/params, and stop once a page's `data` is empty (also
  * treats a missing `paging.next` as the end of the collection).

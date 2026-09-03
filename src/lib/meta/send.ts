@@ -1,4 +1,34 @@
-import { graphRequest, getPageAccessToken } from "@/lib/meta/client";
+import { graphMultipartRequest, graphRequest, getPageAccessToken } from "@/lib/meta/client";
+
+/**
+ * Sends a Private Reply DM in response to a Page-post comment via the Send API's
+ * `recipient.comment_id` targeting mode — Meta resolves the commenter internally,
+ * so no PSID lookup is needed. One private reply per comment, within Meta's
+ * policy window; a second attempt or an expired-window attempt surfaces as a
+ * normal Graph API error (no messaging_type param here — that's documented for
+ * PSID-based recipients, not comment_id ones).
+ */
+export async function sendPrivateReplyToComment(
+  pageId: string,
+  commentId: string,
+  text: string,
+): Promise<string> {
+  const pageToken = await getPageAccessToken(pageId);
+
+  // maxRetries: 0 — same reasoning as sendMessengerMessage: a retried transient
+  // error on a non-idempotent send risks a duplicate DM reaching a real customer.
+  const result = await graphRequest<{ message_id: string }>("me/messages", {
+    method: "POST",
+    accessToken: pageToken,
+    maxRetries: 0,
+    params: {
+      recipient: JSON.stringify({ comment_id: commentId }),
+      message: JSON.stringify({ text }),
+    },
+  });
+
+  return result.message_id;
+}
 
 /** Sends a Messenger message via the Send API. Returns the new message's mid. */
 export async function sendMessengerMessage(
@@ -18,6 +48,53 @@ export async function sendMessengerMessage(
     params: {
       recipient: JSON.stringify({ id: recipientPsid }),
       message: JSON.stringify({ text }),
+      messaging_type: "RESPONSE",
+    },
+  });
+
+  return result.message_id;
+}
+
+/**
+ * Uploads image bytes to Meta's Attachment Upload API and returns a reusable
+ * attachment_id. Bytes go up directly (multipart) rather than as a URL because this
+ * app is bound to 127.0.0.1 — Meta could never fetch a URL from it. `is_reusable`
+ * means the id can be sent to any number of customers; lib/inventory/messengerImages.ts
+ * caches it on the ProductImage row.
+ */
+export async function uploadMessengerImageAttachment(
+  pageId: string,
+  bytes: Uint8Array<ArrayBuffer>,
+  mimeType: string,
+): Promise<string> {
+  const pageToken = await getPageAccessToken(pageId);
+  const result = await graphMultipartRequest<{ attachment_id: string }>("me/message_attachments", {
+    accessToken: pageToken,
+    fields: {
+      message: JSON.stringify({ attachment: { type: "image", payload: { is_reusable: true } } }),
+    },
+    file: { field: "filedata", bytes, mimeType, filename: mimeType === "image/png" ? "photo.png" : "photo.jpg" },
+  });
+  return result.attachment_id;
+}
+
+/** Sends a previously uploaded image (by attachment_id) to a PSID. Returns the mid. */
+export async function sendMessengerImage(
+  pageId: string,
+  recipientPsid: string,
+  attachmentId: string,
+): Promise<string> {
+  const pageToken = await getPageAccessToken(pageId);
+
+  // maxRetries: 0 for the same reason as sendMessengerMessage: a retried transient
+  // error could put the same photo in front of a real customer twice.
+  const result = await graphRequest<{ message_id: string }>("me/messages", {
+    method: "POST",
+    accessToken: pageToken,
+    maxRetries: 0,
+    params: {
+      recipient: JSON.stringify({ id: recipientPsid }),
+      message: JSON.stringify({ attachment: { type: "image", payload: { attachment_id: attachmentId } } }),
       messaging_type: "RESPONSE",
     },
   });

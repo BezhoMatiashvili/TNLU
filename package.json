@@ -14,7 +14,8 @@
     "sync:once": "tsx scripts/sync-once.ts",
     "sync:backfill-history": "tsx scripts/sync-once.ts --full-history",
     "seed:products": "tsx scripts/seed-products.ts",
-    "verify:sales": "tsx scripts/verify-sales-flow.ts"
+    "verify:sales": "tsx scripts/verify-sales-flow.ts",
+    "verify:images": "tsx scripts/verify-product-images.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
@@ -29,6 +30,7 @@
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "recharts": "^3.10.1",
+    "sharp": "^0.35.4",
     "tailwind-merge": "^3.6.0",
     "tsx": "^4.23.13",
     "zod": "^4.5.4"

@@ -8,6 +8,7 @@ export function BotSettingsForm() {
   const [enabled, setEnabled] = useState(false);
   const [systemPrompt, setSystemPrompt] = useState("");
   const [faqs, setFaqs] = useState<Faq[]>([]);
+  const [commentAckReply, setCommentAckReply] = useState("");
   const [newQ, setNewQ] = useState("");
   const [newA, setNewA] = useState("");
   const [status, setStatus] = useState<string | null>(null);
@@ -20,16 +21,18 @@ export function BotSettingsForm() {
         setEnabled(data.enabled);
         setSystemPrompt(data.systemPrompt);
         setFaqs(data.faqs);
+        setCommentAckReply(data.commentAckReply);
       })
       .finally(() => setLoading(false));
   }, []);
 
-  async function save(next: { enabled?: boolean; systemPrompt?: string; faqs?: Faq[] }) {
+  async function save(next: { enabled?: boolean; systemPrompt?: string; faqs?: Faq[]; commentAckReply?: string }) {
     setStatus(null);
     const payload = {
       enabled: next.enabled ?? enabled,
       systemPrompt: next.systemPrompt ?? systemPrompt,
       faqs: next.faqs ?? faqs,
+      commentAckReply: next.commentAckReply ?? commentAckReply,
     };
     const res = await fetch("/api/settings/bot", {
       method: "POST",
@@ -42,6 +45,7 @@ export function BotSettingsForm() {
       setEnabled(payload.enabled);
       setSystemPrompt(payload.systemPrompt);
       setFaqs(payload.faqs);
+      setCommentAckReply(payload.commentAckReply);
     }
   }
 

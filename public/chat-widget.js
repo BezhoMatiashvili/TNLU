@@ -33,7 +33,10 @@
     ".tnlu-msg.bot{align-self:flex-start;background:#f1f1f4;color:#111827;}" +
     "#tnlu-chat-form{display:flex;border-top:1px solid #e5e7eb;}" +
     "#tnlu-chat-input{flex:1;border:none;padding:10px;font-size:13px;outline:none;}" +
-    "#tnlu-chat-send{border:none;background:#111827;color:#fff;padding:0 14px;cursor:pointer;font-size:13px;}";
+    "#tnlu-chat-send{border:none;background:#111827;color:#fff;padding:0 14px;cursor:pointer;font-size:13px;}" +
+    ".tnlu-msg.tnlu-img{padding:4px;max-width:85%;}" +
+    ".tnlu-msg img{display:block;max-width:100%;height:auto;border-radius:6px;}" +
+    ".tnlu-msg .tnlu-img-caption{font-size:11px;color:#6b7280;padding:2px 4px 0;}";
   document.head.appendChild(style);
 
   var bubble = document.createElement("button");
@@ -70,6 +73,41 @@
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
+  // Product photos come back as { url, alt, width, height } entries. Built with
+  // createElement (never innerHTML), and only for URLs under the app's own public
+  // image route, so the widget can never be made to load an image from elsewhere.
+  var IMAGE_PATH_PREFIX = "/api/product-images/";
+  function appendImages(images) {
+    if (!Array.isArray(images)) return;
+    images.forEach(function (image) {
+      if (!image || typeof image.url !== "string" || image.url.indexOf(IMAGE_PATH_PREFIX) !== 0) return;
+      var wrap = document.createElement("div");
+      wrap.className = "tnlu-msg bot tnlu-img";
+      var link = document.createElement("a");
+      link.href = apiBase + image.url;
+      link.target = "_blank";
+      link.rel = "noopener";
+      var img = document.createElement("img");
+      img.src = apiBase + image.url;
+      img.alt = typeof image.alt === "string" ? image.alt : "";
+      img.loading = "lazy";
+      if (image.width && image.height) {
+        img.width = image.width;
+        img.height = image.height;
+      }
+      link.appendChild(img);
+      wrap.appendChild(link);
+      if (typeof image.alt === "string" && image.alt) {
+        var caption = document.createElement("div");
+        caption.className = "tnlu-img-caption";
+        caption.textContent = image.alt;
+        wrap.appendChild(caption);
+      }
+      messagesEl.appendChild(wrap);
+    });
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
   formEl.addEventListener("submit", function (e) {
     e.preventDefault();
     var text = inputEl.value.trim();
@@ -98,6 +136,7 @@
             }
           }
           appendMessage(result.data.reply, "bot");
+          appendImages(result.data.images);
         } else {
           appendMessage(result.data.error || "Something went wrong.", "bot");
         }

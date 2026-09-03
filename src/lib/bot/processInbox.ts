@@ -14,8 +14,15 @@ const RECENT_WINDOW_MS = 24 * 60 * 60 * 1000;
 export async function processNewMessages(): Promise<number> {
   const since = new Date(Date.now() - RECENT_WINDOW_MS);
 
+  // Website-widget threads are answered synchronously by /api/chat; their
+  // participantPsid is the widget session id, not a Messenger PSID, so they must
+  // never be pushed through the Send API by this poller.
   const candidates = await prisma.message.findMany({
-    where: { senderType: "customer", createdTime: { gte: since } },
+    where: {
+      senderType: "customer",
+      createdTime: { gte: since },
+      conversation: { platform: { not: "website" } },
+    },
     orderBy: { createdTime: "desc" },
     distinct: ["conversationId"],
   });

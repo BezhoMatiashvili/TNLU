@@ -10,9 +10,12 @@ const PUBLIC_PATHS = ["/login", "/chat", "/chat-widget.js", "/api/chat"];
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  // /api/product-images/* is GET-only catalog photo bytes: the public chat widget's
+  // host page and Messenger users' browsers load them without any admin session.
   if (
     PUBLIC_PATHS.some((path) => pathname === path) ||
-    pathname.startsWith("/api/auth/")
+    pathname.startsWith("/api/auth/") ||
+    pathname.startsWith("/api/product-images/")
   ) {
     return NextResponse.next();
   }

@@ -3,10 +3,21 @@ import { callBot, runBotTurn, type BotAction, type ChatTurn } from "@/lib/bot/ll
 import { buildSystemPrompt, isBotEnabledGlobally } from "@/lib/bot/context";
 import { salesTools } from "@/lib/bot/tools";
 import { isSafetyNetEnabled, recordSaleIfMissed } from "@/lib/sales/commitmentCheck";
-import { sendMessengerMessage } from "@/lib/meta/send";
+import { sendMessengerMessage, sendPrivateReplyToComment } from "@/lib/meta/send";
 import { postCommentReply } from "@/lib/meta/replyComment";
+import { listActiveProductsWithImages } from "@/lib/inventory/images";
+import {
+  alreadySentPhotoSkus,
+  buildProductImagesTool,
+  resolvePhotoActions,
+  withPhotoHints,
+  isPhotoLabel,
+} from "@/lib/inventory/botTool";
+import { dispatchMessengerImages } from "@/lib/inventory/messengerImages";
 
 const HISTORY_TURNS = 10;
+const COMMENT_ACK_REPLY_KEY = "bot_comment_ack_reply";
+const DEFAULT_COMMENT_ACK_REPLY = "Sent you a DM 📩";
 
 async function recordFailure(channel: string, replyingToId: string, err: unknown) {
   const message = err instanceof Error ? err.message : String(err);
@@ -42,20 +53,37 @@ export async function replyToMessage(conversationId: string, messageId: string, 
     });
     const chatHistory: ChatTurn[] = history
       .reverse()
-      .filter((m) => m.messageText)
+      .filter((m) => m.messageText && !isPhotoLabel(m.messageText))
       .map((m) => ({ role: m.senderType === "customer" ? "user" : "assistant", content: m.messageText! }));
+
+    // Product photos: one catalog read feeds the prompt's "photos: yes" flags, the
+    // send_product_images tool's sku enum, and the dispatch after the text goes out.
+    const imageCatalog = await listActiveProductsWithImages();
+    const alreadySentSkus = await alreadySentPhotoSkus(conversationId);
+    const imageTool = buildProductImagesTool(imageCatalog, { alreadySentSkus });
 
     // Sales-enabled: a Messenger thread is private and persistent, so it can hold a
     // phone number and an address and the bot can genuinely close a sale in it.
     const systemPrompt = await buildSystemPrompt(conversation.pageId, {
       sales: true,
       conversationId,
+      skusWithPhotos: imageTool ? imageCatalog.map((product) => product.sku) : undefined,
     });
-    const { text: replyText, toolCalls } = await runBotTurn({
+    const { text: replyText, actions, toolCalls } = await runBotTurn({
       systemPrompt,
       history: chatHistory,
       userMessage: messageText,
-      tools: salesTools({ conversationId, channel: "messenger" }),
+      tools: withPhotoHints(
+        [...salesTools({ conversationId, channel: "messenger" }), ...(imageTool ? [imageTool] : [])],
+        imageCatalog,
+      ),
+    });
+    const photoActions = await resolvePhotoActions({
+      actions,
+      customerMessage: messageText,
+      replyText,
+      catalog: imageCatalog,
+      alreadySentSkus,
     });
 
     await catchMissedSale({
@@ -90,6 +118,19 @@ export async function replyToMessage(conversationId: string, messageId: string, 
         data: { status: "sent", sentMessageId },
       }),
     ]);
+
+    // Photos go out only once the text reply is committed as sent. dispatchMessengerImages
+    // never throws — a failed photo must not turn a delivered reply into a "failed"
+    // attempt (same non-fatal shape as the public-ack failure in replyToComment).
+    await dispatchMessengerImages({
+      pageId: conversation.pageId,
+      recipientPsid: conversation.participantPsid,
+      conversationId,
+      replyingToMessageId: messageId,
+      actions: photoActions,
+      catalog: imageCatalog,
+      alreadySentSkus,
+    });
     return true;
   } catch (err) {
     await recordFailure("messenger", messageId, err);
@@ -97,7 +138,15 @@ export async function replyToMessage(conversationId: string, messageId: string, 
   }
 }
 
-/** Facebook/Instagram post comment: auto-replies via the comment-reply endpoint. */
+/**
+ * Facebook/Instagram post comment: privately DMs the commenter with the bot's
+ * full answer (a Meta Private Reply — recipient.comment_id, no PSID lookup
+ * needed), then posts a short public acknowledgment in place of the old
+ * full-answer public reply. Reuses channel "comment" (not a new channel value)
+ * so comments that already have a "sent" attempt from before this change are
+ * never re-processed — a new channel would have no prior attempt history and
+ * the next poll tick would DM the entire 24h backlog at once.
+ */
 export async function replyToComment(commentId: string): Promise<boolean> {
   if (!(await isBotEnabledGlobally())) return false;
 
@@ -115,11 +164,26 @@ export async function replyToComment(commentId: string): Promise<boolean> {
   try {
     const systemPrompt = await buildSystemPrompt(comment.pageId);
     const replyText = await callBot({ systemPrompt, history: [], userMessage: comment.message });
-    const sentCommentId = await postCommentReply(comment.pageId, commentId, replyText);
+    const sentMessageId = await sendPrivateReplyToComment(comment.pageId, commentId, replyText);
+
+    const ackSetting = await prisma.appSetting.findUnique({ where: { key: COMMENT_ACK_REPLY_KEY } });
+    const ackText = (ackSetting?.value as string | undefined)?.trim() || DEFAULT_COMMENT_ACK_REPLY;
+
+    // The DM already succeeded at this point — a failure posting the public ack
+    // is a lesser, non-fatal problem, not a reason to mark the whole attempt
+    // "failed" (that would misrepresent a successful send and could trigger a
+    // confusing retry/dashboard state).
+    let publicReplyId: string | null = null;
+    let ackError: string | undefined;
+    try {
+      publicReplyId = await postCommentReply(comment.pageId, commentId, ackText);
+    } catch (err) {
+      ackError = `public ack failed: ${err instanceof Error ? err.message : String(err)}`;
+    }
 
     await prisma.botReplyAttempt.update({
       where: { channel_replyingToMessageId: { channel: "comment", replyingToMessageId: commentId } },
-      data: { status: "sent", sentMessageId: sentCommentId },
+      data: { status: "sent", sentMessageId, publicReplyId, errorMessage: ackError },
     });
     return true;
   } catch (err) {
@@ -141,15 +205,30 @@ export async function replyToWebsiteMessage(
   history: ChatTurn[],
   userMessage: string,
 ): Promise<{ text: string; actions: BotAction[] }> {
+  const imageCatalog = await listActiveProductsWithImages();
+  const alreadySentSkus = await alreadySentPhotoSkus(conversationId);
+  const imageTool = buildProductImagesTool(imageCatalog, { alreadySentSkus });
+
   const systemPrompt = await buildSystemPrompt(process.env.META_PAGE_ID ?? "", {
     sales: true,
     conversationId,
+    skusWithPhotos: imageTool ? imageCatalog.map((product) => product.sku) : undefined,
   });
   const { text, actions, toolCalls } = await runBotTurn({
     systemPrompt,
     history,
     userMessage,
-    tools: salesTools({ conversationId, channel: "website" }),
+    tools: withPhotoHints(
+      [...salesTools({ conversationId, channel: "website" }), ...(imageTool ? [imageTool] : [])],
+      imageCatalog,
+    ),
+  });
+  const photoActions = await resolvePhotoActions({
+    actions,
+    customerMessage: userMessage,
+    replyText: text,
+    catalog: imageCatalog,
+    alreadySentSkus,
   });
 
   await catchMissedSale({
@@ -161,7 +240,7 @@ export async function replyToWebsiteMessage(
     botReply: text,
   });
 
-  return { text, actions };
+  return { text, actions: photoActions };
 }
 
 /**
