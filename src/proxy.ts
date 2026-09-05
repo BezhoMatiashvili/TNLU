@@ -6,7 +6,10 @@ import { safeCompare } from "@/lib/auth/timingSafeEqual";
 // /chat, /chat-widget.js and /api/chat are the public-facing chat widget — visitors
 // hitting these have no admin session (they aren't logged into the dashboard), so
 // they must bypass the cookie check below entirely, unlike every other route here.
-const PUBLIC_PATHS = ["/login", "/chat", "/chat-widget.js", "/api/chat"];
+// /api/webhooks/meta is Meta calling us directly — it has no cookie either, and
+// authenticates itself via the GET verify-token / POST signature check instead (see
+// that route for why).
+const PUBLIC_PATHS = ["/login", "/chat", "/chat-widget.js", "/api/chat", "/api/webhooks/meta"];
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;

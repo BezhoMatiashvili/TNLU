@@ -4,8 +4,9 @@ import { replyToMessage, replyToComment } from "@/lib/bot/reply";
 // Only auto-reply to recent activity. Without this, turning the bot on for the
 // first time (or after downtime) would fire replies into a whole backlog of old
 // Messenger threads and post comments — a much bigger blast radius than "reply to
-// what just came in".
-const RECENT_WINDOW_MS = 24 * 60 * 60 * 1000;
+// what just came in". Exported so conversationsSync can apply the same window when
+// deciding whether a conversation is worth an inline reply check mid-sync.
+export const RECENT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Finds the latest customer message per conversation with no BotReplyAttempt yet
@@ -39,6 +40,34 @@ export async function processNewMessages(): Promise<number> {
     if (sent) repliedCount += 1;
   }
   return repliedCount;
+}
+
+/**
+ * Replies to the latest unanswered customer message in a single conversation, if
+ * any. syncConversations() calls this right after upserting each conversation's
+ * messages — a full conversations resync takes 40+ minutes end to end (no
+ * incremental watermark), and Graph's /conversations edge returns the
+ * most-recently-updated conversation first, so a brand-new message is written to
+ * Postgres within seconds of a sync tick starting. Gating the bot's reply on the
+ * entire sync loop finishing meant a live customer could wait 40 minutes for a
+ * reply that could have gone out in seconds; this lets it go out as soon as the
+ * data lands. processNewMessages() still runs after the full sync as a safety
+ * net — the BotReplyAttempt unique constraint makes calling both harmless.
+ */
+export async function replyToConversationIfPending(conversationId: string): Promise<boolean> {
+  const since = new Date(Date.now() - RECENT_WINDOW_MS);
+  const message = await prisma.message.findFirst({
+    where: { conversationId, senderType: "customer", createdTime: { gte: since } },
+    orderBy: { createdTime: "desc" },
+  });
+  if (!message || !message.messageText) return false;
+
+  const alreadyAttempted = await prisma.botReplyAttempt.findUnique({
+    where: { channel_replyingToMessageId: { channel: "messenger", replyingToMessageId: message.messageId } },
+  });
+  if (alreadyAttempted) return false;
+
+  return replyToMessage(conversationId, message.messageId, message.messageText);
 }
 
 /**

@@ -1,8 +1,10 @@
 import { runAllSyncs } from "./runAll";
 
-// How often the server polls Facebook for new messages/comments/leads/ads data.
-// This is what makes the bot "trigger" on a new customer message or comment —
-// there's no webhook, so responsiveness is bounded by this interval.
+// How often the server polls Facebook for leads/ads data and acts as a fallback for
+// messages/comments. The webhook (src/app/api/webhooks/meta/route.ts) is what makes
+// the bot reply within seconds for known conversations; this poll interval only
+// bounds responsiveness for what the webhook can't cover — a brand-new PSID we have
+// no Conversation row for yet, or a missed webhook delivery.
 const POLL_INTERVAL_MS = 60_000;
 
 // A module-level flag wouldn't survive dev-mode HMR re-evaluating this module —

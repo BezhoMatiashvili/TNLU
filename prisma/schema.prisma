@@ -223,6 +223,9 @@ model Conversation {
   analysis ConversationAnalysis?
 
   @@index([updatedTime])
+  // Looked up by the messaging webhook, which only ever has the sender's PSID (never
+  // Meta's own t_xxx conversation id) — see src/app/api/webhooks/meta/route.ts.
+  @@index([pageId, participantPsid])
   @@map("conversation")
 }
 
