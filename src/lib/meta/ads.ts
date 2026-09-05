@@ -1,5 +1,5 @@
 import { graphRequest } from "@/lib/meta/client";
-import { assertWritableAdAccount } from "@/lib/meta/scopeGuard";
+import { assertCampaignInScope, assertWritableAdAccount } from "@/lib/meta/scopeGuard";
 import { assertWritesEnabled, logWriteAction } from "@/lib/meta/writeGate";
 
 export type WriteOpts = { confirm: boolean; actor: string };
@@ -17,11 +17,12 @@ type CampaignSnapshot = {
   status: string;
   daily_budget?: string;
   objective?: string;
+  account_id?: string;
 };
 
 async function fetchCampaign(campaignId: string): Promise<CampaignSnapshot> {
   return graphRequest<CampaignSnapshot>(campaignId, {
-    params: { fields: "id,name,status,daily_budget,objective" },
+    params: { fields: "id,name,status,daily_budget,objective,account_id" },
   });
 }
 
@@ -73,6 +74,26 @@ async function writeCampaignField(
 ): Promise<WriteResult> {
   await guardScopeOrLog(adAccountId, actionType, campaignId, payload, opts.actor);
   const before = await fetchCampaign(campaignId);
+
+  try {
+    assertCampaignInScope(before.account_id);
+  } catch (err) {
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    await logWriteAction({
+      actor: opts.actor,
+      actionType,
+      targetType: "campaign",
+      targetId: campaignId,
+      adAccountId,
+      requestedPayload: payload,
+      previousValue: before,
+      status: "error",
+      dryRun: true,
+      confirmed: false,
+      errorMessage,
+    });
+    throw err;
+  }
 
   if (!opts.confirm) {
     await logWriteAction({

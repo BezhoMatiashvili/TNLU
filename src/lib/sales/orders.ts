@@ -110,6 +110,17 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
   const actor = input.actor ?? "bot";
 
   return prisma.$transaction(async (tx) => {
+    if (input.conversationId) {
+      // Serialize concurrent recordOrder calls for the same conversation. The race this
+      // closes can't be fixed with a row lock on the order itself: the dangerous case is
+      // exactly the one where no pending order exists yet, so there is nothing to lock —
+      // two concurrent calls would both see "no existing order" and both insert one,
+      // double-decrementing stock for a single customer message. This advisory lock is
+      // keyed by conversationId, held for the transaction, and released automatically at
+      // commit or rollback.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${input.conversationId}))`;
+    }
+
     const catalog = await tx.product.findMany({
       select: { id: true, sku: true, name: true, salePriceGel: true, stockQty: true, isActive: true },
     });
@@ -285,8 +296,17 @@ export async function setOrderStatus(
   }
 
   return prisma.$transaction(async (tx) => {
-    const order = await tx.order.findUnique({ where: { id: orderId }, include: { items: true } });
-    if (!order) throw new SalesError(`No order with id ${orderId}.`);
+    // FOR UPDATE, not a plain read: two concurrent status changes on the same order
+    // (e.g. a double-clicked "cancel") would otherwise both read the same starting
+    // status, both decide stock needs restoring, and both restore it — crediting stock
+    // back twice for one cancellation. The second call now blocks here until the first
+    // commits, then sees the already-updated status and no-ops via the check below.
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "customer_order" WHERE "id" = ${orderId} FOR UPDATE
+    `;
+    if (locked.length === 0) throw new SalesError(`No order with id ${orderId}.`);
+
+    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: true } });
     if (order.status === status) {
       return { orderId: order.id, orderNumber: order.orderNumber, status, stockRestored: false };
     }

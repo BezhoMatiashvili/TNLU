@@ -1,13 +1,11 @@
 import { SignJWT, jwtVerify } from "jose";
+import { assertStrongSecret } from "@/lib/auth/secretGuard";
 
 export const SESSION_COOKIE = "tnlu_session";
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 days
 
 function getSecretKey() {
-  const secret = process.env.SESSION_SECRET;
-  if (!secret) {
-    throw new Error("SESSION_SECRET is not set — check your .env file.");
-  }
+  const secret = assertStrongSecret("SESSION_SECRET", process.env.SESSION_SECRET);
   return new TextEncoder().encode(secret);
 }
 

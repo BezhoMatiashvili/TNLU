@@ -6,6 +6,7 @@ import {
   moveProductImage,
   ProductImageNotFoundError,
 } from "@/lib/inventory/images";
+import { unexpectedErrorResponse } from "@/lib/http/errorResponse";
 
 export async function POST(
   request: NextRequest,
@@ -39,6 +40,6 @@ export async function POST(
     if (err instanceof ProductImageNotFoundError) {
       return NextResponse.json({ error: err.message }, { status: 404 });
     }
-    throw err;
+    return unexpectedErrorResponse("products/[productId]/images/[imageId]", err, "Could not update the image.");
   }
 }

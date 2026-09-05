@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth/session";
+import { assertStrongSecret } from "@/lib/auth/secretGuard";
 import { safeCompare } from "@/lib/auth/timingSafeEqual";
 
 /**
@@ -9,7 +10,7 @@ import { safeCompare } from "@/lib/auth/timingSafeEqual";
  * session cookie. Either is sufficient.
  */
 export async function isAuthorizedRequest(request: NextRequest): Promise<boolean> {
-  const internalToken = process.env.INTERNAL_API_TOKEN;
+  const internalToken = assertStrongSecret("INTERNAL_API_TOKEN", process.env.INTERNAL_API_TOKEN);
   const headerToken = request.headers.get("x-internal-api-token");
   if (internalToken && headerToken && safeCompare(headerToken, internalToken)) {
     return true;
@@ -35,7 +36,7 @@ export function actorFromRequest(request: NextRequest): string {
  * endpoint needs to tell an operator test apart from a real customer.
  */
 export function isInternalTokenRequest(request: NextRequest): boolean {
-  const internalToken = process.env.INTERNAL_API_TOKEN;
+  const internalToken = assertStrongSecret("INTERNAL_API_TOKEN", process.env.INTERNAL_API_TOKEN);
   const headerToken = request.headers.get("x-internal-api-token");
   return Boolean(internalToken && headerToken && safeCompare(headerToken, internalToken));
 }

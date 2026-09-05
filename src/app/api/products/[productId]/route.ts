@@ -9,6 +9,7 @@ import {
   ProductSkuConflictError,
   updateProduct,
 } from "@/lib/inventory/products";
+import { unexpectedErrorResponse } from "@/lib/http/errorResponse";
 
 export async function GET(_request: NextRequest, ctx: RouteContext<"/api/products/[productId]">) {
   const { productId } = await ctx.params;
@@ -61,6 +62,6 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/product
     if (err instanceof ProductSkuConflictError || err instanceof ProductHasHistoryError) {
       return NextResponse.json({ error: err.message }, { status: 409 });
     }
-    throw err;
+    return unexpectedErrorResponse("products/[productId]", err, "Could not update the product.");
   }
 }

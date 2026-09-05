@@ -26,3 +26,24 @@ export function assertWritableAdAccount(adAccountId: string): void {
     throw new ScopeViolationError(adAccountId, dedicatedAccountId);
   }
 }
+
+/**
+ * assertWritableAdAccount only validates the ad-account id the caller *claims*
+ * to be writing to — it never confirms the campaign being mutated actually
+ * belongs to that account. Without this second check, a caller could pass the
+ * dedicated account id to clear the first guard while supplying a campaignId
+ * from a different account, leaving Meta's own permission model as the only
+ * real backstop for that mismatch. Graph API returns a campaign's account_id
+ * without the "act_" prefix used everywhere else in this app, hence the
+ * normalization before comparing.
+ */
+export function assertCampaignInScope(campaignAccountId: string | undefined): void {
+  const dedicatedAccountId = process.env.META_DEDICATED_AD_ACCOUNT_ID;
+  if (!dedicatedAccountId) {
+    throw new Error("META_DEDICATED_AD_ACCOUNT_ID is not set in .env.");
+  }
+  const normalized = campaignAccountId ? `act_${campaignAccountId}` : "(unknown account)";
+  if (normalized !== dedicatedAccountId) {
+    throw new ScopeViolationError(normalized, dedicatedAccountId);
+  }
+}

@@ -5,6 +5,7 @@ import {
   parseCreateInput,
   ProductSkuConflictError,
 } from "@/lib/inventory/products";
+import { unexpectedErrorResponse } from "@/lib/http/errorResponse";
 
 // Protected by src/proxy.ts's session-cookie gate like every other /api/* route.
 
@@ -28,6 +29,6 @@ export async function POST(request: NextRequest) {
     if (err instanceof ProductSkuConflictError) {
       return NextResponse.json({ error: err.message }, { status: 409 });
     }
-    throw err;
+    return unexpectedErrorResponse("products", err, "Could not create the product.");
   }
 }

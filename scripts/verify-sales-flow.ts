@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { prisma } from "../src/lib/db";
 import { setStockCount } from "../src/lib/sales/stock";
+import { recordOrder, setOrderStatus } from "../src/lib/sales/orders";
 
 /**
  * End-to-end proof that the bot understands a sale: drive a real Georgian conversation
@@ -84,6 +85,7 @@ async function main() {
   );
 
   let sessionId: string | null = null;
+  let raceConversationId: string | null = null;
 
   try {
     await prisma.$transaction((tx) =>
@@ -222,6 +224,65 @@ async function main() {
         ? `${allProducts.length} product(s) reconcile`
         : drifted.map((p) => `${p.sku}: stockQty=${p.stockQty} ledger=${sumByProduct.get(p.id) ?? 0}`).join("; "),
     );
+
+    // --- part 5: two simultaneous commits on one conversation must book ONE order ---
+    // Calls recordOrder directly rather than through /api/chat: the race window this
+    // proves closed is inside recordOrder itself, and going through the LLM would make
+    // the test slow and non-deterministic without exercising anything different.
+    console.log("\n5. Concurrent booking requests on one conversation:");
+    raceConversationId = `verify:race-${Date.now()}`;
+    const raceInput = {
+      items: [{ sku: TEST_SKU, quantity: 1 }],
+      conversationId: raceConversationId,
+      customerName: "Verify Race",
+      customerPhone: "555000111",
+      deliveryAddress: "Verify test address",
+      actor: "verify-script",
+    };
+    const stockBeforeRace = (await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stockQty;
+
+    const raceResults = await Promise.allSettled([recordOrder(raceInput), recordOrder(raceInput)]);
+    const raceOrders = await prisma.order.findMany({ where: { conversationId: raceConversationId } });
+    check(
+      "concurrent commits book exactly one order",
+      raceOrders.length === 1,
+      `found ${raceOrders.length} order(s); calls: ${raceResults.map((r) => r.status).join(", ")}`,
+    );
+
+    const stockAfterRace = (await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stockQty;
+    check(
+      "concurrent commits decrement stock exactly once",
+      stockAfterRace === stockBeforeRace - 1,
+      `stock ${stockBeforeRace} -> ${stockAfterRace}, expected -1`,
+    );
+
+    // --- part 6: two simultaneous cancellations must restore stock ONCE, not twice ---
+    console.log("\n6. Concurrent cancellation requests on one order:");
+    const raceOrderId = raceOrders[0]?.id;
+    if (raceOrderId) {
+      const cancelResults = await Promise.allSettled([
+        setOrderStatus(raceOrderId, "cancelled", "verify-script"),
+        setOrderStatus(raceOrderId, "cancelled", "verify-script"),
+      ]);
+      const stockAfterCancelRace = (await prisma.product.findUniqueOrThrow({ where: { id: product.id } }))
+        .stockQty;
+      check(
+        "concurrent cancels restore stock exactly once",
+        stockAfterCancelRace === stockAfterRace + 1,
+        `stock ${stockAfterRace} -> ${stockAfterCancelRace}, expected +1; calls: ` +
+          cancelResults.map((r) => r.status).join(", "),
+      );
+      const restoreMovements = await prisma.stockMovement.count({
+        where: { refType: "order", refId: raceOrderId, reason: "cancel_restore" },
+      });
+      check(
+        "exactly one cancel_restore ledger row",
+        restoreMovements === 1,
+        `${restoreMovements} cancel_restore movement(s)`,
+      );
+    } else {
+      check("concurrent cancel test ran", false, "no race order was booked to cancel");
+    }
   } finally {
     // --- restore ------------------------------------------------------------------
     if (!KEEP && sessionId) {
@@ -234,6 +295,16 @@ async function main() {
       }
       await prisma.message.deleteMany({ where: { conversationId } });
       await prisma.conversation.deleteMany({ where: { conversationId } });
+    }
+
+    if (raceConversationId) {
+      const raceOrderIds = (
+        await prisma.order.findMany({ where: { conversationId: raceConversationId }, select: { id: true } })
+      ).map((o) => o.id);
+      if (raceOrderIds.length > 0) {
+        await prisma.stockMovement.deleteMany({ where: { refType: "order", refId: { in: raceOrderIds } } });
+        await prisma.order.deleteMany({ where: { id: { in: raceOrderIds } } });
+      }
     }
 
     await prisma.$transaction((tx) =>

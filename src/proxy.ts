@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth/session";
+import { assertStrongSecret } from "@/lib/auth/secretGuard";
 import { safeCompare } from "@/lib/auth/timingSafeEqual";
 
 // /chat, /chat-widget.js and /api/chat are the public-facing chat widget — visitors
@@ -25,9 +26,9 @@ export async function proxy(request: NextRequest) {
   // cookie check here; the route handler re-validates the header itself
   // (isAuthorizedRequest), so this is not the only line of defense.
   if (pathname.startsWith("/api/ads/") || pathname.startsWith("/api/sales/")) {
-    const internalToken = process.env.INTERNAL_API_TOKEN;
+    const internalToken = assertStrongSecret("INTERNAL_API_TOKEN", process.env.INTERNAL_API_TOKEN);
     const headerToken = request.headers.get("x-internal-api-token");
-    if (internalToken && headerToken && safeCompare(headerToken, internalToken)) {
+    if (headerToken && safeCompare(headerToken, internalToken)) {
       return NextResponse.next();
     }
   }

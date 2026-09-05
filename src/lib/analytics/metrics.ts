@@ -165,7 +165,7 @@ export type SyncTypeStatus = {
   errorMessage: string | null;
 };
 
-const SYNC_TYPES = ["page", "ads", "leads", "conversations", "comments"];
+export const SYNC_TYPES = ["page", "ads", "leads", "conversations", "comments"];
 
 /** Latest SyncRun per sync type (page/ads/leads/conversations), null where a type has never run. */
 export async function getSyncStatusByType(): Promise<(SyncTypeStatus | null)[]> {

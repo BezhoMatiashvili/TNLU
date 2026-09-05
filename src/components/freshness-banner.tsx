@@ -1,14 +1,20 @@
-import { getSyncStatusByType } from "@/lib/analytics/metrics";
+import { getSyncStatusByType, SYNC_TYPES } from "@/lib/analytics/metrics";
 import { timeAgo } from "@/lib/analytics/format";
 import { Badge } from "@/components/ui/badge";
 import { Icon } from "@/components/ui/icon";
 
 const STALE_AFTER_HOURS = 48;
+// A regular poll's jobs finish in seconds; `sync:backfill-history` is the one
+// legitimate case that can run long. An hour comfortably covers a real backfill
+// while still catching a crashed/killed process well before STALE_AFTER_HOURS
+// would otherwise hide it — "running" forever, since finishedAt never gets set.
+const RUNNING_TOO_LONG_HOURS = 1;
 const LABELS: Record<string, string> = {
   page: "Page",
   ads: "Ads",
   leads: "Leads",
   conversations: "Conversations",
+  comments: "Comments",
 };
 
 export async function FreshnessBanner() {
@@ -16,11 +22,14 @@ export async function FreshnessBanner() {
   const now = new Date();
 
   const rows = statuses.map((s, i) => {
-    const type = ["page", "ads", "leads", "conversations"][i];
+    const type = SYNC_TYPES[i];
     if (!s) return { type, state: "never" as const, run: null };
     const hoursOld = (now.getTime() - s.startedAt.getTime()) / 3_600_000;
     if (s.status === "error") return { type, state: "error" as const, run: s };
-    if (s.status === "running") return { type, state: "running" as const, run: s };
+    if (s.status === "running") {
+      if (hoursOld > RUNNING_TOO_LONG_HOURS) return { type, state: "stale" as const, run: s };
+      return { type, state: "running" as const, run: s };
+    }
     if (hoursOld > STALE_AFTER_HOURS) return { type, state: "stale" as const, run: s };
     return { type, state: "fresh" as const, run: s };
   });

@@ -4,6 +4,7 @@ import { ScopeViolationError } from "@/lib/meta/scopeGuard";
 import { WritesDisabledError } from "@/lib/meta/writeGate";
 import { MetaApiError } from "@/lib/meta/client";
 import { isAuthorizedRequest, actorFromRequest } from "@/lib/auth/apiAuth";
+import { unexpectedErrorResponse } from "@/lib/http/errorResponse";
 
 export async function POST(request: NextRequest) {
   if (!(await isAuthorizedRequest(request))) {
@@ -41,6 +42,6 @@ export async function POST(request: NextRequest) {
     if (err instanceof MetaApiError) {
       return NextResponse.json({ error: err.message }, { status: 502 });
     }
-    throw err;
+    return unexpectedErrorResponse("ads/campaigns", err, "Could not create the campaign.");
   }
 }

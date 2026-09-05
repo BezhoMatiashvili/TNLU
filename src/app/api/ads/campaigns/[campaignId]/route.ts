@@ -4,6 +4,7 @@ import { ScopeViolationError } from "@/lib/meta/scopeGuard";
 import { WritesDisabledError } from "@/lib/meta/writeGate";
 import { MetaApiError } from "@/lib/meta/client";
 import { isAuthorizedRequest, actorFromRequest } from "@/lib/auth/apiAuth";
+import { unexpectedErrorResponse } from "@/lib/http/errorResponse";
 
 /**
  * One dynamic route dispatching by `action` rather than three near-identical
@@ -17,6 +18,10 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/ads/cam
   }
 
   const { campaignId } = await ctx.params;
+  if (!/^\d+$/.test(campaignId)) {
+    return NextResponse.json({ error: "campaignId must be a numeric Meta object id." }, { status: 400 });
+  }
+
   const body = await request.json().catch(() => ({}));
   const { action, adAccountId, confirm, dailyBudget } = body;
 
@@ -61,6 +66,6 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/ads/cam
     if (err instanceof MetaApiError) {
       return NextResponse.json({ error: err.message }, { status: 502 });
     }
-    throw err;
+    return unexpectedErrorResponse("ads/campaigns/[campaignId]", err, "Could not update the campaign.");
   }
 }

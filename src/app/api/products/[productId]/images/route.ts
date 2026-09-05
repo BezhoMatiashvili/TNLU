@@ -8,6 +8,7 @@ import {
   MAX_UPLOAD_BYTES,
   ProductImageLimitError,
 } from "@/lib/inventory/images";
+import { unexpectedErrorResponse } from "@/lib/http/errorResponse";
 
 /**
  * Multipart upload of ONE photo (field "file"). One file per request keeps each
@@ -49,6 +50,6 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/product
     if (err instanceof InvalidImageError) {
       return NextResponse.json({ error: err.message }, { status: 422 });
     }
-    throw err;
+    return unexpectedErrorResponse("products/[productId]/images", err, "Could not upload the image.");
   }
 }
