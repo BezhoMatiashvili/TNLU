@@ -114,7 +114,7 @@ const DEFAULT_API_CALL = /default_api\.(\w+)\(([^)]*)\)/;
 const FENCED_CODE_BLOCK = /```(?:python|tool_code)?[\s\S]*```/;
 const RAW_JSON_OBJECT = /\{\s*"\w+"\s*:/;
 
-function escapeRegExp(value: string): string {
+export function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
@@ -189,6 +189,7 @@ function looksLikeTranscriptLeak(text: string, userMessage: string): boolean {
   return normalize(text) === normalize(userMessage);
 }
 
+
 async function postToOpenRouter(
   body: Record<string, unknown>,
 ): Promise<{ message: ProviderMessage; finishReason: string }> {
@@ -241,11 +242,21 @@ export async function runBotTurn({
   userMessage,
   tools = [],
   isValidReply,
+  sanitizeReply,
 }: {
   systemPrompt: string;
   history: ChatTurn[];
   userMessage: string;
   tools?: BotTool[];
+  /**
+   * Optional caller-supplied repair for a reply that is *nearly* right — the sibling of
+   * isValidReply, and the only place model text is ever rewritten rather than rejected.
+   * Returns the text to use plus a short reason when it changed something, which is
+   * logged. Business-specific (it needs to know what the reply's language looks like),
+   * so like isValidReply it lives at the call site, not in this shared module. Runs
+   * before every guard below, so a stripped reply is then judged on its merits.
+   */
+  sanitizeReply?: (text: string) => { text: string; note?: string };
   /**
    * Optional caller-supplied check for "is this actually a customer-facing reply".
    * Business-specific reply policy (e.g. "must contain Georgian script", "must not
@@ -275,6 +286,8 @@ export async function runBotTurn({
   const actions: BotAction[] = [];
   const toolCalls: BotTurnResult["toolCalls"] = [];
   let emptyRetries = 0;
+  /** The correction note currently in `messages`, so the next retry can replace it. */
+  let lastCorrection: Record<string, unknown> | null = null;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     const { message, finishReason } = await postToOpenRouter({
@@ -325,18 +338,28 @@ export async function runBotTurn({
           continue;
         }
 
+        // Repair before judging. A reply that is right apart from one stray token should
+        // be fixed and sent, not thrown away and re-rolled — see sanitizeReply's contract.
+        const repaired = sanitizeReply?.(text) ?? { text };
+        const reply = repaired.text;
+        if (repaired.note) console.warn(`[bot] ${repaired.note}`);
+
         // A code-style call we can't safely execute — an unknown tool name, a write
         // (only read-only tools qualify above), or a shape that didn't parse at all
         // (fenced block, bare call) — must never reach the customer as text. Treat it
         // like the MALFORMED_FUNCTION_CALL case below: retry, since nothing has
         // changed state yet.
-        const isCodeShaped = knownToolNames.length > 0 && looksLikeUnexecutedCode(text, knownToolNames);
-        if (isCodeShaped) {
+        //
+        // The shape tests (a fenced block, a pasted JSON object) need no tool names to be
+        // meaningful, so they must NOT be gated on having tools: callBot passes none, and
+        // gating the whole check meant the comment-DM path — the one channel with no tools
+        // at all — was the only one that would send raw code straight to a customer.
+        if (looksLikeUnexecutedCode(reply, knownToolNames)) {
           if (emptyRetries < MAX_EMPTY_RETRIES) {
             emptyRetries += 1;
             round -= 1; // a retry is not one of the tool rounds
             console.warn(
-              `[bot] discarding code-shaped reply instead of sending it, retry ${emptyRetries}/${MAX_EMPTY_RETRIES}: ${text}`,
+              `[bot] discarding code-shaped reply instead of sending it, retry ${emptyRetries}/${MAX_EMPTY_RETRIES}: ${reply}`,
             );
             continue;
           }
@@ -347,25 +370,25 @@ export async function runBotTurn({
         // leaking out as the "reply" — see looksLikeTranscriptLeak. A bare retry, not a
         // corrective note: this is an artifact of the input shape that produced it, not
         // a language mistake the model tends to repeat verbatim.
-        if (looksLikeTranscriptLeak(text, userMessage)) {
+        if (looksLikeTranscriptLeak(reply, userMessage)) {
           if (emptyRetries < MAX_EMPTY_RETRIES) {
             emptyRetries += 1;
             round -= 1; // a retry is not one of the tool rounds
             console.warn(
-              `[bot] discarding a transcript-leak reply, retry ${emptyRetries}/${MAX_EMPTY_RETRIES}: ${text}`,
+              `[bot] discarding a transcript-leak reply, retry ${emptyRetries}/${MAX_EMPTY_RETRIES}: ${reply}`,
             );
             continue;
           }
           throw new LlmError(`OpenRouter kept leaking the raw transcript instead of a reply (${finishReason}).`);
         }
 
-        const invalidReason = isValidReply?.(text);
+        const invalidReason = isValidReply?.(reply);
         if (invalidReason) {
           if (emptyRetries < MAX_EMPTY_RETRIES) {
             emptyRetries += 1;
             round -= 1; // a retry is not one of the tool rounds
             console.warn(
-              `[bot] discarding a reply that failed isValidReply (${invalidReason}), retry ${emptyRetries}/${MAX_EMPTY_RETRIES}: ${text}`,
+              `[bot] discarding a reply that failed isValidReply (${invalidReason}), retry ${emptyRetries}/${MAX_EMPTY_RETRIES}: ${reply}`,
             );
             // Unlike the code-shaped-leak retry above (a byte-identical resend — that
             // failure mode is transient enough for a blind retry to clear it), this one
@@ -374,21 +397,41 @@ export async function runBotTurn({
             // times). So push an explicit, reason-specific correction into this turn's
             // local message list instead of just asking again unchanged. Never persisted:
             // this `messages` array only lives for this one runBotTurn call.
-            messages.push(
-              { role: "assistant", content: text },
-              {
-                role: "user",
-                content:
-                  `[System note: that reply must be rewritten — ${invalidReason}. Answer the same ` +
-                  "question again, with the same information, but corrected.]",
-              },
-            );
+            //
+            // THREE things here are load-bearing, all learned from a customer-visible leak
+            // (06 Sep): a customer was sent "ბოდიშს ვიხდი, წინა პასუხში შეცდომა დავუშვი" —
+            // an apology for a draft they never saw.
+            //  1. The draft is QUOTED inside the note rather than pushed as its own
+            //     {role:"assistant"} turn. An assistant turn is indistinguishable from a
+            //     message that was actually delivered, so the model treated its blocked
+            //     draft as something the customer had read.
+            //  2. The note says outright that nothing was sent and that it is not from the
+            //     customer. Left as a bare user turn, a correction reads as the CUSTOMER
+            //     complaining, and the model opens its retry by apologising to them.
+            //  3. It REPLACES the previous attempt's note instead of stacking on it. With
+            //     appending, by the third retry the model faced three apparently-sent bad
+            //     replies and three apparent complaints — pushing it harder each round
+            //     toward exactly the grovelling reply this is trying to prevent. Removal is
+            //     by identity, so tool calls made between retries keep their results.
+            if (lastCorrection) {
+              const previousAt = messages.indexOf(lastCorrection);
+              if (previousAt !== -1) messages.splice(previousAt, 1);
+            }
+            lastCorrection = {
+              role: "user",
+              content:
+                "[Internal note — NOT from the customer. The customer has seen nothing: your draft " +
+                `reply was blocked before it could be sent, because ${invalidReason}. The draft was: ` +
+                `"""${reply}""" — write that reply again with the same information, corrected. Do not ` +
+                "apologise for the blocked draft, do not refer to it, and do not mention this note.]",
+            };
+            messages.push(lastCorrection);
             continue;
           }
           throw new LlmError(`OpenRouter kept answering with an invalid reply: ${invalidReason} (${finishReason}).`);
         }
 
-        return { text, actions, toolCalls };
+        return { text: reply, actions, toolCalls };
       }
 
       if (emptyRetries < MAX_EMPTY_RETRIES) {
@@ -465,6 +508,7 @@ export async function callBot(args: {
   history: ChatTurn[];
   userMessage: string;
   isValidReply?: (text: string) => string | null;
+  sanitizeReply?: (text: string) => { text: string; note?: string };
 }): Promise<string> {
   const { text } = await runBotTurn(args);
   return text;

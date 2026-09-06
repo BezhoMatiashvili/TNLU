@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { replyToWebsiteMessage } from "@/lib/bot/reply";
+import { FALLBACK_REPLY_TEXT, replyToWebsiteMessage } from "@/lib/bot/reply";
 import { isBotEnabledGlobally } from "@/lib/bot/context";
 import type { ChatTurn } from "@/lib/bot/llm";
 import { clientIp, createRateLimiter } from "@/lib/rateLimit";
@@ -155,8 +155,15 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ sessionId, reply, images });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error("[chat] website reply failed:", message);
-    return NextResponse.json({ error: "Sorry, something went wrong. Please try again." }, { status: 502 });
+    const detail = err instanceof Error ? err.message : String(err);
+    console.error("[chat] website reply failed:", detail);
+
+    // A Georgian customer gets a Georgian answer even when the turn failed — the same
+    // apology the Messenger path sends (see sendFallbackReply). The old behaviour was a
+    // 502 carrying English error text, which the widget renders to someone who may not
+    // read English and which tells them nothing about what to do next. 200, not 502:
+    // this IS the reply for this turn, and the widget should show it in the thread rather
+    // than treat it as a transport failure.
+    return NextResponse.json({ sessionId, reply: FALLBACK_REPLY_TEXT, images: [], fallback: true });
   }
 }

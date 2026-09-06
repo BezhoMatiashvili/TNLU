@@ -19,7 +19,9 @@ import { replyToWebsiteMessage } from "../src/lib/bot/reply";
  * never written (flipping it would arm the 60s poller against real Messenger threads).
  * The live turn goes through replyToWebsiteMessage, which does not check the flag and
  * sends nothing to Meta. Costs one or two OpenRouter calls. Cleans up its own
- * conversation. Requires at least one active product with a photo.
+ * conversation. Requires at least one active, IN STOCK product with a photo — the bot's
+ * photo catalog excludes anything at zero stock, since it must not illustrate a product
+ * it is required to refuse (see listActiveProductsWithImages).
  */
 
 let failures = 0;

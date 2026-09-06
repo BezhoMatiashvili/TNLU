@@ -234,9 +234,20 @@ export async function getImageBytes(
   return row ? { bytes: new Uint8Array(row.data), mimeType: row.mimeType } : null;
 }
 
+/**
+ * The products the bot may show photos of — in stock only.
+ *
+ * Stock is part of this filter, not just `isActive`, because this list becomes the
+ * send_product_images sku enum AND the "photos: yes" flags in the prompt, and the tool
+ * layer then tells the model to "call send_product_images with those skus NOW" whenever
+ * one is relevant. That turned into an instruction to illustrate a camera the same prompt
+ * forbids offering — a customer being shown a photo of something the shop then has to
+ * refuse them. A product that cannot be sold has no business being advertised in the
+ * chat, so it leaves the photo catalog entirely until it is back in stock.
+ */
 export async function listActiveProductsWithImages(): Promise<ProductWithImages[]> {
   return prisma.product.findMany({
-    where: { isActive: true, images: { some: {} } },
+    where: { isActive: true, stockQty: { gt: 0 }, images: { some: {} } },
     orderBy: { name: "asc" },
     select: {
       id: true,

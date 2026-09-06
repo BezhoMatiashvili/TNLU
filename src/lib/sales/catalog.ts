@@ -155,13 +155,33 @@ export function formatCatalogForPrompt(
     );
   }
 
-  sections.push(
-    "",
-    "Quote prices exactly as listed, in GEL, and only from the IN STOCK section. If the customer",
-    "asks for something in the OUT OF STOCK section or not on this list at all, say honestly that",
-    "it is not available right now and offer the closest IN STOCK alternative — never promise a",
-    "delivery date for it.",
-  );
+  // Two different closings, because telling a model to "offer the closest IN STOCK
+  // alternative" when the IN STOCK section is empty is an instruction it cannot follow.
+  // Observed live on 06 Sep, with every product at zero: the bot worked its way down the
+  // catalog offering one unavailable camera after another, contradicting itself each time,
+  // because the only instruction it had was to keep offering alternatives.
+  if (inStockLines.length > 0) {
+    sections.push(
+      "",
+      "Quote prices exactly as listed, in GEL, and only from the IN STOCK section. If the customer",
+      "asks for something in the OUT OF STOCK section or not on this list at all, say honestly that",
+      "it is not available right now and offer the closest IN STOCK alternative — never promise a",
+      "delivery date for it.",
+    );
+  } else {
+    sections.push(
+      "",
+      "NOTHING is in stock at the moment, so there is no alternative to offer and no price to quote.",
+      "Do not offer, recommend or promise any product from the list above, and do not take an order.",
+      "Say honestly that the item is not in stock right now and that new stock is expected soon, then",
+      "ask for the customer's phone number so a colleague can call them the moment it arrives. Be warm",
+      "and brief about it — one apology is enough, and never invent a delivery date.",
+      "Once the customer HAS given a phone number, do not ask for it again and do not repeat the same",
+      "apology: thank them, confirm a colleague will call them as soon as it is back, and answer",
+      "whatever they ask next. Never send the same message twice — read what they just wrote and",
+      "respond to that.",
+    );
+  }
 
   return sections.join("\n");
 }

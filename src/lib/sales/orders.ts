@@ -28,6 +28,14 @@ export type RecordOrderInput = {
   notes?: string | null;
   rawToolCall?: unknown;
   actor?: string;
+  /**
+   * Let this order take more units than are on the shelf. Off by default, which is the
+   * business's chosen policy: the bot must REFUSE what it cannot deliver rather than
+   * book it. This flag is the single switch that policy lives behind — a human who
+   * deliberately wants to take a backorder from the dashboard can pass it; the bot
+   * never does. See the availability check below for what it costs to get this wrong.
+   */
+  allowBackorder?: boolean;
 };
 
 export type RecordedOrderLine = {
@@ -157,6 +165,30 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
       if (!productById.has(item.productId)) {
         const product = catalog.find((p) => p.id === item.productId);
         if (product) productById.set(item.productId, product);
+      }
+    }
+
+    // Availability, checked before anything is written — no order row, no stock move.
+    // Observed live (order #23, 06 Sep): with no check here the safety net booked a camera
+    // that was at 0, drove stock to -1, and the customer was told in that same turn that
+    // the order could NOT be confirmed because it was out of stock. An order the customer
+    // was told does not exist is worse than a lost sale — nobody ships it, and the shop's
+    // stock number is a lie from then on. Only an INCREASE is checked: restating an
+    // existing basket unchanged (difference 0) and reducing or cancelling a line must keep
+    // working, since those are how a booked order gets amended and how cancel_order gives
+    // the units back.
+    if (!input.allowBackorder) {
+      for (const productId of new Set([...target.keys(), ...previous.keys()])) {
+        const difference = (target.get(productId) ?? 0) - (previous.get(productId)?.quantity ?? 0);
+        if (difference <= 0) continue;
+        const product = productById.get(productId)!;
+        if (product.stockQty < difference) {
+          throw new SalesError(
+            `"${product.name}" (${product.sku}) is out of stock — ${Math.max(product.stockQty, 0)} ` +
+              `available, ${difference} needed. Do NOT record this order and do NOT promise the ` +
+              "product. Tell the customer honestly that it is not available right now.",
+          );
+        }
       }
     }
 

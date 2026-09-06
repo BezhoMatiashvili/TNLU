@@ -35,12 +35,14 @@ export type StockAfter = { id: string; sku: string; name: string; stockQty: numb
  * number while leaving no record of why, and from then on SUM(delta) no longer
  * reconciles with stockQty and nobody can tell which of the two is lying.
  *
- * Stock is allowed to go NEGATIVE. That is a deliberate call for a cash-on-delivery
- * business whose real inventory count is only now being entered: a negative number is
- * a visible backorder the owner can act on, whereas refusing the booking would mean a
- * bot turning away a real paying customer over a count that may simply not be typed in
- * yet. The bot is told separately (see lib/sales/catalog.ts) not to *promise*
- * availability it does not have.
+ * This function still permits a NEGATIVE result, because a manual correction or a
+ * deliberate human-taken backorder has to be expressible in the ledger. It is no longer
+ * something the bot can cause: recordOrder refuses to book more units than are on the
+ * shelf unless it is passed allowBackorder, and the bot never passes it. That rule was
+ * added after the alternative was tried and failed in front of a real customer — order
+ * #23 (06 Sep) was booked at stock 0 while the same reply told the customer it could not
+ * be confirmed, leaving a phantom order nobody would ever ship and a stock count of -1.
+ * A lost sale is recoverable; a sale the customer does not know they made is not.
  */
 export async function applyStockDelta(
   tx: Prisma.TransactionClient,

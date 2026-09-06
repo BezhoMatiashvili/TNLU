@@ -130,8 +130,18 @@ export async function recordSaleIfMissed(args: {
   // its items as the COMPLETE basket, and this pass can only ever name one product and
   // usually no quantity, so re-booking would quietly shrink a 2-unit order to 1 and
   // hand the difference back to stock, over and over, one message at a time.
+  //
+  // "Everything needed" deliberately means phone AND address, not those plus a name. A
+  // Messenger customer's name lives in the thread metadata, not in anything they type, so
+  // the classifier reads it back as null on essentially every real order — and requiring a
+  // name here left the guard permanently unable to fire. Observed live on order #23: the
+  // pass re-ran on the very next message 15 seconds later, and would have re-run on every
+  // "thanks" and "when will it arrive?" after that, forever, each time paying for a
+  // classify call and re-writing the order's notes and rawToolCall over the original
+  // booking evidence. Phone plus address is what a courier actually needs; a missing name
+  // is not worth an unbounded loop.
   const openOrder = await getOpenOrderForConversation(args.conversationId);
-  if (openOrder?.customerName && openOrder.customerPhone && openOrder.deliveryAddress) {
+  if (openOrder?.customerPhone && openOrder.deliveryAddress) {
     return null; // already booked with everything needed — nothing to add, and no LLM call needed
   }
 
@@ -150,6 +160,24 @@ export async function recordSaleIfMissed(args: {
     (value) => typeof value === "string" && value.trim().length > 0,
   );
   if (details.length < 2) return null;
+
+  // Never book what the shop cannot deliver. recordOrder would refuse this anyway, but
+  // stopping here keeps a routine, expected outcome ("customer wanted the one thing we
+  // don't have") out of catchMissedSale's error log, and turns it into the one line the
+  // owner can actually act on — a real customer, with a phone number, who wanted a camera
+  // that was not there. Checked after the two-detail gate so only a genuinely bookable
+  // commitment is ever reported as lost. Observed live (order #23, 06 Sep): this pass
+  // booked a camera at stock 0 in the very same turn whose reply told the customer it was
+  // out of stock — the reply and the database contradicting each other is the failure this
+  // whole module exists to prevent, not to cause.
+  if (!openOrder && product && product.stockQty <= 0) {
+    console.warn(
+      `[sales] lost sale: customer committed to ${product.sku} but it is out of stock ` +
+        `(conversation ${args.conversationId}, phone ${verdict.customerPhone ?? "not given"}) — ` +
+        "no order booked",
+    );
+    return null;
+  }
 
   const quantity = Number.isInteger(verdict.quantity) && (verdict.quantity ?? 0) > 0 ? verdict.quantity! : 1;
 

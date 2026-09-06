@@ -15,7 +15,8 @@
     "sync:backfill-history": "tsx scripts/sync-once.ts --full-history",
     "seed:products": "tsx scripts/seed-products.ts",
     "verify:sales": "tsx scripts/verify-sales-flow.ts",
-    "verify:images": "tsx scripts/verify-product-images.ts"
+    "verify:images": "tsx scripts/verify-product-images.ts",
+    "verify:guards": "tsx scripts/verify-bot-guards.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",

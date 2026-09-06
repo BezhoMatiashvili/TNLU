@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { callBot, runBotTurn, type BotAction, type ChatTurn } from "@/lib/bot/llm";
+import { callBot, escapeRegExp, runBotTurn, type BotAction, type ChatTurn } from "@/lib/bot/llm";
 import { buildSystemPrompt, isBotEnabledGlobally } from "@/lib/bot/context";
 import { salesTools } from "@/lib/bot/tools";
 import { listActiveProducts, type CatalogProduct } from "@/lib/sales/catalog";
@@ -20,16 +20,59 @@ const HISTORY_TURNS = 10;
 const COMMENT_ACK_REPLY_KEY = "bot_comment_ack_reply";
 const DEFAULT_COMMENT_ACK_REPLY = "Sent you a DM 📩";
 
-// Georgian Unicode block. The leak this guards against (see runBotTurn's isValidReply)
-// is the model narrating its own next step instead of replying — observed live, always in
-// plain English with zero Georgian characters. Deliberately loose (any single Georgian
-// character passes): Georgian written in Latin letters is a legitimate, previously-accepted
-// reply style for this business (the customer-facing rule allows it), and a majority-script
-// threshold was tried and reverted after it rejected a genuine Latin-transliterated order
-// confirmation into total silence (see scripts/verify-sales-flow.ts run history) — this
-// check only needs to catch replies with NO Georgian at all, which is what an English leak
-// looks like.
-const isGeorgianReply = (text: string) => /[Ⴀ-ჿ]/.test(text);
+const GEORGIAN_SCRIPT = /[Ⴀ-ჿ]/;
+
+/**
+ * Product names, units and model numbers this business genuinely writes in Latin even in
+ * a Georgian sentence ("4G კამერა UPS ბატარეით"). Removed before measuring the script
+ * ratio below so a correct reply is never punished for naming its own products.
+ */
+const LATIN_TECHNICAL_TERMS = /\b(4g|3g|5g|wifi|wi-fi|ups|ptz|sim|hd|mp|gb|tb|ip|dvr|nvr|usb|sd|led|ir|tnlu)\b/gi;
+
+/**
+ * True when the reply is actually written in Georgian script, not merely contaminated
+ * with one Georgian character.
+ *
+ * The old rule was "contains at least one Georgian letter", which let this through to a
+ * real customer on 06 Sep:
+ *   "yacn:gadagichartet kvelaperi rac gvaqvs sashvaleba ... mara samწuxarod mi"
+ * — Latin-transliterated, largely nonsense, and passing only on the single "წ" buried in
+ * it. A majority-script threshold was tried once before and reverted, because back then a
+ * rejection meant the customer got NOTHING; that reason is gone (sendFallbackReply now
+ * always answers), and the business's own system prompt has since been made explicit that
+ * Latin-letter Georgian is not an acceptable reply style. So the threshold is back, with
+ * the product vocabulary excluded so it cannot misfire on "4G კამერა UPS ბატარეით".
+ */
+export function isGeorgianReply(text: string): boolean {
+  const letters = text.replace(LATIN_TECHNICAL_TERMS, " ").match(/[Ⴀ-ჿA-Za-z]/g);
+  if (!letters) return false; // no letters at all — an emoji-only reply is not an answer
+  const georgian = letters.filter((letter) => GEORGIAN_SCRIPT.test(letter)).length;
+  return georgian * 2 > letters.length;
+}
+
+/**
+ * A single stray Latin word alone on the first line, with the real reply underneath.
+ * Observed live twice, both sent to customers: "wdmGfgfdsx\nვერ შევძელი შეკვეთის
+ * დადასტურება…" and "kinder 4G კამერა…" — the model emitting one junk token before
+ * starting its actual answer. Every guard passed it: the body is real Georgian, and there
+ * is no code shape, no transcript label and no price in it.
+ *
+ * This one REPAIRS instead of rejecting, unlike every other check here, and deliberately:
+ * the body of both observed replies was correct and useful, so discarding it would have
+ * cost those customers a good answer over a stray token. The shape is kept narrow — one
+ * bare Latin word, no digits, no punctuation, no spaces, with Georgian in what follows —
+ * so a real opening line ("გამარჯობა!", "130 ₾", "OK 😊") cannot match.
+ */
+export function stripJunkPrefixLine(text: string): { text: string; note?: string } {
+  const newline = text.indexOf("\n");
+  if (newline === -1) return { text };
+
+  const firstLine = text.slice(0, newline).trim();
+  const rest = text.slice(newline + 1).trim();
+  if (!/^[A-Za-z]{4,40}$/.test(firstLine) || !GEORGIAN_SCRIPT.test(rest)) return { text };
+
+  return { text: rest, note: `stripped a junk first line before sending: ${firstLine}` };
+}
 
 /**
  * True when `text` quotes the exact GEL price of a product that is currently out of
@@ -40,15 +83,25 @@ const isGeorgianReply = (text: string) => /[Ⴀ-ჿ]/.test(text);
  * either. The catalog and check_stock fixes are necessary but were not sufficient on
  * their own, so this cross-checks the actual reply text against live stock as a
  * backstop, the same way isGeorgianReply backstops the language rule.
+ *
+ * The pattern is built from the price rather than interpolated raw: salePriceGel is a
+ * decimal, and an unescaped "129.5" would turn the "." into a wildcard that matches
+ * "1295 ₾" — a false positive that blocks a perfectly good reply. It is written to accept
+ * every spelling the model actually uses — "130 ₾", "130.00 ₾", "130,00 ლარი", "₾130",
+ * "130 lari" — since the original, which required the exact digits followed by one of
+ * three currency words, missed all but the first.
  */
-function mentionsOutOfStockPrice(text: string, products: CatalogProduct[]): boolean {
-  return products.some(
-    (p) => p.stockQty <= 0 && new RegExp(`${p.salePriceGel}[\\s-]*(₾|gel|ლარ)`, "i").test(text),
-  );
+export function mentionsOutOfStockPrice(text: string, products: CatalogProduct[]): boolean {
+  const currency = "(?:₾|gel|lari|ლარ)";
+  return products.some((p) => {
+    if (p.stockQty > 0) return false;
+    const amount = `${escapeRegExp(String(Math.trunc(Number(p.salePriceGel))))}(?:[.,]\\d{1,2})?`;
+    return new RegExp(`(?:${amount}\\s*-?\\s*${currency}|${currency}\\s*-?\\s*${amount})`, "i").test(text);
+  });
 }
 
 /** Combined isValidReply for the sales-enabled channels (Messenger, website widget). */
-function validateSalesReply(text: string, products: CatalogProduct[]): string | null {
+export function validateSalesReply(text: string, products: CatalogProduct[]): string | null {
   if (!isGeorgianReply(text)) return "it was not written in Georgian";
   if (mentionsOutOfStockPrice(text, products)) {
     return "it quoted a price for a product that is currently out of stock — never quote a price for " +
@@ -69,6 +122,58 @@ async function recordFailure(channel: string, replyingToId: string, err: unknown
     create: { channel, replyingToMessageId: replyingToId, status: "failed", errorMessage: message },
     update: { status: "failed", errorMessage: message },
   });
+}
+
+/** Recognises the rows sendFallbackReply writes, so they can be kept out of the history. */
+function isFallbackMessage(rawJson: unknown): boolean {
+  return typeof rawJson === "object" && rawJson !== null && (rawJson as { fallback?: unknown }).fallback === true;
+}
+
+export const FALLBACK_REPLY_TEXT =
+  "ბოდიში, ტექნიკური სირთულის გამო პასუხის გაცემა ვერ მოხერხდა. ჩვენი გუნდი მალე პირადად დაგიკავშირდებათ.";
+
+/**
+ * Last resort for a live Messenger DM: runBotTurn (most commonly repeated isValidReply
+ * failures — a weak model can keep answering in English no matter how it's corrected,
+ * see llm.ts) or anything else in the try block above can throw, and the old behaviour
+ * was to record the failure and leave the customer with total silence — worse than a
+ * bad reply, since a DM has no visible error state the way the website widget does.
+ * Sends a short, honest Georgian apology instead of the real answer so the customer
+ * always sees SOMETHING, and records the original error in errorMessage for diagnosis.
+ * Never throws: a failure here (e.g. the Send API itself is down) just falls back to
+ * the pre-existing recordFailure behaviour in the caller.
+ */
+async function sendFallbackReply(
+  conversation: { conversationId: string; pageId: string; participantPsid: string | null },
+  messageId: string,
+  err: unknown,
+): Promise<boolean> {
+  if (!conversation.participantPsid) return false;
+  try {
+    const sentMessageId = await sendMessengerMessage(conversation.pageId, conversation.participantPsid, FALLBACK_REPLY_TEXT);
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    await prisma.$transaction([
+      prisma.message.create({
+        data: {
+          messageId: sentMessageId,
+          conversationId: conversation.conversationId,
+          senderId: conversation.pageId,
+          senderType: "page_bot",
+          messageText: FALLBACK_REPLY_TEXT,
+          createdTime: new Date(),
+          rawJson: { sentByBot: true, fallback: true } as never,
+        },
+      }),
+      prisma.botReplyAttempt.upsert({
+        where: { channel_replyingToMessageId: { channel: "messenger", replyingToMessageId: messageId } },
+        create: { channel: "messenger", replyingToMessageId: messageId, status: "sent_fallback", sentMessageId, errorMessage },
+        update: { status: "sent_fallback", sentMessageId, errorMessage },
+      }),
+    ]);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Messenger DM: auto-replies via the Send API. Returns true if a reply was sent. */
@@ -100,9 +205,13 @@ export async function replyToMessage(conversationId: string, messageId: string, 
       orderBy: { createdTime: "desc" },
       take: HISTORY_TURNS,
     });
+    // Fallback apologies are excluded along with photo labels. A "sorry, technical
+    // difficulty" message (see sendFallbackReply) is not something the bot decided to
+    // say — replaying it as the bot's own previous turn invites the model to keep
+    // apologising for, or explaining, a problem the customer never asked about.
     const chatHistory: ChatTurn[] = history
       .reverse()
-      .filter((m) => m.messageText && !isPhotoLabel(m.messageText))
+      .filter((m) => m.messageText && !isPhotoLabel(m.messageText) && !isFallbackMessage(m.rawJson))
       .map((m) => ({ role: m.senderType === "customer" ? "user" : "assistant", content: m.messageText! }));
 
     // Product photos: one catalog read feeds the prompt's "photos: yes" flags, the
@@ -128,6 +237,7 @@ export async function replyToMessage(conversationId: string, messageId: string, 
         imageCatalog,
       ),
       isValidReply: (candidate) => validateSalesReply(candidate, products),
+      sanitizeReply: stripJunkPrefixLine,
     });
     const photoActions = await resolvePhotoActions({
       actions,
@@ -184,8 +294,11 @@ export async function replyToMessage(conversationId: string, messageId: string, 
     });
     return true;
   } catch (err) {
-    await recordFailure("messenger", messageId, err);
-    return false;
+    const fallbackSent = await sendFallbackReply(conversation, messageId, err);
+    if (!fallbackSent) {
+      await recordFailure("messenger", messageId, err);
+    }
+    return fallbackSent;
   }
 }
 
@@ -214,7 +327,13 @@ export async function replyToComment(commentId: string): Promise<boolean> {
 
   try {
     const systemPrompt = await buildSystemPrompt(comment.pageId);
-    const replyText = await callBot({ systemPrompt, history: [], userMessage: comment.message, isValidReply: validateCommentReply });
+    const replyText = await callBot({
+      systemPrompt,
+      history: [],
+      userMessage: comment.message,
+      isValidReply: validateCommentReply,
+      sanitizeReply: stripJunkPrefixLine,
+    });
     const sentMessageId = await sendPrivateReplyToComment(comment.pageId, commentId, replyText);
 
     const ackSetting = await prisma.appSetting.findUnique({ where: { key: COMMENT_ACK_REPLY_KEY } });
@@ -238,8 +357,22 @@ export async function replyToComment(commentId: string): Promise<boolean> {
     });
     return true;
   } catch (err) {
-    await recordFailure("comment", commentId, err);
-    return false;
+    // Same reasoning as the Messenger path: someone who commented and was promised a DM
+    // and then hears nothing has been ignored, as far as they can tell. A short honest
+    // apology is worth more than silence, and it is still recorded as a fallback so the
+    // original error stays visible.
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    try {
+      const sentMessageId = await sendPrivateReplyToComment(comment.pageId, commentId, FALLBACK_REPLY_TEXT);
+      await prisma.botReplyAttempt.update({
+        where: { channel_replyingToMessageId: { channel: "comment", replyingToMessageId: commentId } },
+        data: { status: "sent_fallback", sentMessageId, errorMessage },
+      });
+      return true;
+    } catch {
+      await recordFailure("comment", commentId, err);
+      return false;
+    }
   }
 }
 
