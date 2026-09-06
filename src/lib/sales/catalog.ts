@@ -145,6 +145,25 @@ export function formatCatalogForPrompt(
     ...(inStockLines.length > 0 ? inStockLines : ["(none currently in stock)"]),
   ];
 
+  // The description on each line is the WHOLE truth about that product, and has to be
+  // said so explicitly. Observed live the moment stock was entered: asked for a camera
+  // with a battery, the bot offered the 4G UPS camera (correct) and then added that the
+  // indoor WiFi camera "also has a battery" — it does not, its own description says it
+  // plugs into mains power. The model invented the one feature that would make a second
+  // product fit the request. Quoting a price for something unavailable is caught after
+  // the fact by mentionsOutOfStockPrice; an invented specification cannot be pattern
+  // matched, so the prompt has to close it, and a customer who buys on a fabricated spec
+  // finds out at the door.
+  if (inStockLines.length > 0) {
+    sections.push(
+      "",
+      "The text after each product is everything that is known about it. Never add a feature it",
+      "does not list — no battery, solar panel, night vision, zoom, waterproofing or resolution",
+      "unless it is written above. If the customer asks for a feature that no IN STOCK product",
+      "has, say plainly that none of the available models have it rather than stretching one to fit.",
+    );
+  }
+
   if (outOfStockLines.length > 0) {
     sections.push(
       "",
