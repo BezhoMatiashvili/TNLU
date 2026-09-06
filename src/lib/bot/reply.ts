@@ -19,6 +19,17 @@ const HISTORY_TURNS = 10;
 const COMMENT_ACK_REPLY_KEY = "bot_comment_ack_reply";
 const DEFAULT_COMMENT_ACK_REPLY = "Sent you a DM 📩";
 
+// Georgian Unicode block. The leak this guards against (see runBotTurn's isValidReply)
+// is the model narrating its own next step instead of replying — observed live, always in
+// plain English with zero Georgian characters. Deliberately loose (any single Georgian
+// character passes): Georgian written in Latin letters is a legitimate, previously-accepted
+// reply style for this business (the customer-facing rule allows it), and a majority-script
+// threshold was tried and reverted after it rejected a genuine Latin-transliterated order
+// confirmation into total silence (see scripts/verify-sales-flow.ts run history) — this
+// check only needs to catch replies with NO Georgian at all, which is what an English leak
+// looks like.
+const isGeorgianReply = (text: string) => /[Ⴀ-ჿ]/.test(text);
+
 async function recordFailure(channel: string, replyingToId: string, err: unknown) {
   const message = err instanceof Error ? err.message : String(err);
   await prisma.botReplyAttempt.upsert({
@@ -46,8 +57,14 @@ export async function replyToMessage(conversationId: string, messageId: string, 
   }
 
   try {
+    // Exclude the message being replied to: both callers persist the incoming customer
+    // message before calling into this function, so without this filter it would be the
+    // newest row here AND get appended again below as `userMessage` — two consecutive,
+    // byte-identical {role: "user"} turns with nothing between them. Observed live: that
+    // degenerate shape pushed the model into echoing the transcript structure back
+    // (a "user" role label plus the question, duplicated) instead of answering it.
     const history = await prisma.message.findMany({
-      where: { conversationId },
+      where: { conversationId, messageId: { not: messageId } },
       orderBy: { createdTime: "desc" },
       take: HISTORY_TURNS,
     });
@@ -77,6 +94,7 @@ export async function replyToMessage(conversationId: string, messageId: string, 
         [...salesTools({ conversationId, channel: "messenger" }), ...(imageTool ? [imageTool] : [])],
         imageCatalog,
       ),
+      isValidReply: isGeorgianReply,
     });
     const photoActions = await resolvePhotoActions({
       actions,
@@ -163,7 +181,7 @@ export async function replyToComment(commentId: string): Promise<boolean> {
 
   try {
     const systemPrompt = await buildSystemPrompt(comment.pageId);
-    const replyText = await callBot({ systemPrompt, history: [], userMessage: comment.message });
+    const replyText = await callBot({ systemPrompt, history: [], userMessage: comment.message, isValidReply: isGeorgianReply });
     const sentMessageId = await sendPrivateReplyToComment(comment.pageId, commentId, replyText);
 
     const ackSetting = await prisma.appSetting.findUnique({ where: { key: COMMENT_ACK_REPLY_KEY } });
@@ -222,6 +240,7 @@ export async function replyToWebsiteMessage(
       [...salesTools({ conversationId, channel: "website" }), ...(imageTool ? [imageTool] : [])],
       imageCatalog,
     ),
+    isValidReply: isGeorgianReply,
   });
   const photoActions = await resolvePhotoActions({
     actions,

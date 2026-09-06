@@ -1,5 +1,18 @@
 import { graphMultipartRequest, graphRequest, getPageAccessToken } from "@/lib/meta/client";
 
+// Meta's Send API hard-rejects any text message over 2000 chars with error #100 —
+// the whole send fails and the customer gets nothing, not a shortened reply. The
+// system prompt already asks the bot to keep replies short (lib/bot/context.ts), but
+// an occasional long reply still gets through it, so this is the safety net that
+// keeps that case a truncated reply instead of total silence.
+const MAX_MESSAGE_TEXT_LENGTH = 2000;
+
+function truncateForSend(text: string): string {
+  if (text.length <= MAX_MESSAGE_TEXT_LENGTH) return text;
+  const ellipsis = "…";
+  return text.slice(0, MAX_MESSAGE_TEXT_LENGTH - ellipsis.length) + ellipsis;
+}
+
 /**
  * Sends a Private Reply DM in response to a Page-post comment via the Send API's
  * `recipient.comment_id` targeting mode — Meta resolves the commenter internally,
@@ -23,7 +36,7 @@ export async function sendPrivateReplyToComment(
     maxRetries: 0,
     params: {
       recipient: JSON.stringify({ comment_id: commentId }),
-      message: JSON.stringify({ text }),
+      message: JSON.stringify({ text: truncateForSend(text) }),
     },
   });
 
@@ -47,7 +60,7 @@ export async function sendMessengerMessage(
     maxRetries: 0,
     params: {
       recipient: JSON.stringify({ id: recipientPsid }),
-      message: JSON.stringify({ text }),
+      message: JSON.stringify({ text: truncateForSend(text) }),
       messaging_type: "RESPONSE",
     },
   });

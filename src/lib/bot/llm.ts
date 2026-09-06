@@ -32,6 +32,13 @@ export type BotTool = {
   /** JSON Schema for the arguments, as sent to the provider. */
   parameters: Record<string, unknown>;
   execute: (args: Record<string, unknown>) => Promise<ToolExecution>;
+  /**
+   * True only for tools that cannot change any state (e.g. a stock lookup). Gates the
+   * code-style-tool-call recovery below: a write parsed out of un-structured model
+   * prose by regex is not trustworthy enough to execute, so only read-only tools are
+   * eligible for that recovery — a code-style write is treated as malformed instead.
+   */
+  readOnly?: boolean;
 };
 
 export type BotTurnResult = {
@@ -75,8 +82,104 @@ const MAX_TOOL_ROUNDS = 4;
  * That must not cost a real customer their reply, so an empty answer is retried rather
  * than thrown. The retry is safe to repeat because a round that produced no tool call
  * changed nothing: no order was booked, no stock moved.
+ *
+ * Shared with two other retry-on-discard paths below (a code-shaped leak, and a reply
+ * that fails the caller's isValidReply check) — bumped from 2 to 3 because the third
+ * path was observed live to need its own corrective nudge (see the isValidReply retry)
+ * on top of a bare retry, and all three draw from the same budget.
  */
-const MAX_EMPTY_RETRIES = 2;
+const MAX_EMPTY_RETRIES = 3;
+
+/**
+ * Gemini occasionally answers a tool-enabled request in its native "compositional
+ * function calling" prose (`print(default_api.check_stock(query='4g camera'))`, or
+ * the same shape with the `default_api.` prefix dropped) instead of populating the
+ * structured `tool_calls` field OpenRouter is supposed to normalise it into. Observed
+ * live: a customer was sent that literal code as the reply.
+ *
+ * DEFAULT_API_CALL and FENCED_CODE_BLOCK alone are enough to flag "this is code, not
+ * a reply" regardless of whether it resolves to a runnable call — that's what keeps a
+ * write like `default_api.record_order(items=[...])` (whose array-valued args this
+ * parser can't read) or a hallucinated tool name from falling through to the
+ * customer just because it didn't parse into something executable.
+ */
+const DEFAULT_API_CALL = /default_api\.(\w+)\(([^)]*)\)/;
+const FENCED_CODE_BLOCK = /```(?:python|tool_code)?[\s\S]*```/;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function extractPythonKwargs(argsSrc: string): Record<string, unknown> | null {
+  const args: Record<string, unknown> = {};
+  const argPattern = /(\w+)\s*=\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|(-?\d+(?:\.\d+)?)|(True|False))/g;
+  let arg: RegExpExecArray | null;
+  while ((arg = argPattern.exec(argsSrc))) {
+    const [, key, single, double, number, bool] = arg;
+    if (single !== undefined) args[key] = single;
+    else if (double !== undefined) args[key] = double;
+    else if (number !== undefined) args[key] = Number(number);
+    else if (bool !== undefined) args[key] = bool === "True";
+  }
+  // An empty result despite non-empty source means the parse failed (e.g. an array or
+  // dict literal) — never execute a tool on args we failed to actually read.
+  if (argsSrc.trim() && Object.keys(args).length === 0) return null;
+  return args;
+}
+
+/** Tries to turn code-style prose into a runnable call for one of this turn's own tools. */
+function parseCodeStyleToolCall(
+  text: string,
+  knownToolNames: string[],
+): { name: string; args: Record<string, unknown> } | null {
+  const prefixed = DEFAULT_API_CALL.exec(text);
+  if (prefixed) {
+    const args = extractPythonKwargs(prefixed[2]);
+    return args ? { name: prefixed[1], args } : null;
+  }
+
+  for (const name of knownToolNames) {
+    const bare = new RegExp(`(?:^|print\\()\\s*${escapeRegExp(name)}\\(([^)]*)\\)`).exec(text);
+    if (bare) {
+      const args = extractPythonKwargs(bare[1]);
+      return args ? { name, args } : null;
+    }
+  }
+  return null;
+}
+
+/**
+ * True for anything that is internal machinery leaking into the reply rather than an
+ * actual reply — whether it is code that failed to parse into a runnable call above, or
+ * plain-English narration of the model's own next step ("(I will use the check_stock
+ * tool to see if...)"). Observed live: that exact narration was sent to a customer with
+ * no code shape at all, so this can't require "(" right after the name — a bare mention
+ * of one of this bot's internal snake_case tool names anywhere in the text is itself the
+ * signal, since no genuine sales reply in any language has a reason to say "check_stock"
+ * or "record_order" out loud.
+ */
+function looksLikeUnexecutedCode(text: string, knownToolNames: string[]): boolean {
+  if (DEFAULT_API_CALL.test(text) || FENCED_CODE_BLOCK.test(text)) return true;
+  return knownToolNames.some((name) => new RegExp(`\\b${escapeRegExp(name)}\\b`).test(text));
+}
+
+const ROLE_LABELS = new Set(["user", "assistant", "system", "model"]);
+
+/**
+ * True when the model's "reply" is really the raw conversation transcript leaking back
+ * out — either a bare role label as its own line, or the reply being nothing more than
+ * the customer's own message again. Observed live: a customer asking a plain question
+ * got back a message whose text was literally "user\n<their question>\n<their question>"
+ * — this contains real Georgian script and isn't a code shape, so neither isGeorgianReply
+ * nor looksLikeUnexecutedCode catches it; this is what does.
+ */
+function looksLikeTranscriptLeak(text: string, userMessage: string): boolean {
+  const firstLine = text.split("\n", 1)[0]!.trim().toLowerCase();
+  if (ROLE_LABELS.has(firstLine)) return true;
+
+  const normalize = (s: string) => s.trim().replace(/\s+/g, " ");
+  return normalize(text) === normalize(userMessage);
+}
 
 async function postToOpenRouter(
   body: Record<string, unknown>,
@@ -129,11 +232,21 @@ export async function runBotTurn({
   history,
   userMessage,
   tools = [],
+  isValidReply,
 }: {
   systemPrompt: string;
   history: ChatTurn[];
   userMessage: string;
   tools?: BotTool[];
+  /**
+   * Optional caller-supplied check for "is this actually a customer-facing reply".
+   * Business-specific reply-language policy (e.g. "must contain Georgian script")
+   * belongs here at the call site, not hardcoded into this shared module — this file
+   * is reused across different businesses' bots. When it returns false for a
+   * would-be final reply, that reply is discarded and retried exactly like a
+   * code-shaped leak (same emptyRetries budget), never sent.
+   */
+  isValidReply?: (text: string) => boolean;
 }): Promise<BotTurnResult> {
   const messages: Record<string, unknown>[] = [
     { role: "system", content: systemPrompt },
@@ -142,6 +255,7 @@ export async function runBotTurn({
   ];
 
   const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
+  const knownToolNames = [...toolsByName.keys()];
   const toolSchema = tools.map((tool) => ({
     type: "function",
     function: { name: tool.name, description: tool.description, parameters: tool.parameters },
@@ -160,7 +274,110 @@ export async function runBotTurn({
     const requested = message.tool_calls ?? [];
     if (requested.length === 0) {
       const text = message.content?.trim();
-      if (text) return { text, actions, toolCalls };
+      if (text) {
+        const codeCall = knownToolNames.length > 0 ? parseCodeStyleToolCall(text, knownToolNames) : null;
+        const tool = codeCall ? toolsByName.get(codeCall.name) : undefined;
+
+        if (codeCall && tool && tool.readOnly) {
+          console.warn(`[bot] model emitted a code-style tool call instead of structured tool_calls: ${text}`);
+
+          const syntheticId = `codecall_${round}`;
+          messages.push({
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              { id: syntheticId, type: "function", function: { name: codeCall.name, arguments: JSON.stringify(codeCall.args) } },
+            ],
+          });
+
+          let payload: unknown;
+          let ok = false;
+          let error: string | undefined;
+          try {
+            const execution = await tool.execute(codeCall.args);
+            payload = execution.content;
+            if (execution.actions?.length) actions.push(...execution.actions);
+            ok = true;
+          } catch (err) {
+            error = err instanceof Error ? err.message : String(err);
+            payload = { error };
+            console.error(`[bot] tool ${codeCall.name} failed:`, error);
+          }
+
+          toolCalls.push({ name: codeCall.name, args: codeCall.args, ok, ...(error ? { error } : {}) });
+          messages.push({
+            role: "tool",
+            tool_call_id: syntheticId,
+            name: codeCall.name,
+            content: JSON.stringify(payload ?? null),
+          });
+          continue;
+        }
+
+        // A code-style call we can't safely execute — an unknown tool name, a write
+        // (only read-only tools qualify above), or a shape that didn't parse at all
+        // (fenced block, bare call) — must never reach the customer as text. Treat it
+        // like the MALFORMED_FUNCTION_CALL case below: retry, since nothing has
+        // changed state yet.
+        const isCodeShaped = knownToolNames.length > 0 && looksLikeUnexecutedCode(text, knownToolNames);
+        if (isCodeShaped) {
+          if (emptyRetries < MAX_EMPTY_RETRIES) {
+            emptyRetries += 1;
+            round -= 1; // a retry is not one of the tool rounds
+            console.warn(
+              `[bot] discarding code-shaped reply instead of sending it, retry ${emptyRetries}/${MAX_EMPTY_RETRIES}: ${text}`,
+            );
+            continue;
+          }
+          throw new LlmError(`OpenRouter kept answering in unexecuted tool-call code instead of text (${finishReason}).`);
+        }
+
+        // The raw transcript (a role label, or the customer's own message handed back)
+        // leaking out as the "reply" — see looksLikeTranscriptLeak. A bare retry, not a
+        // corrective note: this is an artifact of the input shape that produced it, not
+        // a language mistake the model tends to repeat verbatim.
+        if (looksLikeTranscriptLeak(text, userMessage)) {
+          if (emptyRetries < MAX_EMPTY_RETRIES) {
+            emptyRetries += 1;
+            round -= 1; // a retry is not one of the tool rounds
+            console.warn(
+              `[bot] discarding a transcript-leak reply, retry ${emptyRetries}/${MAX_EMPTY_RETRIES}: ${text}`,
+            );
+            continue;
+          }
+          throw new LlmError(`OpenRouter kept leaking the raw transcript instead of a reply (${finishReason}).`);
+        }
+
+        if (isValidReply && !isValidReply(text)) {
+          if (emptyRetries < MAX_EMPTY_RETRIES) {
+            emptyRetries += 1;
+            round -= 1; // a retry is not one of the tool rounds
+            console.warn(
+              `[bot] discarding a reply that failed isValidReply, retry ${emptyRetries}/${MAX_EMPTY_RETRIES}: ${text}`,
+            );
+            // Unlike the code-shaped-leak retry above (a byte-identical resend — that
+            // failure mode is transient enough for a blind retry to clear it), this one
+            // was observed live to repeat the SAME language mistake verbatim on a bare
+            // retry (e.g. every camera out of stock -> the model apologises in fluent
+            // English both times). So push an explicit correction into this turn's local
+            // message list instead of just asking again unchanged. Never persisted: this
+            // `messages` array only lives for this one runBotTurn call.
+            messages.push(
+              { role: "assistant", content: text },
+              {
+                role: "user",
+                content:
+                  "[System note: that reply must be rewritten — it was not written in Georgian. " +
+                  "Answer the same question again, with the same information, but in Georgian only.]",
+              },
+            );
+            continue;
+          }
+          throw new LlmError(`OpenRouter kept answering with an invalid reply (${finishReason}).`);
+        }
+
+        return { text, actions, toolCalls };
+      }
 
       if (emptyRetries < MAX_EMPTY_RETRIES) {
         emptyRetries += 1;
@@ -235,6 +452,7 @@ export async function callBot(args: {
   systemPrompt: string;
   history: ChatTurn[];
   userMessage: string;
+  isValidReply?: (text: string) => boolean;
 }): Promise<string> {
   const { text } = await runBotTurn(args);
   return text;

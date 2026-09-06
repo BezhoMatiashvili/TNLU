@@ -45,7 +45,7 @@ export function salesTools(ctx: SalesToolContext): BotTool[] {
     {
       name: "check_stock",
       description:
-        "Look up products in the real catalog with their exact current stock count and price in GEL. " +
+        "Look up products in the real catalog with their current availability and price in GEL. " +
         "Call this before promising availability, quoting a price, or recording an order — never " +
         "answer those from memory. The query can be in Georgian, in Georgian written with Latin " +
         "letters, or in English, in the customer's own words.",
@@ -61,23 +61,34 @@ export function salesTools(ctx: SalesToolContext): BotTool[] {
         },
         required: ["query"],
       },
+      readOnly: true,
       execute: async (args) => {
         const query = typeof args.query === "string" ? args.query : "";
         const matches = await searchProducts(query);
         return {
           content: {
-            matches: matches.map((p) => ({
-              sku: p.sku,
-              name: p.name,
-              nameKa: p.nameKa,
-              priceGel: p.salePriceGel,
-              stockQty: p.stockQty,
-              available: p.stockQty > 0,
-            })),
+            // priceGel is only present when available=true — never handed to the model
+            // for an out-of-stock match at all, so there is no number left for it to
+            // quote regardless of whether it respects the "available" flag. The same
+            // structural fix as the baked-in catalog in lib/sales/catalog.ts: observed
+            // live, the model quoted an out-of-stock item's price anyway when the price
+            // was present alongside an available=false flag it was merely told to check.
+            matches: matches.map((p) => {
+              const available = p.stockQty > 0;
+              return {
+                sku: p.sku,
+                name: p.name,
+                nameKa: p.nameKa,
+                ...(available ? { priceGel: p.salePriceGel } : {}),
+                available,
+              };
+            }),
             note:
               matches.length === 0
                 ? "Nothing in the catalog matches. Do not invent a product — say it is not available and offer what is."
-                : "Only offer items with available=true. Quote priceGel exactly.",
+                : "Only offer items with available=true — those are the only ones with a priceGel at all. " +
+                  "An item with no priceGel is out of stock: never invent a price for it, just say it's " +
+                  "unavailable and suggest an available alternative.",
           },
         };
       },

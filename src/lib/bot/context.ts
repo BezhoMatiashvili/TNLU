@@ -95,6 +95,13 @@ export async function buildSystemPrompt(
     }
   }
 
+  // Unconditional — unlike sellingRules(), this must reach every reply path, including
+  // comment replies (options.sales is always false there, and there are no tools on that
+  // call at all). Every call site validates its reply with isGeorgianReply, so every call
+  // site must actually be told to write in Georgian and not narrate; otherwise a reply is
+  // graded against a rule the model was never given, which just burns the retry budget.
+  parts.push(languageRules());
+
   return parts.join("\n\n");
 }
 
@@ -111,7 +118,9 @@ function sellingRules(): string {
     "card details, prepayment, or a bank transfer.",
     "",
     "Use check_stock before quoting any price or promising any product, and quote only what it",
-    "returns. Never invent a product, a price, a discount, or a delivery date.",
+    "returns. A price may only ever come from the IN STOCK section of the catalog above or a fresh",
+    "check_stock call — never from memory of something listed as OUT OF STOCK. Never invent a",
+    "product, a price, a discount, or a delivery date.",
     "",
     SALE_COMMITMENT_RULE,
     "",
@@ -119,8 +128,26 @@ function sellingRules(): string {
     "only in the chat and not in the database does not exist, and the stock it needs is still being",
     "offered to everyone else.",
     "",
-    "Reply in the language the customer is writing in (Georgian, Georgian in Latin letters, or",
-    "English). Keep replies short — this is a chat, not a brochure.",
+    "Before replying, silently retrieve whatever you need via your tools first — never tell the",
+    "customer you are about to check, look up, or verify something.",
+  ].join("\n");
+}
+
+/**
+ * Reply-language and no-narration rules. Applied to every reply path (see the
+ * unconditional push in buildSystemPrompt above), because every path — sales-enabled
+ * or not — validates its output with isGeorgianReply. Kept tool-agnostic (unlike the
+ * narration line in sellingRules()) since a comment-DM reply has no tools at all.
+ */
+function languageRules(): string {
+  return [
+    "Always reply in Georgian (Georgian script), regardless of what language the customer writes in —",
+    "Georgian, Georgian in Latin letters, or English. Never reply in English. Keep replies short —",
+    "this is a chat, not a brochure.",
+    "",
+    "Never narrate what you are about to do. Never say things like 'let me check', 'one moment', or",
+    "mention any internal tool, system, or process by name — just give the real, final answer in one",
+    "message.",
   ].join("\n");
 }
 

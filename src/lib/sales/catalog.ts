@@ -95,8 +95,10 @@ export async function searchProducts(query: string, limit = 5): Promise<CatalogP
  * reaches an external LLM provider, and lib/bot/context.ts draws the same line for
  * the same reason.
  *
- * Availability is rendered as a word ("in stock" / "OUT OF STOCK"), not a count. Two
- * reasons: the bot has no business telling a stranger the business is down to its last
+ * Availability is rendered as two separate sections (IN STOCK, priced; OUT OF STOCK,
+ * name only) rather than a per-line word, so a model can't latch onto a price sitting
+ * next to an unavailable item and offer it anyway. Two reasons the count itself never
+ * appears: the bot has no business telling a stranger the business is down to its last
  * two units, and an exact number invites the model to negotiate around it ("I can do
  * 3 of the 2 left"). The exact count is available to the model through the check_stock
  * tool when it genuinely needs it.
@@ -114,27 +116,52 @@ export function formatCatalogForPrompt(
   }
 
   const photoSkus = new Set((opts.skusWithPhotos ?? []).map((s) => s.toLowerCase()));
+  // <= 0, not === 0: an oversold product (see lib/sales/orders.ts backordered handling)
+  // can carry a negative stockQty, and it must land in OUT OF STOCK, not vanish from
+  // the prompt entirely.
+  const inStock = products.filter((p) => p.stockQty > 0);
+  const outOfStock = products.filter((p) => p.stockQty <= 0);
 
-  const lines = products.map((p) => {
+  const inStockLines = inStock.map((p) => {
     const parts = [
       `- sku=${p.sku}`,
       `${p.name}${p.nameKa ? ` (${p.nameKa})` : ""}`,
       `${p.salePriceGel} GEL`,
-      p.stockQty > 0 ? "in stock" : "OUT OF STOCK",
     ];
     if (p.description) parts.push(p.description);
     if (photoSkus.has(p.sku.toLowerCase())) parts.push("photos: yes");
     return parts.join(" — ");
   });
 
-  return [
+  const outOfStockLines = outOfStock.map(
+    (p) => `- sku=${p.sku} — ${p.name}${p.nameKa ? ` (${p.nameKa})` : ""}`,
+  );
+
+  const sections = [
     "Product catalog (the ONLY products this business sells — never invent a product, a",
     "price, or a discount that is not on this list):",
-    ...lines,
     "",
-    'Quote prices exactly as listed, in GEL. Only offer products marked "in stock". If the',
-    'customer asks for something marked OUT OF STOCK or not on this list, say honestly that',
-    "it is not available right now and offer the closest listed in-stock alternative — never",
-    "promise a delivery date for it.",
-  ].join("\n");
+    "IN STOCK — these are the only products you may offer, recommend, or quote a price for:",
+    ...(inStockLines.length > 0 ? inStockLines : ["(none currently in stock)"]),
+  ];
+
+  if (outOfStockLines.length > 0) {
+    sections.push(
+      "",
+      "OUT OF STOCK — do NOT quote a price for these and do NOT present them as available",
+      "options. Only mention one if the customer asks about it by name specifically, then say",
+      "it is out of stock right now and suggest the closest IN STOCK alternative above:",
+      ...outOfStockLines,
+    );
+  }
+
+  sections.push(
+    "",
+    "Quote prices exactly as listed, in GEL, and only from the IN STOCK section. If the customer",
+    "asks for something in the OUT OF STOCK section or not on this list at all, say honestly that",
+    "it is not available right now and offer the closest IN STOCK alternative — never promise a",
+    "delivery date for it.",
+  );
+
+  return sections.join("\n");
 }
