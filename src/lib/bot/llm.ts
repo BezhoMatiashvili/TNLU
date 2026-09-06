@@ -102,9 +102,17 @@ const MAX_EMPTY_RETRIES = 3;
  * write like `default_api.record_order(items=[...])` (whose array-valued args this
  * parser can't read) or a hallucinated tool name from falling through to the
  * customer just because it didn't parse into something executable.
+ *
+ * RAW_JSON_OBJECT catches a related but distinct leak: the model pasting a tool's own
+ * (re-formatted, pretty-printed) JSON result directly into the reply, sometimes with a
+ * real answer appended after it. Observed live: a check_stock result object, verbatim
+ * field names and all, followed by a correct one-sentence answer — the JSON prefix is
+ * still internal machinery that must never reach the customer. No genuine sales reply,
+ * in any language, opens a quoted-key JSON object.
  */
 const DEFAULT_API_CALL = /default_api\.(\w+)\(([^)]*)\)/;
 const FENCED_CODE_BLOCK = /```(?:python|tool_code)?[\s\S]*```/;
+const RAW_JSON_OBJECT = /\{\s*"\w+"\s*:/;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -159,7 +167,7 @@ function parseCodeStyleToolCall(
  * or "record_order" out loud.
  */
 function looksLikeUnexecutedCode(text: string, knownToolNames: string[]): boolean {
-  if (DEFAULT_API_CALL.test(text) || FENCED_CODE_BLOCK.test(text)) return true;
+  if (DEFAULT_API_CALL.test(text) || FENCED_CODE_BLOCK.test(text) || RAW_JSON_OBJECT.test(text)) return true;
   return knownToolNames.some((name) => new RegExp(`\\b${escapeRegExp(name)}\\b`).test(text));
 }
 
@@ -240,13 +248,16 @@ export async function runBotTurn({
   tools?: BotTool[];
   /**
    * Optional caller-supplied check for "is this actually a customer-facing reply".
-   * Business-specific reply-language policy (e.g. "must contain Georgian script")
-   * belongs here at the call site, not hardcoded into this shared module — this file
-   * is reused across different businesses' bots. When it returns false for a
-   * would-be final reply, that reply is discarded and retried exactly like a
-   * code-shaped leak (same emptyRetries budget), never sent.
+   * Business-specific reply policy (e.g. "must contain Georgian script", "must not
+   * quote a price for an out-of-stock item") belongs here at the call site, not
+   * hardcoded into this shared module — this file is reused across different
+   * businesses' bots. Returns null when the reply is fine; otherwise a short,
+   * human-readable reason, which is fed back to the model verbatim as a correction
+   * ("that reply must be rewritten — <reason>") before retrying. The reply is
+   * discarded and retried exactly like a code-shaped leak (same emptyRetries budget),
+   * never sent.
    */
-  isValidReply?: (text: string) => boolean;
+  isValidReply?: (text: string) => string | null;
 }): Promise<BotTurnResult> {
   const messages: Record<string, unknown>[] = [
     { role: "system", content: systemPrompt },
@@ -348,32 +359,33 @@ export async function runBotTurn({
           throw new LlmError(`OpenRouter kept leaking the raw transcript instead of a reply (${finishReason}).`);
         }
 
-        if (isValidReply && !isValidReply(text)) {
+        const invalidReason = isValidReply?.(text);
+        if (invalidReason) {
           if (emptyRetries < MAX_EMPTY_RETRIES) {
             emptyRetries += 1;
             round -= 1; // a retry is not one of the tool rounds
             console.warn(
-              `[bot] discarding a reply that failed isValidReply, retry ${emptyRetries}/${MAX_EMPTY_RETRIES}: ${text}`,
+              `[bot] discarding a reply that failed isValidReply (${invalidReason}), retry ${emptyRetries}/${MAX_EMPTY_RETRIES}: ${text}`,
             );
             // Unlike the code-shaped-leak retry above (a byte-identical resend — that
             // failure mode is transient enough for a blind retry to clear it), this one
-            // was observed live to repeat the SAME language mistake verbatim on a bare
-            // retry (e.g. every camera out of stock -> the model apologises in fluent
-            // English both times). So push an explicit correction into this turn's local
-            // message list instead of just asking again unchanged. Never persisted: this
-            // `messages` array only lives for this one runBotTurn call.
+            // was observed live to repeat the SAME mistake verbatim on a bare retry (e.g.
+            // every camera out of stock -> the model apologises in fluent English both
+            // times). So push an explicit, reason-specific correction into this turn's
+            // local message list instead of just asking again unchanged. Never persisted:
+            // this `messages` array only lives for this one runBotTurn call.
             messages.push(
               { role: "assistant", content: text },
               {
                 role: "user",
                 content:
-                  "[System note: that reply must be rewritten — it was not written in Georgian. " +
-                  "Answer the same question again, with the same information, but in Georgian only.]",
+                  `[System note: that reply must be rewritten — ${invalidReason}. Answer the same ` +
+                  "question again, with the same information, but corrected.]",
               },
             );
             continue;
           }
-          throw new LlmError(`OpenRouter kept answering with an invalid reply (${finishReason}).`);
+          throw new LlmError(`OpenRouter kept answering with an invalid reply: ${invalidReason} (${finishReason}).`);
         }
 
         return { text, actions, toolCalls };
@@ -452,7 +464,7 @@ export async function callBot(args: {
   systemPrompt: string;
   history: ChatTurn[];
   userMessage: string;
-  isValidReply?: (text: string) => boolean;
+  isValidReply?: (text: string) => string | null;
 }): Promise<string> {
   const { text } = await runBotTurn(args);
   return text;

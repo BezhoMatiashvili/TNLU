@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { callBot, runBotTurn, type BotAction, type ChatTurn } from "@/lib/bot/llm";
 import { buildSystemPrompt, isBotEnabledGlobally } from "@/lib/bot/context";
 import { salesTools } from "@/lib/bot/tools";
+import { listActiveProducts, type CatalogProduct } from "@/lib/sales/catalog";
 import { isSafetyNetEnabled, recordSaleIfMissed } from "@/lib/sales/commitmentCheck";
 import { sendMessengerMessage, sendPrivateReplyToComment } from "@/lib/meta/send";
 import { postCommentReply } from "@/lib/meta/replyComment";
@@ -29,6 +30,37 @@ const DEFAULT_COMMENT_ACK_REPLY = "Sent you a DM 📩";
 // check only needs to catch replies with NO Georgian at all, which is what an English leak
 // looks like.
 const isGeorgianReply = (text: string) => /[Ⴀ-ჿ]/.test(text);
+
+/**
+ * True when `text` quotes the exact GEL price of a product that is currently out of
+ * stock. Observed live: with the OUT OF STOCK catalog section already correctly
+ * omitting the price, and check_stock already correctly omitting it too, the model
+ * still stated an out-of-stock item's price anyway — including once with no tool call
+ * at all that turn, and the number wasn't present anywhere in its visible history
+ * either. The catalog and check_stock fixes are necessary but were not sufficient on
+ * their own, so this cross-checks the actual reply text against live stock as a
+ * backstop, the same way isGeorgianReply backstops the language rule.
+ */
+function mentionsOutOfStockPrice(text: string, products: CatalogProduct[]): boolean {
+  return products.some(
+    (p) => p.stockQty <= 0 && new RegExp(`${p.salePriceGel}[\\s-]*(₾|gel|ლარ)`, "i").test(text),
+  );
+}
+
+/** Combined isValidReply for the sales-enabled channels (Messenger, website widget). */
+function validateSalesReply(text: string, products: CatalogProduct[]): string | null {
+  if (!isGeorgianReply(text)) return "it was not written in Georgian";
+  if (mentionsOutOfStockPrice(text, products)) {
+    return "it quoted a price for a product that is currently out of stock — never quote a price for " +
+      "anything not in the IN STOCK section, even one you or the customer mentioned earlier in this chat";
+  }
+  return null;
+}
+
+/** isValidReply for comment-DM replies — no catalog/tools on that call, so only the language rule applies. */
+function validateCommentReply(text: string): string | null {
+  return isGeorgianReply(text) ? null : "it was not written in Georgian";
+}
 
 async function recordFailure(channel: string, replyingToId: string, err: unknown) {
   const message = err instanceof Error ? err.message : String(err);
@@ -78,6 +110,7 @@ export async function replyToMessage(conversationId: string, messageId: string, 
     const imageCatalog = await listActiveProductsWithImages();
     const alreadySentSkus = await alreadySentPhotoSkus(conversationId);
     const imageTool = buildProductImagesTool(imageCatalog, { alreadySentSkus });
+    const products = await listActiveProducts();
 
     // Sales-enabled: a Messenger thread is private and persistent, so it can hold a
     // phone number and an address and the bot can genuinely close a sale in it.
@@ -94,7 +127,7 @@ export async function replyToMessage(conversationId: string, messageId: string, 
         [...salesTools({ conversationId, channel: "messenger" }), ...(imageTool ? [imageTool] : [])],
         imageCatalog,
       ),
-      isValidReply: isGeorgianReply,
+      isValidReply: (candidate) => validateSalesReply(candidate, products),
     });
     const photoActions = await resolvePhotoActions({
       actions,
@@ -181,7 +214,7 @@ export async function replyToComment(commentId: string): Promise<boolean> {
 
   try {
     const systemPrompt = await buildSystemPrompt(comment.pageId);
-    const replyText = await callBot({ systemPrompt, history: [], userMessage: comment.message, isValidReply: isGeorgianReply });
+    const replyText = await callBot({ systemPrompt, history: [], userMessage: comment.message, isValidReply: validateCommentReply });
     const sentMessageId = await sendPrivateReplyToComment(comment.pageId, commentId, replyText);
 
     const ackSetting = await prisma.appSetting.findUnique({ where: { key: COMMENT_ACK_REPLY_KEY } });
@@ -226,6 +259,7 @@ export async function replyToWebsiteMessage(
   const imageCatalog = await listActiveProductsWithImages();
   const alreadySentSkus = await alreadySentPhotoSkus(conversationId);
   const imageTool = buildProductImagesTool(imageCatalog, { alreadySentSkus });
+  const products = await listActiveProducts();
 
   const systemPrompt = await buildSystemPrompt(process.env.META_PAGE_ID ?? "", {
     sales: true,
@@ -240,7 +274,7 @@ export async function replyToWebsiteMessage(
       [...salesTools({ conversationId, channel: "website" }), ...(imageTool ? [imageTool] : [])],
       imageCatalog,
     ),
-    isValidReply: isGeorgianReply,
+    isValidReply: (candidate) => validateSalesReply(candidate, products),
   });
   const photoActions = await resolvePhotoActions({
     actions,
