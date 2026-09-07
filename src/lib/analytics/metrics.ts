@@ -110,12 +110,20 @@ export type CampaignRollup = {
   costPerLead: number | null;
 };
 
-/** Per-campaign spend/impressions/clicks/leads rollup from AdInsightDaily over the trailing `days`. */
-export async function getCampaignRollup(days: number): Promise<Map<string, CampaignRollup>> {
-  const { current } = currentAndPriorWindow(days);
+/**
+ * Per-campaign spend/impressions/clicks/leads rollup from AdInsightDaily over the trailing
+ * `days`, or the campaign's entire synced history when `days` is `"all"` — needed because a
+ * campaign can stop delivering for months (all real spend then sits outside every fixed-day
+ * window) while still holding real historical spend worth showing.
+ */
+export async function getCampaignRollup(days: number | "all"): Promise<Map<string, CampaignRollup>> {
+  const where = days === "all" ? {} : (() => {
+    const { current } = currentAndPriorWindow(days);
+    return { date: { gte: current.gte, lt: current.lt } };
+  })();
   const rows = await prisma.adInsightDaily.groupBy({
     by: ["campaignId"],
-    where: { date: { gte: current.gte, lt: current.lt } },
+    where,
     _sum: { spend: true, impressions: true, clicks: true, leadsCount: true },
   });
 

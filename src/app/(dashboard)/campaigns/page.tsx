@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, Thead, Tbody, Tr, Th, Td, SortableTh } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { DateRangePicker } from "@/components/date-range-picker";
-import { parseRangeParam } from "@/lib/analytics/dateRange";
+import { parseRangeOrAllParam } from "@/lib/analytics/dateRange";
 import { cn } from "@/lib/utils";
 import { formatCurrency, formatPercent } from "@/lib/analytics/format";
 import { getCampaignRollup, isCampaignInScope } from "@/lib/analytics/metrics";
@@ -22,7 +22,7 @@ function buildHref(params: URLSearchParams, overrides: Record<string, string>): 
 
 export default async function CampaignsPage(props: PageProps<"/campaigns">) {
   const rawSearchParams = await props.searchParams;
-  const rangeDays = parseRangeParam(rawSearchParams.range, RANGE_OPTIONS, DEFAULT_RANGE_DAYS);
+  const rangeDays = parseRangeOrAllParam(rawSearchParams.range, RANGE_OPTIONS, DEFAULT_RANGE_DAYS);
   const sortParam = Array.isArray(rawSearchParams.sort) ? rawSearchParams.sort[0] : rawSearchParams.sort;
   const sort: SortKey = SORT_KEYS.includes(sortParam as SortKey) ? (sortParam as SortKey) : "spend";
   const dir = rawSearchParams.dir === "asc" ? "asc" : "desc";
@@ -72,7 +72,7 @@ export default async function CampaignsPage(props: PageProps<"/campaigns">) {
             account. Scope (Auto-matched / Manual override) is editable once campaigns are synced.
           </p>
         </div>
-        <DateRangePicker options={RANGE_OPTIONS} value={rangeDays} />
+        <DateRangePicker options={RANGE_OPTIONS} value={rangeDays} allowAll />
       </div>
 
       <div className="flex items-center gap-2 text-xs">
@@ -99,7 +99,9 @@ export default async function CampaignsPage(props: PageProps<"/campaigns">) {
 
       <Card>
         <CardHeader>
-          <CardTitle>Campaign performance (last {rangeDays} days)</CardTitle>
+          <CardTitle>
+            Campaign performance ({rangeDays === "all" ? "all time" : `last ${rangeDays} days`})
+          </CardTitle>
         </CardHeader>
         <CardContent>
           {rows.length === 0 ? (
