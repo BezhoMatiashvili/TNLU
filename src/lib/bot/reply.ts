@@ -12,11 +12,13 @@ import {
   buildProductImagesTool,
   resolvePhotoActions,
   withPhotoHints,
-  isPhotoLabel,
 } from "@/lib/inventory/botTool";
 import { dispatchMessengerImages } from "@/lib/inventory/messengerImages";
+import { buildChatHistory } from "@/lib/bot/history";
+import type { Burst } from "@/lib/bot/replyQueue";
 
-const HISTORY_TURNS = 10;
+type BotTurnToolCalls = Awaited<ReturnType<typeof runBotTurn>>["toolCalls"];
+
 const COMMENT_ACK_REPLY_KEY = "bot_comment_ack_reply";
 const DEFAULT_COMMENT_ACK_REPLY = "Sent you a DM 📩";
 
@@ -124,9 +126,63 @@ async function recordFailure(channel: string, replyingToId: string, err: unknown
   });
 }
 
-/** Recognises the rows sendFallbackReply writes, so they can be kept out of the history. */
-function isFallbackMessage(rawJson: unknown): boolean {
-  return typeof rawJson === "object" && rawJson !== null && (rawJson as { fallback?: unknown }).fallback === true;
+/**
+ * Messenger's burst-shaped failure path. The rows already exist (claimReadyBurst inserted
+ * them), so this is an update, not an upsert — and it must cover every message in the burst.
+ * A 3-message burst whose turn failed would otherwise leave 2 rows pending forever: the
+ * customer is never answered, and for the length of the lease their next message is blocked.
+ */
+async function failBurst(messageIds: string[], err: unknown) {
+  const message = err instanceof Error ? err.message : String(err);
+  await prisma.botReplyAttempt.updateMany({
+    where: { channel: "messenger", replyingToMessageId: { in: messageIds } },
+    data: { status: "failed", errorMessage: message },
+  });
+}
+
+/**
+ * Repairs the books after a reply that WAS delivered but whose bookkeeping threw.
+ *
+ * Rewrites the same two rows the success path writes, individually and best-effort rather
+ * than in one transaction, because the whole point is that a transaction just failed. The
+ * message row is upserted: the conversations sync may already have re-imported the bot's own
+ * outbound message under this same mid, and a plain create would collide with
+ * Message.messageId's unique constraint and lose the row from history entirely.
+ *
+ * The attempt rows are marked "sent" — which is the truth, the customer has the reply — with
+ * the error kept in errorMessage so the incident is still findable.
+ */
+async function resolveDeliveredBurst(
+  conversation: { conversationId: string; pageId: string },
+  delivered: { sentMessageId: string; replyText: string; toolCalls: BotTurnToolCalls },
+  messageIds: string[],
+  err: unknown,
+): Promise<void> {
+  const errorMessage = err instanceof Error ? err.message : String(err);
+  console.error("[bot] reply delivered but bookkeeping failed — repairing:", errorMessage);
+
+  await prisma.message
+    .upsert({
+      where: { messageId: delivered.sentMessageId },
+      create: {
+        messageId: delivered.sentMessageId,
+        conversationId: conversation.conversationId,
+        senderId: conversation.pageId,
+        senderType: "page_bot",
+        messageText: delivered.replyText,
+        createdTime: new Date(),
+        rawJson: { sentByBot: true, toolCalls: delivered.toolCalls } as never,
+      },
+      update: { senderType: "page_bot", messageText: delivered.replyText },
+    })
+    .catch((repairErr) => console.error("[bot] could not record the delivered reply:", repairErr));
+
+  await prisma.botReplyAttempt
+    .updateMany({
+      where: { channel: "messenger", replyingToMessageId: { in: messageIds } },
+      data: { status: "sent", sentMessageId: delivered.sentMessageId, errorMessage },
+    })
+    .catch((repairErr) => console.error("[bot] could not resolve the burst attempts:", repairErr));
 }
 
 export const FALLBACK_REPLY_TEXT =
@@ -145,7 +201,7 @@ export const FALLBACK_REPLY_TEXT =
  */
 async function sendFallbackReply(
   conversation: { conversationId: string; pageId: string; participantPsid: string | null },
-  messageId: string,
+  messageIds: string[],
   err: unknown,
 ): Promise<boolean> {
   if (!conversation.participantPsid) return false;
@@ -164,10 +220,9 @@ async function sendFallbackReply(
           rawJson: { sentByBot: true, fallback: true } as never,
         },
       }),
-      prisma.botReplyAttempt.upsert({
-        where: { channel_replyingToMessageId: { channel: "messenger", replyingToMessageId: messageId } },
-        create: { channel: "messenger", replyingToMessageId: messageId, status: "sent_fallback", sentMessageId, errorMessage },
-        update: { status: "sent_fallback", sentMessageId, errorMessage },
+      prisma.botReplyAttempt.updateMany({
+        where: { channel: "messenger", replyingToMessageId: { in: messageIds } },
+        data: { status: "sent_fallback", sentMessageId, errorMessage },
       }),
     ]);
     return true;
@@ -177,42 +232,35 @@ async function sendFallbackReply(
 }
 
 /** Messenger DM: auto-replies via the Send API. Returns true if a reply was sent. */
-export async function replyToMessage(conversationId: string, messageId: string, messageText: string): Promise<boolean> {
-  if (!(await isBotEnabledGlobally())) return false;
+export async function replyToMessage(conversationId: string, burst: Burst): Promise<boolean> {
+  const { messageIds, text: messageText } = burst;
+  // The newest message in the burst stands in for it wherever a single id is needed.
+  const messageId = messageIds[messageIds.length - 1];
 
   const conversation = await prisma.conversation.findUnique({ where: { conversationId } });
-  if (!conversation || !conversation.botEnabled || !conversation.participantPsid) return false;
-
-  // Insert BEFORE sending — only proceed if this insert wins the unique constraint,
-  // so a duplicate poll tick can never double-reply the same customer message.
-  try {
-    await prisma.botReplyAttempt.create({
-      data: { channel: "messenger", conversationId, replyingToMessageId: messageId, status: "pending" },
-    });
-  } catch {
-    return false; // already attempted (or in flight)
+  if (!conversation || !conversation.botEnabled || !conversation.participantPsid) {
+    // claimReadyBurst already checked all of this inside the lock, so reaching here means the
+    // operator turned the bot off in the moment between the claim and this call. The rows are
+    // already claimed, so they MUST be resolved: left pending they would never be answered and
+    // would hold the conversation's lease against the customer's next message.
+    await failBurst(messageIds, new Error("bot was disabled for this conversation after the burst was claimed"));
+    return false;
   }
 
+  // No claim here: claimReadyBurst already took the whole burst under an advisory lock and
+  // holds the lease. Claiming per message is what used to let a word-by-word customer start
+  // three concurrent turns.
+
+  /** Latched the instant the Send API returns — past this point the reply is irreversible. */
+  let delivered: { sentMessageId: string; replyText: string; toolCalls: BotTurnToolCalls } | null = null;
+
   try {
-    // Exclude the message being replied to: both callers persist the incoming customer
-    // message before calling into this function, so without this filter it would be the
-    // newest row here AND get appended again below as `userMessage` — two consecutive,
-    // byte-identical {role: "user"} turns with nothing between them. Observed live: that
-    // degenerate shape pushed the model into echoing the transcript structure back
-    // (a "user" role label plus the question, duplicated) instead of answering it.
-    const history = await prisma.message.findMany({
-      where: { conversationId, messageId: { not: messageId } },
-      orderBy: { createdTime: "desc" },
-      take: HISTORY_TURNS,
-    });
-    // Fallback apologies are excluded along with photo labels. A "sorry, technical
-    // difficulty" message (see sendFallbackReply) is not something the bot decided to
-    // say — replaying it as the bot's own previous turn invites the model to keep
-    // apologising for, or explaining, a problem the customer never asked about.
-    const chatHistory: ChatTurn[] = history
-      .reverse()
-      .filter((m) => m.messageText && !isPhotoLabel(m.messageText) && !isFallbackMessage(m.rawJson))
-      .map((m) => ({ role: m.senderType === "customer" ? "user" : "assistant", content: m.messageText! }));
+    // Exclude EVERY message in the burst, not just the newest. All of them are already
+    // joined into `messageText` below, so leaving any in history would reproduce the
+    // degenerate shape documented here before: consecutive, byte-identical {role: "user"}
+    // turns, which pushed the model into echoing the transcript structure back instead of
+    // answering it.
+    const chatHistory: ChatTurn[] = await buildChatHistory(conversationId, { excludeMessageIds: messageIds });
 
     // Product photos: one catalog read feeds the prompt's "photos: yes" flags, the
     // send_product_images tool's sku enum, and the dispatch after the text goes out.
@@ -247,20 +295,12 @@ export async function replyToMessage(conversationId: string, messageId: string, 
       alreadySentSkus,
     });
 
-    await catchMissedSale({
-      toolCalls,
-      conversationId,
-      channel: "messenger",
-      history: chatHistory,
-      userMessage: messageText,
-      botReply: replyText,
-    });
-
     // The order is already committed to the database by the tool itself. If the Send
     // API call below fails, the sale still stands — which is the right way round: a
     // customer who committed has committed whether or not our confirmation reached
     // them, and an order that exists can be seen and chased from the Orders page.
     const sentMessageId = await sendMessengerMessage(conversation.pageId, conversation.participantPsid, replyText);
+    delivered = { sentMessageId, replyText, toolCalls };
 
     await prisma.$transaction([
       prisma.message.create({
@@ -274,8 +314,11 @@ export async function replyToMessage(conversationId: string, messageId: string, 
           rawJson: { sentByBot: true, toolCalls } as never,
         },
       }),
-      prisma.botReplyAttempt.update({
-        where: { channel_replyingToMessageId: { channel: "messenger", replyingToMessageId: messageId } },
+      // Every message in the burst is resolved by this one reply, and they all record the
+      // same sentMessageId. Leaving the others pending would both misreport what happened
+      // and, for the length of the lease, block the customer's next message.
+      prisma.botReplyAttempt.updateMany({
+        where: { channel: "messenger", replyingToMessageId: { in: messageIds } },
         data: { status: "sent", sentMessageId },
       }),
     ]);
@@ -292,11 +335,38 @@ export async function replyToMessage(conversationId: string, messageId: string, 
       catalog: imageCatalog,
       alreadySentSkus,
     });
+
+    // Runs AFTER the attempt rows are marked sent, which is what releases the lease.
+    //
+    // It used to run before the send, and that quietly broke the lease's core guarantee:
+    // this is a SECOND OpenRouter round trip, it fires on essentially every turn (the
+    // safety net is on by default), and its fetch carries no timeout — so a stalled
+    // provider could hold a conversation's claim well past LEASE_MS while the customer
+    // still had no reply. A second turn could then start and answer them twice. Down here
+    // the reply is already delivered and recorded, so however long this takes it can no
+    // longer delay a customer or overlap a turn. It also gets the reply out sooner.
+    await catchMissedSale({
+      toolCalls,
+      conversationId,
+      channel: "messenger",
+      history: chatHistory,
+      userMessage: messageText,
+      botReply: replyText,
+    });
     return true;
   } catch (err) {
-    const fallbackSent = await sendFallbackReply(conversation, messageId, err);
+    // Once the Send API has returned, the customer HAS the reply — the send is
+    // non-idempotent and cannot be taken back. Apologising on top of a correct answer
+    // they are already reading would contradict it, and would also record the burst as
+    // if only the apology had been sent. So a post-delivery failure is repaired, never
+    // apologised for.
+    if (delivered) {
+      await resolveDeliveredBurst(conversation, delivered, messageIds, err);
+      return true;
+    }
+    const fallbackSent = await sendFallbackReply(conversation, messageIds, err);
     if (!fallbackSent) {
-      await recordFailure("messenger", messageId, err);
+      await failBurst(messageIds, err);
     }
     return fallbackSent;
   }

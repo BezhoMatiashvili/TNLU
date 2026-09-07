@@ -74,6 +74,17 @@ type ProviderResponse = {
 const MAX_TOOL_ROUNDS = 4;
 
 /**
+ * Wall-clock ceiling for one turn, covering every provider call it makes.
+ *
+ * Until this existed no fetch in this file had a timeout at all, so a provider that
+ * accepted a connection and then stalled would hang the turn indefinitely — and with it a
+ * Messenger conversation's reply lease. 90s is comfortably above a real turn (10-30s
+ * including tool rounds) and comfortably below the 120s lease in replyQueue.ts, which is
+ * the relationship that keeps a lease from expiring under a turn that is still running.
+ */
+const DEFAULT_TURN_DEADLINE_MS = 90_000;
+
+/**
  * Gemini intermittently answers a tool-enabled request with no text AND no tool call —
  * native_finish_reason MALFORMED_FUNCTION_CALL — on a request that succeeds when sent
  * again unchanged. Observed live on google/gemini-2.5-flash-lite: the same commitment
@@ -192,18 +203,30 @@ function looksLikeTranscriptLeak(text: string, userMessage: string): boolean {
 
 async function postToOpenRouter(
   body: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<{ message: ProviderMessage; finishReason: string }> {
   const apiKey = requireEnv("OPENROUTER_API_KEY");
   const model = process.env.OPENROUTER_MODEL || "google/gemini-2.5-flash-lite";
 
-  const response = await fetch(OPENROUTER_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ model, ...body }),
-  });
+  let response: Response;
+  try {
+    response = await fetch(OPENROUTER_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ model, ...body }),
+      signal,
+    });
+  } catch (err) {
+    // A timeout must surface as LlmError like every other provider failure, so the reply
+    // paths' existing catch turns it into a fallback apology instead of an unhandled throw.
+    if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      throw new LlmError("OpenRouter request exceeded the turn deadline.");
+    }
+    throw err;
+  }
 
   const json = (await response.json().catch(() => null)) as ProviderResponse | null;
 
@@ -243,11 +266,21 @@ export async function runBotTurn({
   tools = [],
   isValidReply,
   sanitizeReply,
+  deadlineMs = DEFAULT_TURN_DEADLINE_MS,
 }: {
   systemPrompt: string;
   history: ChatTurn[];
   userMessage: string;
   tools?: BotTool[];
+  /**
+   * Wall-clock ceiling for the WHOLE turn, shared across every provider call it makes
+   * (up to MAX_TOOL_ROUNDS rounds plus MAX_EMPTY_RETRIES retries — so previously an
+   * unbounded number of untimed fetches). The Messenger path leases a conversation for a
+   * fixed period while it replies; if a turn could outlive that lease, a second turn would
+   * start and the customer would get two replies. Bounding the turn is what makes the
+   * lease sound.
+   */
+  deadlineMs?: number;
   /**
    * Optional caller-supplied repair for a reply that is *nearly* right — the sibling of
    * isValidReply, and the only place model text is ever rewritten rather than rejected.
@@ -270,6 +303,10 @@ export async function runBotTurn({
    */
   isValidReply?: (text: string) => string | null;
 }): Promise<BotTurnResult> {
+  // One signal for the whole turn, not one per request: the point is to bound the total,
+  // since the retry/tool loop can otherwise issue many sequential calls.
+  const signal = AbortSignal.timeout(deadlineMs);
+
   const messages: Record<string, unknown>[] = [
     { role: "system", content: systemPrompt },
     ...history,
@@ -290,10 +327,13 @@ export async function runBotTurn({
   let lastCorrection: Record<string, unknown> | null = null;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
-    const { message, finishReason } = await postToOpenRouter({
-      messages,
-      ...(toolSchema.length > 0 ? { tools: toolSchema, tool_choice: "auto" } : {}),
-    });
+    const { message, finishReason } = await postToOpenRouter(
+      {
+        messages,
+        ...(toolSchema.length > 0 ? { tools: toolSchema, tool_choice: "auto" } : {}),
+      },
+      signal,
+    );
 
     const requested = message.tool_calls ?? [];
     if (requested.length === 0) {

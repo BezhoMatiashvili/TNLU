@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { replyToConversationIfPending } from "@/lib/bot/processInbox";
+import { scheduleBurstReply } from "@/lib/bot/replyQueue";
 import { replyToComment } from "@/lib/bot/reply";
 import { getPageAccessToken, graphRequest } from "@/lib/meta/client";
 import { parseCreatedTime, type MessengerEvent, type FeedChangeValue } from "@/lib/meta/webhook";
@@ -101,7 +101,11 @@ export async function handleMessengerEvent(pageId: string, event: MessengerEvent
     update: { messageText: text, rawJson: event as never },
   });
 
-  await replyToConversationIfPending(conversationId);
+  // Does not reply here — it starts (or restarts) the conversation's quiet window and
+  // returns in milliseconds. A customer typing word by word re-arms the same timer with
+  // each message, so all of it is answered once, together. The 10-30s model turn no longer
+  // runs inside this webhook's after() callback either.
+  await scheduleBurstReply(conversationId);
 }
 
 /**

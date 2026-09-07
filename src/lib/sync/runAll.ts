@@ -4,7 +4,8 @@ import { syncAds } from "./adsSync";
 import { syncLeads } from "./leadsSync";
 import { syncConversations } from "./conversationsSync";
 import { syncComments } from "./commentsSync";
-import { processNewMessages, processNewComments } from "@/lib/bot/processInbox";
+import { processNewComments } from "@/lib/bot/processInbox";
+import { sweepPendingReplies } from "@/lib/bot/replyQueue";
 
 export type SyncJobResult = {
   type: string;
@@ -66,7 +67,7 @@ export async function runAllSyncs(fullHistory = false): Promise<SyncJobResult[]>
     results.push(result);
 
     if (result.status === "success" && result.type === "conversations") {
-      await processNewMessages().catch((err) => console.error("[bot] processNewMessages failed:", err));
+      await sweepPendingReplies().catch((err) => console.error("[bot] sweepPendingReplies failed:", err));
     }
     if (result.status === "success" && result.type === "comments") {
       await processNewComments().catch((err) => console.error("[bot] processNewComments failed:", err));

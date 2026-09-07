@@ -1,7 +1,9 @@
 import "dotenv/config";
 import { prisma } from "../src/lib/db";
 import { setStockCount } from "../src/lib/sales/stock";
-import { recordOrder, setOrderStatus } from "../src/lib/sales/orders";
+import { recordLostSale, recordOrder, setOrderStatus } from "../src/lib/sales/orders";
+import { recordSaleIfMissed } from "../src/lib/sales/commitmentCheck";
+import type { ChatTurn } from "../src/lib/bot/llm";
 
 /**
  * End-to-end proof that the bot understands a sale: drive a real Georgian conversation
@@ -86,6 +88,9 @@ async function main() {
 
   let sessionId: string | null = null;
   let raceConversationId: string | null = null;
+  let lostConversationId: string | null = null;
+  let dismissConversationId: string | null = null;
+  let deliveredConversationId: string | null = null;
 
   try {
     await prisma.$transaction((tx) =>
@@ -283,6 +288,198 @@ async function main() {
     } else {
       check("concurrent cancel test ran", false, "no race order was booked to cancel");
     }
+
+    // --- part 7: a commitment the shelf cannot fill is written down, not warned about --
+    // Through the real classifier, not a direct call: the failure this guards is that a
+    // later pass RE-DERIVES the basket from a fresh verdict, and only the real classifier
+    // reproduces the shape that causes it — a follow-up turn that still reads as
+    // "committed" but no longer names a quantity.
+    //
+    // Deliberately one unit short rather than an empty shelf: committing to 2 when 1 is
+    // left is the same unfulfillable sale, and it used to fall through to recordOrder,
+    // throw, and be swallowed. Deliberately phone-only, no address: an out-of-stock
+    // conversation never collects one, because the bot answers "not available" instead of
+    // asking where to send it.
+    console.log("\n7. A commitment the shelf cannot fill:");
+    lostConversationId = `verify:lost-${Date.now()}`;
+    await prisma.$transaction((tx) =>
+      setStockCount(tx, {
+        productId: product.id,
+        newQty: 1,
+        actor: "verify-script",
+        note: "one unit short for the lost-sale check",
+        reason: "adjustment",
+      }),
+    );
+    const stockBeforeLost = (await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stockQty;
+    const movesBeforeLost = await prisma.stockMovement.count({ where: { productId: product.id } });
+
+    const lostHistory: ChatTurn[] = [
+      { role: "user", content: "გამარჯობა, შიდა კამერა მაინტერესებს" },
+      { role: "assistant", content: "შიდა WiFi კამერა ღირს 150 ლარი." },
+    ];
+    await recordSaleIfMissed({
+      conversationId: lostConversationId,
+      channel: "website",
+      history: lostHistory,
+      userMessage: "ორი ცალი ვიყიდი. ჩემი ნომერია 555000222",
+      botReply: "ბოდიშს გიხდით, ამჟამად საკმარისი მარაგი არ გვაქვს.",
+    });
+
+    const lostAfterFirst = await prisma.order.findMany({
+      where: { conversationId: lostConversationId },
+      include: { items: true },
+    });
+    check(
+      "a commitment the shelf cannot fill is recorded as an order",
+      lostAfterFirst.length === 1 && lostAfterFirst[0].status === "lost",
+      lostAfterFirst.length === 0 ? "nothing was written" : `${lostAfterFirst.length} row(s), status ${lostAfterFirst[0].status}`,
+    );
+    check(
+      "a phone number alone is enough to keep the demand",
+      lostAfterFirst[0]?.customerPhone != null,
+      `phone ${lostAfterFirst[0]?.customerPhone ?? "none"}, address ${lostAfterFirst[0]?.deliveryAddress ?? "none"}`,
+    );
+    const lostQtyFirst = lostAfterFirst[0]?.items.reduce((n, i) => n + i.quantity, 0) ?? 0;
+    const lostGelFirst = Number(lostAfterFirst[0]?.totalGel ?? 0);
+
+    // The commitment stays in the transcript, so this turn still classifies as committed —
+    // but names no quantity. Re-deriving the basket here is what silently halved it.
+    await recordSaleIfMissed({
+      conversationId: lostConversationId,
+      channel: "website",
+      history: [
+        ...lostHistory,
+        { role: "user", content: "ორი ცალი ვიყიდი. ჩემი ნომერია 555000222" },
+        { role: "assistant", content: "ბოდიშს გიხდით, ამჟამად საკმარისი მარაგი არ გვაქვს." },
+      ],
+      userMessage: "დიდი მადლობა! როდის გექნებათ?",
+      botReply: "შემოსვლისთანავე დაგიკავშირდებით.",
+    });
+
+    const lostAfterFollowUp = await prisma.order.findMany({
+      where: { conversationId: lostConversationId },
+      include: { items: true },
+    });
+    const lostQtyAfter = lostAfterFollowUp[0]?.items.reduce((n, i) => n + i.quantity, 0) ?? 0;
+    check(
+      "a follow-up keeps exactly one lost row",
+      lostAfterFollowUp.length === 1,
+      `${lostAfterFirst.length} -> ${lostAfterFollowUp.length} row(s)`,
+    );
+    check(
+      "a follow-up does not shrink the recorded demand",
+      lostQtyAfter === lostQtyFirst && Number(lostAfterFollowUp[0]?.totalGel ?? 0) === lostGelFirst,
+      `${lostQtyFirst} unit(s)/${lostGelFirst} ₾ -> ${lostQtyAfter} unit(s)/${Number(lostAfterFollowUp[0]?.totalGel ?? 0)} ₾`,
+    );
+
+    const stockAfterLost = (await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stockQty;
+    check("a lost sale moves no stock", stockAfterLost === stockBeforeLost, `${stockBeforeLost} -> ${stockAfterLost}`);
+    const movesAfterLost = await prisma.stockMovement.count({ where: { productId: product.id } });
+    check(
+      "a lost sale writes no ledger row",
+      movesAfterLost === movesBeforeLost,
+      `${movesBeforeLost} -> ${movesAfterLost} movement(s)`,
+    );
+
+    // --- part 8: a lost sale that is later recovered stops counting as lost ------------
+    console.log("\n8. The same sale, once the goods land and it is really booked:");
+    await prisma.$transaction((tx) =>
+      setStockCount(tx, {
+        productId: product.id,
+        newQty: 4,
+        actor: "verify-script",
+        note: "restocking to recover the lost sale",
+        reason: "adjustment",
+      }),
+    );
+    const booked = await recordOrder({
+      items: [{ sku: TEST_SKU, quantity: 2 }],
+      conversationId: lostConversationId,
+      customerName: "Verify Lost",
+      customerPhone: "555000222",
+      deliveryAddress: "Verify recovered address",
+      actor: "verify-script",
+    });
+    const stillLost = await prisma.order.count({ where: { conversationId: lostConversationId, status: "lost" } });
+    check(
+      "booking the sale retires the lost row",
+      stillLost === 0,
+      `${stillLost} row(s) still counted as lost after order #${booked.orderNumber}`,
+    );
+    check(
+      "the retired row is not mistaken for a dismissal",
+      (await prisma.order.count({
+        where: { conversationId: lostConversationId, source: "bot-safety-net-booked" },
+      })) === 1,
+      "superseded rows carry their own source",
+    );
+    const afterBooking = await recordLostSale({
+      items: [{ sku: TEST_SKU, quantity: 2 }],
+      conversationId: lostConversationId,
+      customerPhone: "555000222",
+    });
+    check(
+      "a conversation with a live order records no new lost sale",
+      afterBooking === null,
+      `recordLostSale returned ${afterBooking === null ? "null" : "a row"}`,
+    );
+
+    // --- part 9: a lost row a human dismissed stays dismissed --------------------------
+    console.log("\n9. A lost sale the shop cancels by hand:");
+    dismissConversationId = `verify:dismiss-${Date.now()}`;
+    const toDismiss = await recordLostSale({
+      items: [{ sku: TEST_SKU, quantity: 50 }],
+      conversationId: dismissConversationId,
+      customerPhone: "555000333",
+    });
+    if (toDismiss) {
+      await setOrderStatus(toDismiss.orderId, "cancelled", "verify-script");
+      const recreated = await recordLostSale({
+        items: [{ sku: TEST_SKU, quantity: 50 }],
+        conversationId: dismissConversationId,
+        customerPhone: "555000333",
+      });
+      check(
+        "a dismissed lost sale is not written again",
+        recreated === null &&
+          (await prisma.order.count({ where: { conversationId: dismissConversationId } })) === 1,
+        `recordLostSale returned ${recreated === null ? "null" : "a row"}`,
+      );
+      const dismissMoves = await prisma.stockMovement.count({
+        where: { refType: "order", refId: toDismiss.orderId },
+      });
+      check("cancelling a lost sale moves no stock", dismissMoves === 0, `${dismissMoves} movement(s)`);
+    } else {
+      check("lost-sale dismissal test ran", false, "no lost row was written to dismiss");
+    }
+
+    // The other way an operator clears one: restock and ship it by hand, marking the row
+    // delivered without ever going through recordOrder. Nothing supersedes it then, so the
+    // resolved-row check is the only thing standing between that and the classifier filing
+    // the same sale again for goods already on the customer's doorstep.
+    deliveredConversationId = `verify:delivered-${Date.now()}`;
+    const toDeliver = await recordLostSale({
+      items: [{ sku: TEST_SKU, quantity: 1 }],
+      conversationId: deliveredConversationId,
+      customerPhone: "555000444",
+    });
+    if (toDeliver) {
+      await setOrderStatus(toDeliver.orderId, "delivered", "verify-script");
+      const reFiled = await recordLostSale({
+        items: [{ sku: TEST_SKU, quantity: 1 }],
+        conversationId: deliveredConversationId,
+        customerPhone: "555000444",
+      });
+      check(
+        "a lost sale shipped by hand is not written again",
+        reFiled === null &&
+          (await prisma.order.count({ where: { conversationId: deliveredConversationId } })) === 1,
+        `recordLostSale returned ${reFiled === null ? "null" : "a row"}`,
+      );
+    } else {
+      check("hand-delivered lost-sale test ran", false, "no lost row was written to deliver");
+    }
   } finally {
     // --- restore ------------------------------------------------------------------
     if (!KEEP && sessionId) {
@@ -297,13 +494,19 @@ async function main() {
       await prisma.conversation.deleteMany({ where: { conversationId } });
     }
 
-    if (raceConversationId) {
-      const raceOrderIds = (
-        await prisma.order.findMany({ where: { conversationId: raceConversationId }, select: { id: true } })
+    for (const testConversationId of [
+      raceConversationId,
+      lostConversationId,
+      dismissConversationId,
+      deliveredConversationId,
+    ]) {
+      if (!testConversationId) continue;
+      const testOrderIds = (
+        await prisma.order.findMany({ where: { conversationId: testConversationId }, select: { id: true } })
       ).map((o) => o.id);
-      if (raceOrderIds.length > 0) {
-        await prisma.stockMovement.deleteMany({ where: { refType: "order", refId: { in: raceOrderIds } } });
-        await prisma.order.deleteMany({ where: { id: { in: raceOrderIds } } });
+      if (testOrderIds.length > 0) {
+        await prisma.stockMovement.deleteMany({ where: { refType: "order", refId: { in: testOrderIds } } });
+        await prisma.order.deleteMany({ where: { id: { in: testOrderIds } } });
       }
     }
 

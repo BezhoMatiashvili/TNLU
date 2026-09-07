@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { graphPaginate, getPageAccessToken, requireEnv } from "@/lib/meta/client";
-import { replyToConversationIfPending, RECENT_WINDOW_MS } from "@/lib/bot/processInbox";
+import { RECENT_WINDOW_MS, scheduleBurstReply } from "@/lib/bot/replyQueue";
 
 type ConversationParticipant = { name?: string; email?: string; id: string };
 
@@ -110,7 +110,7 @@ export async function syncConversations(): Promise<{ recordsSynced: number }> {
       // check for the ~everything that isn't recent — this is what keeps it cheap
       // even though it now runs on every tick instead of once at the very end.
       if (Date.now() - new Date(conv.updated_time).getTime() < RECENT_WINDOW_MS) {
-        await replyToConversationIfPending(conv.id).catch((err) =>
+        await scheduleBurstReply(conv.id).catch((err) =>
           console.error("[bot] inline reply check failed:", err),
         );
       }

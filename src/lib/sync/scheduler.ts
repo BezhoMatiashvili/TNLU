@@ -1,4 +1,5 @@
 import { runAllSyncs } from "./runAll";
+import { sweepPendingReplies } from "@/lib/bot/replyQueue";
 
 // How often the server polls Facebook for leads/ads data and acts as a fallback for
 // messages/comments. The webhook (src/app/api/webhooks/meta/route.ts) is what makes
@@ -20,6 +21,15 @@ async function tick() {
   if (running) return;
   running = true;
   try {
+    // Deliberately BEFORE runAllSyncs, not after it.
+    //
+    // This is what makes the bot's quiet window survive a restart or a deploy: the in-memory
+    // timers in replyQueue.ts die with the process, the unanswered message rows do not. The
+    // old post-sync safety net could not do this job — it only ran once the conversations
+    // walk had finished, which takes 40-47 minutes, so a customer caught mid-burst by a
+    // deploy would have waited that long. Here recovery is bounded by this interval, and it
+    // costs one indexed query with no Graph calls.
+    await sweepPendingReplies().catch((err) => console.error("[bot] reply sweep failed:", err));
     await runAllSyncs();
   } catch (err) {
     console.error("[scheduler] sync tick failed:", err);

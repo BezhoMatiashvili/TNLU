@@ -151,6 +151,16 @@ function languageRules(): string {
     "Never narrate what you are about to do. Never say things like 'let me check', 'one moment', or",
     "mention any internal tool, system, or process by name — just give the real, final answer in one",
     "message.",
+    "",
+    // Stated once here rather than tagged onto individual turns. In this business's history
+    // 60% of all page messages were typed by a person and only a handful by the bot, so a
+    // per-turn "[human]" marker would sit on nearly every assistant turn — and the model has
+    // already been caught echoing exactly that kind of bracketed label straight back to a
+    // customer. One sentence is both safer and more accurate.
+    "Earlier replies in this conversation may have been written by a human colleague at this",
+    "business rather than by you. Treat them as the business's own words and stay consistent with",
+    "what was promised — but never repeat a price or an availability claim from them without",
+    "checking it again first.",
   ].join("\n");
 }
 

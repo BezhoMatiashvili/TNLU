@@ -1,6 +1,12 @@
 import { requireEnv } from "@/lib/meta/client";
 import { listActiveProducts } from "@/lib/sales/catalog";
-import { getOpenOrderForConversation, recordOrder, type RecordOrderResult } from "@/lib/sales/orders";
+import {
+  getLostSaleForConversation,
+  getOpenOrderForConversation,
+  recordLostSale,
+  recordOrder,
+  type RecordOrderResult,
+} from "@/lib/sales/orders";
 import { prisma } from "@/lib/db";
 import type { ChatTurn } from "@/lib/bot/llm";
 
@@ -18,10 +24,15 @@ const SAFETY_NET_SETTING = "bot_sale_safety_net";
  *
  * So after every turn where the model did NOT book, a second, deliberately narrow pass
  * re-reads the conversation and asks one question — did this customer actually commit?
- * It uses the same test as scripts/analyze-conversations.ts, tuned against this
- * business's own 2,374 conversations. It only ever creates an order that the tool path
- * should have created; recordOrder's one-open-order-per-conversation rule means a
- * double-book is impossible even if both paths fire.
+ * The commitment test is the one from scripts/analyze-conversations.ts, tuned against this
+ * business's own 2,374 conversations. How many contact details are then required is
+ * deliberately NOT asked of the model: a booking needs two, because it has to reach a
+ * doorstep, while a sale recorded as lost needs only a number to call back. Keeping that
+ * in code lets one classification serve both without a second call.
+ *
+ * It only ever creates an order that the tool path should have created; recordOrder's
+ * one-open-order-per-conversation rule means a double-book is impossible even if both
+ * paths fire.
  *
  * Cost is one extra cheap JSON call per unbooked inbound message. Turn it off by setting
  * the app_setting `bot_sale_safety_net` to false — the tool path keeps working, it just
@@ -45,14 +56,15 @@ Text may be Georgian script, Georgian in Latin letters ("vikidi"), or English.
 
 Decide ONE thing: has the CUSTOMER explicitly committed to buying?
 
-committed = true ONLY when BOTH hold:
-(1) the CUSTOMER explicitly commits — ვიყიდი / დავჯავშნი / შევუკვეთავ / "vikidi" /
-    "yes, I'll take it" / "send it". Asking a price, comparing models, "I'll think
-    about it", or silence is NOT a commitment.
-(2) at least TWO of: customer name, phone number, delivery address appear in the
-    conversation.
+committed = true ONLY when the CUSTOMER explicitly commits — ვიყიდი / დავჯავშნი /
+შევუკვეთავ / "vikidi" / "yes, I'll take it" / "send it". Asking a price, comparing models,
+"I'll think about it", or silence is NOT a commitment.
 The PAGE asking for details, offering to order, or even SAYING it has recorded an order
 is NEVER evidence — only the customer's own words count. When unsure, answer false.
+
+Report every contact detail the customer gave and leave the rest null. Do NOT require any
+particular number of them before answering committed: true — how many are needed depends
+on what happens to the answer, which is decided after you.
 
 Valid skus (choose the one the customer is buying, or null): ${skus.join(", ")}
 
@@ -62,8 +74,21 @@ Respond with ONLY this JSON object, no markdown:
  "confidence": number}`;
 }
 
+/**
+ * This pass deliberately does NOT inherit the reply path's full-conversation window.
+ *
+ * The early return above only fires for an OPEN order with phone and address. Once an order
+ * is completed or cancelled, a commitment from days earlier sitting in a 120-turn transcript
+ * would classify as committed: true all over again and book a second order. The old
+ * 10-message window was quietly load-bearing here; this keeps that horizon explicitly, in
+ * the one place that depends on it, regardless of how much history the caller now passes.
+ */
+export const COMMITMENT_HISTORY_TURNS = 12;
+
 function buildTranscript(history: ChatTurn[], userMessage: string, botReply: string): string {
-  const lines = history.map((turn) => `${turn.role === "user" ? "CUSTOMER" : "PAGE"}: ${turn.content}`);
+  const lines = history
+    .slice(-COMMITMENT_HISTORY_TURNS)
+    .map((turn) => `${turn.role === "user" ? "CUSTOMER" : "PAGE"}: ${turn.content}`);
   lines.push(`CUSTOMER: ${userMessage}`);
   lines.push(`PAGE: ${botReply}`);
   return lines.join("\n");
@@ -74,7 +99,13 @@ export async function isSafetyNetEnabled(): Promise<boolean> {
   return setting?.value !== false; // on unless explicitly turned off
 }
 
-async function classify(transcript: string, skus: string[]): Promise<Verdict | null> {
+/**
+ * Exported so the commitment bar can be re-measured against real history rather than
+ * argued about: scripts/verify-commitment-precision.ts replays this exact prompt over
+ * conversations the corpus already labelled as non-buyers, and counts how many it wrongly
+ * calls committed. Any change to buildPrompt above should be re-run through it.
+ */
+export async function classifyCommitment(transcript: string, skus: string[]): Promise<Verdict | null> {
   const apiKey = requireEnv("OPENROUTER_API_KEY");
   const model = process.env.SALES_ANALYSIS_MODEL || process.env.OPENROUTER_MODEL || "google/gemini-2.5-flash-lite";
 
@@ -145,41 +176,122 @@ export async function recordSaleIfMissed(args: {
     return null; // already booked with everything needed — nothing to add, and no LLM call needed
   }
 
-  const verdict = await classify(
+  // There is deliberately NO matching early return for an already-recorded LOST sale.
+  // The obvious one — "this conversation has a complete lost row, stop classifying" —
+  // silences the fallback for the whole rest of the thread, including for a different
+  // product that IS in stock, and including after a restock. That trades a real sale for
+  // a saved classify call. What has to be bounded is the number of ROWS, and that is
+  // bounded inside recordLostSale, which updates one row per conversation instead of
+  // inserting: the same protection, without a blind spot.
+
+  const verdict = await classifyCommitment(
     buildTranscript(args.history, args.userMessage, args.botReply),
     products.map((p) => p.sku),
   );
   if (!verdict?.committed) return null;
 
   const product = products.find((p) => p.sku.toLowerCase() === (verdict.sku ?? "").toLowerCase());
-  if (!openOrder && !product) return null;
-
-  // The model is asked for the rule and can still get it wrong, so the two-detail
-  // requirement is re-checked here in code rather than trusted from the verdict.
-  const details = [verdict.customerName, verdict.customerPhone, verdict.deliveryAddress].filter(
-    (value) => typeof value === "string" && value.trim().length > 0,
-  );
-  if (details.length < 2) return null;
-
-  // Never book what the shop cannot deliver. recordOrder would refuse this anyway, but
-  // stopping here keeps a routine, expected outcome ("customer wanted the one thing we
-  // don't have") out of catchMissedSale's error log, and turns it into the one line the
-  // owner can actually act on — a real customer, with a phone number, who wanted a camera
-  // that was not there. Checked after the two-detail gate so only a genuinely bookable
-  // commitment is ever reported as lost. Observed live (order #23, 06 Sep): this pass
-  // booked a camera at stock 0 in the very same turn whose reply told the customer it was
-  // out of stock — the reply and the database contradicting each other is the failure this
-  // whole module exists to prevent, not to cause.
-  if (!openOrder && product && product.stockQty <= 0) {
+  // The one committed sale that still cannot reach customer_order: an order row is a
+  // basket, and with no sku there is nothing to put in it — a row with no line item would
+  // carry no product, no price and no meaning. It is at least said out loud rather than
+  // dropped in silence, because unlike the out-of-stock case nobody would otherwise know
+  // it happened. If this appears in the logs more than rarely, the classifier's sku list
+  // is the thing to fix.
+  if (!openOrder && !product) {
     console.warn(
-      `[sales] lost sale: customer committed to ${product.sku} but it is out of stock ` +
-        `(conversation ${args.conversationId}, phone ${verdict.customerPhone ?? "not given"}) — ` +
-        "no order booked",
+      `[sales] committed sale with no matching sku (classifier said "${verdict.sku ?? "null"}") in ` +
+        `conversation ${args.conversationId}, phone ${verdict.customerPhone ?? "not given"} — nothing recorded`,
     );
     return null;
   }
 
   const quantity = Number.isInteger(verdict.quantity) && (verdict.quantity ?? 0) > 0 ? verdict.quantity! : 1;
+
+  // Never book what the shop cannot deliver. recordOrder would refuse this anyway, but
+  // stopping here keeps a routine, expected outcome ("customer wanted the one thing we
+  // don't have") out of catchMissedSale's error log. Observed live (order #23, 06 Sep):
+  // this pass booked a camera at stock 0 in the very same turn whose reply told the
+  // customer it was out of stock — the reply and the database contradicting each other is
+  // the failure this whole module exists to prevent, not to cause.
+  //
+  // The test is "can the whole basket ship", not "is the shelf empty". Committing to two
+  // units when one is left is the same unfulfillable sale: falling through to recordOrder
+  // there just throws a SalesError that catchMissedSale swallows, and the commitment
+  // vanishes exactly as it used to.
+  //
+  // The commitment itself is still real, so it is WRITTEN DOWN rather than warned about.
+  // A console line was the wrong home for it: this is a customer who said yes, with a
+  // phone number, naming a sku the shop had run out of — the single most actionable row
+  // this business can produce, and the one thing a restock automation needs to find.
+  if (!openOrder && product && product.stockQty < quantity) {
+    // A phone number, not the two details a booking needs. Those two exist so a courier
+    // can deliver; nothing is being delivered here, and an out-of-stock conversation
+    // structurally never collects an address — the bot answers "not available", so it
+    // never asks where to send it. Demanding one would leave this branch almost
+    // unreachable in exactly the case it was written for. A number to call back is both
+    // the minimum that makes the row worth keeping and the maximum this conversation can
+    // realistically yield.
+    if (!verdict.customerPhone?.trim()) {
+      console.warn(
+        `[sales] committed sale for ${product.sku} at stock ${product.stockQty} with no phone number ` +
+          `(conversation ${args.conversationId}) — nothing recorded, there would be no way to call back`,
+      );
+      return null;
+    }
+
+    // The basket is re-stated verbatim from the row already on file, never re-derived —
+    // the same rule the booked path follows below, and for the same reason. recordLostSale
+    // takes items as the COMPLETE basket, while this pass can only ever name one product
+    // and usually no quantity, so re-deriving would quietly rewrite a recorded 2-unit
+    // commitment down to 1 on the customer's next "thanks".
+    //
+    // Only while it is still the SAME product, though. Half this catalog sits at zero, so
+    // "then I'll take the PTZ one instead" is the ordinary shape of an out-of-stock
+    // conversation, not an edge case — and restating the old line there would leave the
+    // row naming one camera while its notes and evidence named another, with the thing the
+    // customer actually asked for recorded nowhere.
+    const alreadyLost = await getLostSaleForConversation(args.conversationId);
+    const sameProduct = alreadyLost?.items.some(
+      (item) => item.product.sku.toLowerCase() === product.sku.toLowerCase(),
+    );
+    const lostItems = sameProduct
+      ? alreadyLost!.items.map((item) => ({ sku: item.product.sku, quantity: item.quantity }))
+      : [{ sku: product.sku, quantity }];
+
+    const lost = await recordLostSale({
+      items: lostItems,
+      conversationId: args.conversationId,
+      channel: args.channel,
+      customerName: verdict.customerName,
+      customerPhone: verdict.customerPhone,
+      deliveryAddress: verdict.deliveryAddress,
+      evidenceQuote: verdict.evidenceQuote,
+      notes:
+        `Customer committed to ${product.sku} when the shelf held ${Math.max(product.stockQty, 0)}. ` +
+        "Nothing was reserved and no stock moved — recorded so the demand is not thrown away.",
+      rawToolCall: verdict as unknown,
+    });
+
+    console.warn(
+      lost
+        ? `[sales] lost sale #${lost.orderNumber}: customer committed to ${lostItems
+            .map((i) => `${i.sku} x${i.quantity}`)
+            .join(", ")} but stock is ${product.stockQty} (conversation ${args.conversationId}, ` +
+            `phone ${verdict.customerPhone}) — recorded at status 'lost', no stock moved`
+        : `[sales] customer committed to ${product.sku} at stock ${product.stockQty}, but this ` +
+            `conversation already has a live order or a dismissed one (${args.conversationId}) — nothing recorded`,
+    );
+    return null;
+  }
+
+  // The model is asked for the rule and can still get it wrong, so the two-detail
+  // requirement is re-checked here in code rather than trusted from the verdict. This
+  // gates BOOKING only: a booked order has to reach a doorstep, so it needs more than a
+  // phone number.
+  const details = [verdict.customerName, verdict.customerPhone, verdict.deliveryAddress].filter(
+    (value) => typeof value === "string" && value.trim().length > 0,
+  );
+  if (details.length < 2) return null;
 
   // An existing order's basket is re-stated verbatim, never re-derived: this pass exists
   // to fill in the customer details the tool path missed, not to revise what was bought.

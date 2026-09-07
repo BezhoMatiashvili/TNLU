@@ -19,10 +19,20 @@ const STATUS_VARIANT: Record<string, "success" | "warning" | "critical" | "neutr
   delivered: "success",
   pending: "warning",
   cancelled: "critical",
+  lost: "critical",
 };
 
+/**
+ * An allowlist, not "everything except cancelled". A status this page has never heard of
+ * must not silently count as money booked — and there is one now: "lost" records a
+ * customer who committed to something that was not on the shelf, so the demand survives
+ * somewhere the business can act on it. Counting that as revenue would be a lie, and it
+ * holds no stock either, so this is the same set the shelf itself follows.
+ */
+const BOOKED = new Set(["pending", "delivered"]);
+
 export default async function OrdersPage() {
-  const [orders, products, movements] = await Promise.all([
+  const [orders, products, movements, byStatus, bookedUnits] = await Promise.all([
     prisma.order.findMany({
       orderBy: { createdAt: "desc" },
       take: ORDERS_SHOWN,
@@ -34,14 +44,32 @@ export default async function OrdersPage() {
       take: MOVEMENTS_SHOWN,
       include: { product: { select: { name: true, sku: true } } },
     }),
+    // The headline numbers are aggregated over the WHOLE table, not the newest
+    // ORDERS_SHOWN rows the list below renders. Deriving them from that window was safe
+    // only while every row in it was a real order arriving at human speed; lost sales are
+    // written automatically by the classifier, so a burst of out-of-stock demand could
+    // push booked orders off the end of the window and quietly shrink reported revenue.
+    prisma.order.groupBy({ by: ["status"], _count: { _all: true }, _sum: { totalGel: true } }),
+    prisma.orderItem.aggregate({
+      where: { order: { status: { in: [...BOOKED] } } },
+      _sum: { quantity: true },
+    }),
   ]);
 
-  // "Booked" counts pending and delivered but not cancelled — the same rule stock
-  // itself follows, so the money figure and the shelf can never tell different stories.
-  const live = orders.filter((o) => o.status !== "cancelled");
-  const bookedGel = live.reduce((sum, o) => sum + Number(o.totalGel), 0);
-  const unitsSold = live.reduce((sum, o) => sum + o.items.reduce((n, i) => n + i.quantity, 0), 0);
-  const pendingCount = orders.filter((o) => o.status === "pending").length;
+  const totalsFor = (statuses: string[]) =>
+    byStatus
+      .filter((row) => statuses.includes(row.status))
+      .reduce(
+        (acc, row) => ({ count: acc.count + row._count._all, gel: acc.gel + Number(row._sum.totalGel ?? 0) }),
+        { count: 0, gel: 0 },
+      );
+
+  // "Booked" counts pending and delivered only — the same rule stock itself follows, so
+  // the money figure and the shelf can never tell different stories.
+  const booked = totalsFor([...BOOKED]);
+  const lost = totalsFor(["lost"]);
+  const pendingCount = totalsFor(["pending"]).count;
+  const unitsSold = bookedUnits._sum.quantity ?? 0;
   const oversold = products.filter((p) => p.stockQty < 0);
   const uncounted = products.filter((p) => p.stockQty === 0 && p.isActive);
 
@@ -52,20 +80,41 @@ export default async function OrdersPage() {
         <p className="text-sm text-foreground-muted">
           Every sale the bot books lands here the moment the customer commits, and takes its
           units out of stock in the same transaction. Cash on delivery — “delivered” means the
-          courier collected the cash.
+          courier collected the cash. A customer who committed to something that was out of
+          stock is recorded too, as “lost”: no stock moves and it counts as no revenue, but
+          the demand and their phone number are kept.
         </p>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatTile label="Orders booked" value={formatNumber(live.length)} caption="excludes cancelled" />
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <StatTile label="Orders booked" value={formatNumber(booked.count)} caption="pending and delivered" />
         <StatTile label="Units sold" value={formatNumber(unitsSold)} />
-        <StatTile label="Value booked" value={formatGel(bookedGel)} caption="not yet collected cash" />
+        <StatTile label="Value booked" value={formatGel(booked.gel)} caption="not yet collected cash" />
         <StatTile
           label="Awaiting delivery"
           value={formatNumber(pendingCount)}
           caption={pendingCount > 0 ? "stock already reserved for these" : undefined}
         />
+        <StatTile
+          label="Lost sales"
+          value={formatNumber(lost.count)}
+          caption={lost.count > 0 ? `${formatGel(lost.gel)} — committed, nothing in stock` : "none"}
+        />
       </div>
+
+      {lost.count > 0 && (
+        <Card className="border-warning/40">
+          <CardContent className="pt-5 text-sm">
+            <span className="font-medium text-warning">
+              {lost.count} customer{lost.count === 1 ? "" : "s"} committed to buying something you did
+              not have.{" "}
+            </span>
+            {formatGel(lost.gel)} of demand, recorded as “lost” — no stock was reserved and none of it
+            counts as revenue. Each one left a phone number: restock, call them back, then reopen the
+            order here so it takes its units and becomes a real sale.
+          </CardContent>
+        </Card>
+      )}
 
       {oversold.length > 0 && (
         <Card className="border-critical/40">

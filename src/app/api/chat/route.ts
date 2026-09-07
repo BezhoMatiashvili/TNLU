@@ -4,13 +4,13 @@ import { prisma } from "@/lib/db";
 import { FALLBACK_REPLY_TEXT, replyToWebsiteMessage } from "@/lib/bot/reply";
 import { isBotEnabledGlobally } from "@/lib/bot/context";
 import type { ChatTurn } from "@/lib/bot/llm";
+import { buildChatHistory } from "@/lib/bot/history";
 import { clientIp, createRateLimiter } from "@/lib/rateLimit";
 import { listActiveProductsWithImages, productImageUrl } from "@/lib/inventory/images";
-import { alreadySentPhotoSkus, isPhotoLabel, photoLabel, planImageSends } from "@/lib/inventory/botTool";
+import { alreadySentPhotoSkus, photoLabel, planImageSends } from "@/lib/inventory/botTool";
 import { isInternalTokenRequest } from "@/lib/auth/apiAuth";
 
 const MAX_MESSAGE_LENGTH = 2000;
-const HISTORY_TURNS = 10;
 
 // Single-instance in-memory limiter — acceptable for this app's current
 // single-process deployment; would need a shared store (Redis) behind a load balancer.
@@ -81,15 +81,10 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  const priorMessages = await prisma.message.findMany({
-    where: { conversationId: conversation.conversationId },
-    orderBy: { createdTime: "desc" },
-    take: HISTORY_TURNS,
-  });
-  const history: ChatTurn[] = priorMessages
-    .reverse()
-    .filter((m) => m.messageText && !isPhotoLabel(m.messageText))
-    .map((m) => ({ role: m.senderType === "customer" ? "user" : "assistant", content: m.messageText! }));
+  // Built before the new customer message is persisted below, so nothing needs excluding.
+  // Shares one builder with the Messenger path — these two used to diverge (this one never
+  // filtered fallback apologies), so the bot's memory depended on which surface was used.
+  const history: ChatTurn[] = await buildChatHistory(conversation.conversationId);
 
   await prisma.message.create({
     data: {

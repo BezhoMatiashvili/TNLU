@@ -5,6 +5,20 @@ import {
   stripJunkPrefixLine,
   validateSalesReply,
 } from "../src/lib/bot/reply";
+import {
+  ATTACHMENT_MARKER,
+  rowsToChatTurns,
+  type HistoryRow,
+} from "../src/lib/bot/history";
+import {
+  MAX_WAIT_MS,
+  QUIET_WINDOW_MS,
+  combineBurstText,
+  isBurstReady,
+  nextWakeAt,
+  selectBurst,
+  type BurstRow,
+} from "../src/lib/bot/replyQueue";
 import type { CatalogProduct } from "../src/lib/sales/catalog";
 
 /**
@@ -138,6 +152,150 @@ function main() {
       "quoting an out-of-stock price is rejected",
       validateSalesReply("შიდა WiFi კამერა ღირს 150 ₾.", CATALOG) !== null,
       "price rule",
+    );
+  }
+
+  console.log("\nConversation history");
+  {
+    const at = (seconds: number) => new Date(Date.UTC(2026, 8, 6, 12, 0, seconds));
+    const row = (
+      messageId: string,
+      senderType: string,
+      messageText: string | null,
+      seconds: number,
+      rawJson: unknown = {},
+    ): HistoryRow => ({ messageId, senderType, messageText, createdTime: at(seconds), rawJson });
+
+    // The take-before-filter defect: 10 rows fetched, then filtered, silently yielded fewer
+    // than 10 turns. Over-fetching first means dropped rows are replaced, not lost.
+    const many = Array.from({ length: 30 }, (_, i) =>
+      row(`m${String(i).padStart(2, "0")}`, i % 2 === 0 ? "customer" : "page_bot", `msg ${i}`, i),
+    );
+    check(
+      "a long thread is not silently truncated to ~10 turns",
+      rowsToChatTurns(many).length === 30,
+      `30 rows in, ${rowsToChatTurns(many).length} turns out`,
+    );
+
+    check(
+      "consecutive customer messages merge into one turn",
+      JSON.stringify(
+        rowsToChatTurns([
+          row("a", "customer", "და", 1),
+          row("b", "customer", "როდის", 2),
+          row("c", "customer", "მომიტანენ", 3),
+        ]),
+      ) === JSON.stringify([{ role: "user", content: "და\nროდის\nმომიტანენ" }]),
+      "the live word-by-word burst reads as one thought",
+    );
+
+    check(
+      "a same-second customer/page tie puts the customer first",
+      rowsToChatTurns([row("zz", "page_bot", "პასუხი", 5), row("aa", "customer", "კითხვა", 5)])[0].role === "user",
+      "a page message sharing a second is a reply to the customer, never the prompt",
+    );
+
+    check(
+      "an attachment-only customer message becomes a marker, not a gap",
+      rowsToChatTurns([row("a", "customer", "  ", 1)])[0].content === ATTACHMENT_MARKER,
+      "1,074 blank customer rows exist in production",
+    );
+
+    check(
+      "a fallback apology is kept out of history",
+      rowsToChatTurns([row("a", "customer", "გამარჯობა", 1), row("b", "page_bot", "ბოდიში…", 2, { fallback: true })])
+        .length === 1,
+      "the bot never chose to say it",
+    );
+
+    check(
+      "a human colleague's reply is presented as an assistant turn",
+      rowsToChatTurns([row("a", "page_human", "დღესვე მოგიტანთ", 1)])[0].role === "assistant",
+      "page_human is 60% of all messages — no inline marker",
+    );
+
+    check(
+      "the char cap trims the oldest turns, keeping the newest",
+      (() => {
+        const turns = rowsToChatTurns(
+          [row("a", "customer", "x".repeat(60), 1), row("b", "page_bot", "y", 2), row("c", "customer", "z", 3)],
+          { maxChars: 10 },
+        );
+        return turns[turns.length - 1].content === "z" && turns.every((t) => !t.content.includes("x"));
+      })(),
+      "recency survives, the front is dropped",
+    );
+  }
+
+  console.log("\nBurst coalescing");
+  {
+    const now = new Date(Date.UTC(2026, 8, 6, 12, 0, 60));
+    const ago = (seconds: number) => new Date(now.getTime() - seconds * 1000);
+    const brow = (messageId: string, senderType: string, messageText: string | null, secondsAgo: number): BurstRow => ({
+      messageId,
+      senderType,
+      messageText,
+      createdTime: ago(secondsAgo),
+    });
+
+    // Newest first, as the query returns them.
+    const burst = selectBurst(
+      [brow("c", "customer", "მომიტანენ", 1), brow("b", "customer", "როდის", 2), brow("a", "customer", "და", 3)],
+      new Set(),
+    );
+    check(
+      "the burst is the whole unanswered tail, oldest first",
+      burst.map((r) => r.messageId).join(",") === "a,b,c",
+      "three rapid messages are one unit of work",
+    );
+    check(
+      "a burst joins with newlines, never spaces",
+      combineBurstText(burst) === "და\nროდის\nმომიტანენ",
+      "bursts are often name / phone / address on separate lines",
+    );
+
+    check(
+      "a page reply ends the burst",
+      selectBurst(
+        [brow("c", "customer", "ახალი", 1), brow("b", "page_human", "დღესვე", 2), brow("a", "customer", "ძველი", 3)],
+        new Set(),
+      ).map((r) => r.messageId).join(",") === "c",
+      "a colleague already answered everything older",
+    );
+
+    check(
+      "an already-claimed message ends the burst",
+      selectBurst([brow("b", "customer", "ახალი", 1), brow("a", "customer", "ძველი", 2)], new Set(["a"]))
+        .map((r) => r.messageId).join(",") === "b",
+      "a coalesced fragment can never be answered twice",
+    );
+
+    check(
+      "a blank message is skipped without ending the burst",
+      selectBurst([brow("c", "customer", "", 1), brow("b", "customer", "ტექსტი", 2)], new Set())
+        .map((r) => r.messageId).join(",") === "b",
+      "an attachment must not become the burst's first message",
+    );
+
+    check(
+      "a still-typing customer is not answered yet",
+      !isBurstReady({ firstAt: ago(3), lastAt: ago(1), now }),
+      `quiet window is ${QUIET_WINDOW_MS}ms`,
+    );
+    check(
+      "a customer who stopped typing is answered",
+      isBurstReady({ firstAt: ago(30), lastAt: ago(QUIET_WINDOW_MS / 1000 + 1), now }),
+      "quiet long enough",
+    );
+    check(
+      "a customer who never stops typing still gets answered",
+      isBurstReady({ firstAt: ago(MAX_WAIT_MS / 1000 + 1), lastAt: ago(0), now }),
+      `hard cap is ${MAX_WAIT_MS}ms from the first message`,
+    );
+    check(
+      "the wake-up is the earlier of the two deadlines",
+      nextWakeAt({ firstAt: ago(3), lastAt: ago(1) }).getTime() === ago(1).getTime() + QUIET_WINDOW_MS,
+      "quiet window fires before the hard cap here",
     );
   }
 

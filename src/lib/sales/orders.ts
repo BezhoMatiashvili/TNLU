@@ -63,7 +63,25 @@ export type RecordOrderResult = {
 
 /** Statuses in which the units are considered gone from the shelf. */
 const STOCK_COMMITTED = new Set(["pending", "delivered"]);
-const VALID_STATUSES = ["pending", "delivered", "cancelled"] as const;
+
+/**
+ * Lost sales carry their own source values so the three ways a row can stop being lost
+ * stay distinguishable forever: still open, dismissed by a human, or recovered and booked.
+ * Matching on the safety net's general source instead would conflate them with the real
+ * orders that same fallback books.
+ */
+const LOST_SOURCE = "bot-safety-net-lost";
+const LOST_SUPERSEDED_SOURCE = "bot-safety-net-booked";
+/**
+ * "lost" is a sale the customer really committed to that the shop could not fulfil — see
+ * recordLostSale. It is deliberately NOT in STOCK_COMMITTED, which makes every transition
+ * come out right for free: marking a pending order lost hands its units back, and
+ * reviving a lost sale once the goods land takes them out again.
+ *
+ * Every reader that sums money or units must use STOCK_COMMITTED as an ALLOWLIST rather
+ * than excluding "cancelled", or a lost sale silently becomes revenue.
+ */
+const VALID_STATUSES = ["pending", "delivered", "cancelled", "lost"] as const;
 export type OrderStatus = (typeof VALID_STATUSES)[number];
 
 function round2(value: number): number {
@@ -74,6 +92,38 @@ function round2(value: number): number {
 function cleaned(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   return trimmed ? trimmed : null;
+}
+
+/**
+ * Fold a caller's item list into one quantity per sku ("2 of X" + "1 of X" = 3) and reject
+ * what no order may contain, before anything touches the database — so the same product
+ * can never appear twice in one basket.
+ *
+ * Shared by every write path, which means a lost sale is validated exactly as strictly as
+ * a booked one. Demand data that was never checked is not worth recording.
+ */
+function normalizeBasket(items: OrderLineInput[]): Map<string, number> {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new SalesError("An order needs at least one item: [{ sku, quantity }].");
+  }
+
+  const wanted = new Map<string, number>();
+  for (const item of items) {
+    const sku = typeof item?.sku === "string" ? item.sku.trim().toLowerCase() : "";
+    if (!sku) throw new SalesError("Every item needs a sku from the product catalog.");
+    const quantity = Number(item?.quantity);
+    if (!Number.isFinite(quantity) || !Number.isInteger(quantity) || quantity <= 0) {
+      throw new SalesError(`Quantity for "${sku}" must be a whole number of 1 or more.`);
+    }
+    if (quantity > 100) {
+      throw new SalesError(
+        `Quantity ${quantity} for "${sku}" looks wrong for a retail order. If this is a genuine ` +
+          "bulk request, a human colleague has to handle it.",
+      );
+    }
+    wanted.set(sku, (wanted.get(sku) ?? 0) + quantity);
+  }
+  return wanted;
 }
 
 /**
@@ -92,29 +142,7 @@ function cleaned(value: string | null | undefined): string | null {
  * would leave the business unable to trust either number.
  */
 export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderResult> {
-  if (!Array.isArray(input.items) || input.items.length === 0) {
-    throw new SalesError("An order needs at least one item: [{ sku, quantity }].");
-  }
-
-  // Fold duplicate skus in one call ("2 of X" + "1 of X" = 3) before anything touches
-  // the DB, so the same product can never appear twice in one basket.
-  const wanted = new Map<string, number>();
-  for (const item of input.items) {
-    const sku = typeof item?.sku === "string" ? item.sku.trim().toLowerCase() : "";
-    if (!sku) throw new SalesError("Every item needs a sku from the product catalog.");
-    const quantity = Number(item?.quantity);
-    if (!Number.isFinite(quantity) || !Number.isInteger(quantity) || quantity <= 0) {
-      throw new SalesError(`Quantity for "${sku}" must be a whole number of 1 or more.`);
-    }
-    if (quantity > 100) {
-      throw new SalesError(
-        `Quantity ${quantity} for "${sku}" looks wrong for a retail order. If this is a genuine ` +
-          "bulk request, a human colleague has to handle it.",
-      );
-    }
-    wanted.set(sku, (wanted.get(sku) ?? 0) + quantity);
-  }
-
+  const wanted = normalizeBasket(input.items);
   const actor = input.actor ?? "bot";
 
   return prisma.$transaction(async (tx) => {
@@ -291,6 +319,24 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
       },
     });
 
+    // A sale that got booked was not lost after all. Any lost row this conversation is
+    // still carrying has to stop counting as walked-away demand the moment the real order
+    // exists, or the same camera is reported twice — once in valueBookedGel and once in
+    // valueLostGel — and the restock list keeps naming a product that was restocked and
+    // sold. It is retired rather than deleted so the near-miss stays auditable, and it is
+    // given its own source so it is never mistaken for a lost sale a human dismissed.
+    if (input.conversationId) {
+      await tx.order.updateMany({
+        where: { conversationId: input.conversationId, status: "lost" },
+        data: {
+          status: "cancelled",
+          source: LOST_SUPERSEDED_SOURCE,
+          cancelledAt: new Date(),
+          notes: `Superseded by order #${updated.orderNumber} — the sale was recovered and booked for real.`,
+        },
+      });
+    }
+
     const missingDetails = [
       customerName ? null : "name",
       customerPhone ? null : "phone",
@@ -308,6 +354,207 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
       customerPhone,
       deliveryAddress,
       missingDetails,
+    };
+  });
+}
+
+export type RecordLostSaleInput = {
+  items: OrderLineInput[];
+  /**
+   * Required, unlike on recordOrder: it is the dedupe key. A lost sale with nothing to
+   * key on could not be recorded once and only once, which is the whole contract below.
+   */
+  conversationId: string;
+  channel?: string;
+  source?: string;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  deliveryAddress?: string | null;
+  evidenceQuote?: string | null;
+  notes?: string | null;
+  rawToolCall?: unknown;
+};
+
+export type RecordLostSaleResult = {
+  orderId: string;
+  orderNumber: number;
+  updatedExisting: boolean;
+  totalGel: number;
+  /** stockQty is what the shelf held when the sale was lost — nothing here moved it. */
+  lines: { sku: string; name: string; quantity: number; unitPriceGel: number; stockQty: number }[];
+};
+
+/**
+ * Record a sale the customer genuinely committed to that the shop could not fulfil.
+ *
+ * WHY THIS IS AN ORDER ROW AND NOT A LOG LINE: a validated commitment is the most
+ * valuable signal this business produces, and until now the only trace of one it could
+ * not serve was a console.warn nobody reads (commitmentCheck.ts). Writing it to
+ * customer_order at status "lost" puts it in the one table analytics and automations
+ * already query, alongside the sales it is the counterfactual of — "what did we turn
+ * away, for which sku, with whose phone number" becomes a WHERE clause instead of a grep
+ * through a systemd journal.
+ *
+ * It moves NO stock, by construction: there was nothing to move. That is also why it
+ * cannot just be recordOrder with a flag — every path through that function ends in
+ * applyStockDelta, and "book it but skip the stock" is a branch straight through the
+ * availability check that exists to stop precisely this order being booked. Passing
+ * allowBackorder instead would be worse still: that produces a *pending* order at
+ * negative stock, the exact failure the check above was added to fix.
+ *
+ * IDEMPOTENT PER CONVERSATION. The commitment stays in the transcript forever, so the
+ * classifier that calls this keeps answering "committed" on every later "thanks" and
+ * "when will it arrive?" — correctly. One row per conversation, updated in place, is what
+ * stops one lost sale becoming an unbounded row count. Returns null when the conversation
+ * already has a live order: a sale that is booked is not lost.
+ */
+export async function recordLostSale(input: RecordLostSaleInput): Promise<RecordLostSaleResult | null> {
+  const wanted = normalizeBasket(input.items);
+  if (!input.conversationId?.trim()) {
+    throw new SalesError("A lost sale needs the conversationId it was lost in.");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    // Same lock, same key as recordOrder. Whether this sale is lost or booked is decided
+    // by reading the conversation's orders, so a concurrent booking must not land between
+    // that read and this write — otherwise one customer ends up with both records.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${input.conversationId}))`;
+
+    const catalog = await tx.product.findMany({
+      select: { id: true, sku: true, name: true, salePriceGel: true, stockQty: true, isActive: true },
+    });
+    const bySku = new Map(catalog.map((p) => [p.sku.toLowerCase(), p]));
+
+    const target = new Map<string, number>();
+    const productById = new Map<string, (typeof catalog)[number]>();
+    for (const [sku, quantity] of wanted) {
+      const product = bySku.get(sku);
+      // Unknown skus are still rejected. A DISCONTINUED one is permitted where recordOrder
+      // refuses it, since "customers kept asking for the thing we stopped selling" is the
+      // kind of demand this table exists to capture — though no caller exercises that yet:
+      // the safety net matches against listActiveProducts, so today it only ever passes
+      // active skus.
+      if (!product) {
+        throw new SalesError(
+          `There is no product with sku "${sku}". Valid skus are: ` +
+            `${catalog.map((p) => p.sku).join(", ") || "(catalog is empty)"}.`,
+        );
+      }
+      target.set(product.id, quantity);
+      productById.set(product.id, product);
+    }
+
+    // "pending", to mirror recordOrder's own existing-order lookup exactly. Including
+    // "delivered" here would look stricter and be worse: a repeat customer in a thread
+    // with a completed past sale could still get a NEW order booked by recordOrder when
+    // stock allows, but would silently get nothing recorded when it does not — the lost
+    // path refusing what the booked path accepts.
+    const live = await tx.order.findFirst({
+      where: { conversationId: input.conversationId, status: "pending" },
+      select: { id: true },
+    });
+    if (live) return null;
+
+    // A lost row a human already dealt with must not come straight back. Both gestures the
+    // orders page offers count: "Cancel" is a dismissal ("I have seen this, drop it"), and
+    // "Delivered" is the operator who restocked and shipped it by hand without ever going
+    // through recordOrder — which means nothing superseded it, and without this check the
+    // next safety-net pass would file a fresh lost sale for goods already on the doorstep.
+    // Either way the operator would otherwise be clearing the same row forever.
+    //
+    // Matched on LOST_SOURCE, so only a row that WAS a lost sale can mute one. The safety
+    // net also books real orders under its own source, and a human cancelling one of those
+    // must not silence lost-sale recording for the rest of the thread; a repeat customer
+    // whose earlier, unrelated order was delivered stays free to lose a later sale too. A
+    // row superseded by a real booking is re-sourced (see recordOrder) for the same reason.
+    const alreadyResolved = await tx.order.findFirst({
+      where: {
+        conversationId: input.conversationId,
+        source: LOST_SOURCE,
+        status: { in: ["cancelled", "delivered"] },
+      },
+      select: { id: true },
+    });
+    if (alreadyResolved) return null;
+
+    const existing = await tx.order.findFirst({
+      where: { conversationId: input.conversationId, status: "lost" },
+      include: { items: true },
+      orderBy: { createdAt: "desc" },
+    });
+
+    const order =
+      existing ??
+      (await tx.order.create({
+        data: {
+          conversationId: input.conversationId,
+          channel: input.channel ?? "messenger",
+          source: input.source ?? LOST_SOURCE,
+          status: "lost",
+          customerName: cleaned(input.customerName),
+          customerPhone: cleaned(input.customerPhone),
+          deliveryAddress: cleaned(input.deliveryAddress),
+          evidenceQuote: cleaned(input.evidenceQuote),
+          notes: cleaned(input.notes),
+          rawToolCall: (input.rawToolCall ?? null) as never,
+          totalGel: 0,
+        },
+      }));
+
+    // Same rule as a booked order: a line already recorded keeps the price it was quoted
+    // at. What the customer was told they would pay is the number worth keeping — it is
+    // what makes the lost value comparable to the booked value.
+    const quotedPrice = new Map<string, number>();
+    for (const item of existing?.items ?? []) {
+      quotedPrice.set(item.productId, Number(item.unitPriceGel));
+      if (!productById.has(item.productId)) {
+        const product = catalog.find((p) => p.id === item.productId);
+        if (product) productById.set(item.productId, product);
+      }
+    }
+
+    const lines: RecordLostSaleResult["lines"] = [];
+    let totalGel = 0;
+    for (const [productId, quantity] of target) {
+      const product = productById.get(productId)!;
+      const unitPriceGel = quotedPrice.get(productId) ?? Number(product.salePriceGel);
+      await tx.orderItem.upsert({
+        where: { orderId_productId: { orderId: order.id, productId } },
+        create: { orderId: order.id, productId, quantity, unitPriceGel },
+        update: { quantity, unitPriceGel },
+      });
+      totalGel += unitPriceGel * quantity;
+      lines.push({ sku: product.sku, name: product.name, quantity, unitPriceGel, stockQty: product.stockQty });
+    }
+
+    const removed = [...quotedPrice.keys()].filter((productId) => !target.has(productId));
+    if (removed.length > 0) {
+      await tx.orderItem.deleteMany({ where: { orderId: order.id, productId: { in: removed } } });
+    }
+    totalGel = round2(totalGel);
+
+    const updated = await tx.order.update({
+      where: { id: order.id },
+      data: {
+        totalGel,
+        // Details already captured are never erased by a later pass that happens not to
+        // repeat them — the same rule recordOrder follows, for the same reason.
+        customerName: cleaned(input.customerName) ?? order.customerName,
+        customerPhone: cleaned(input.customerPhone) ?? order.customerPhone,
+        deliveryAddress: cleaned(input.deliveryAddress) ?? order.deliveryAddress,
+        evidenceQuote: cleaned(input.evidenceQuote) ?? order.evidenceQuote,
+        notes: cleaned(input.notes) ?? order.notes,
+        rawToolCall: (input.rawToolCall ?? order.rawToolCall ?? null) as never,
+        channel: input.channel ?? order.channel,
+      },
+    });
+
+    return {
+      orderId: updated.id,
+      orderNumber: updated.orderNumber,
+      updatedExisting: existing != null,
+      totalGel,
+      lines,
     };
   });
 }
@@ -382,6 +629,15 @@ export async function setOrderStatus(
 export async function getOpenOrderForConversation(conversationId: string) {
   return prisma.order.findFirst({
     where: { conversationId, status: "pending" },
+    include: { items: { include: { product: { select: { sku: true, name: true } } } } },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+/** The counterpart for a sale this conversation committed to but the shop could not fill. */
+export async function getLostSaleForConversation(conversationId: string) {
+  return prisma.order.findFirst({
+    where: { conversationId, status: "lost" },
     include: { items: { include: { product: { select: { sku: true, name: true } } } } },
     orderBy: { createdAt: "desc" },
   });
