@@ -62,7 +62,9 @@ server.registerTool(
 server.registerTool(
   "list_conversations",
   {
-    description: "List Messenger conversations synced from the TNLU Security Facebook Page, most recently updated first.",
+    description:
+      "List Messenger conversations synced from the TNLU Security Facebook Page, most recently updated first. " +
+      "Includes the offline analysis outcomeTier/product when one exists.",
     inputSchema: { limit: z.number().int().positive().optional() },
   },
   async ({ limit }) => {
@@ -77,7 +79,9 @@ server.registerTool(
 server.registerTool(
   "get_conversation",
   {
-    description: "Get every message in one Messenger conversation, given its conversationId (see list_conversations).",
+    description:
+      "Get every message in one Messenger conversation, given its conversationId (see list_conversations). " +
+      "Includes the offline LLM analysis (outcome, product, objections) when one exists.",
     inputSchema: { conversationId: z.string() },
   },
   async ({ conversationId }) => {
@@ -126,13 +130,207 @@ server.registerTool(
   "get_sync_status",
   {
     description:
-      "Get the most recent sync run per data type (page/ads/leads/conversations) — use this to check how " +
+      "Get the most recent sync run per data type (page/ads/leads/conversations/comments) — use this to check how " +
       "fresh the data behind the other read tools is.",
     inputSchema: {},
   },
   async () => {
     try {
       return textResult(await reads.getSyncStatus());
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "list_db_schema",
+  {
+    description:
+      "Catalog of every Postgres table this MCP can read, grouped by module (page, ads, leads, " +
+      "conversations, sales, purchasing, ops). Use this first when the question is not covered by a " +
+      "dedicated tool, then query_table.",
+    inputSchema: {},
+  },
+  async () => {
+    try {
+      return textResult(reads.listDbSchema());
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "query_table",
+  {
+    description:
+      "Read rows from any table in the local TNLU database. table is the Postgres name from " +
+      "list_db_schema (e.g. conversation_analysis, purchase_order, comment). where is a Prisma-style " +
+      "filter object. Caps at 200 rows; bulky JSON (rawJson, rawVerdict, image bytes) is omitted " +
+      "unless includeBulkyJson is true. Prefer dedicated tools when one exists.",
+    inputSchema: {
+      table: z.enum(reads.TABLE_NAMES as [string, ...string[]]),
+      where: z.record(z.string(), z.unknown()).optional(),
+      take: z.number().int().positive().optional(),
+      skip: z.number().int().nonnegative().optional(),
+      orderBy: z.string().optional(),
+      order: z.enum(["asc", "desc"]).optional(),
+      includeBulkyJson: z.boolean().optional(),
+    },
+  },
+  async (args) => {
+    try {
+      return textResult(await reads.queryTable(args));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "summarize_conversations",
+  {
+    description:
+      "Aggregate the offline LLM analysis of every Messenger conversation: counts by outcomeTier " +
+      "(confirmed_order / probable / inquiry / no_interest), products asked for, objections, and " +
+      "unmet needs. This is the tool for 'analyze my conversations' — it reads conversation_analysis, " +
+      "not raw transcripts. confirmed_order is a chat commitment (cash-on-delivery), not collected cash.",
+    inputSchema: {},
+  },
+  async () => {
+    try {
+      return textResult(await reads.summarizeConversations());
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "list_conversation_analyses",
+  {
+    description:
+      "List per-conversation LLM verdicts (outcome, product, price, objections, evidence quote). " +
+      "Filter by outcomeTier or productModel substring.",
+    inputSchema: {
+      outcomeTier: z.enum(["confirmed_order", "probable", "inquiry", "no_interest"]).optional(),
+      productModel: z.string().optional(),
+      limit: z.number().int().positive().optional(),
+    },
+  },
+  async (args) => {
+    try {
+      return textResult(await reads.listConversationAnalyses(args));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "search_messages",
+  {
+    description: "Search Messenger message text (case-insensitive substring) across every conversation.",
+    inputSchema: { q: z.string(), limit: z.number().int().positive().optional() },
+  },
+  async ({ q, limit }) => {
+    try {
+      return textResult(await reads.searchMessages({ q, limit }));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "list_comments",
+  {
+    description: "List Facebook/Instagram Page post comments (a different surface from Messenger).",
+    inputSchema: { postId: z.string().optional(), limit: z.number().int().positive().optional() },
+  },
+  async (args) => {
+    try {
+      return textResult(await reads.listComments(args));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "list_ad_accounts",
+  {
+    description: "List synced Meta ad accounts. Only the dedicated TNLU account is writable.",
+    inputSchema: {},
+  },
+  async () => {
+    try {
+      return textResult(await reads.listAdAccounts());
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "list_ad_sets",
+  {
+    description: "List ad sets, optionally filtered to one campaignId.",
+    inputSchema: { campaignId: z.string().optional(), limit: z.number().int().positive().optional() },
+  },
+  async (args) => {
+    try {
+      return textResult(await reads.listAdSets(args));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "list_ads",
+  {
+    description: "List individual ads, optionally filtered by campaignId or adsetId.",
+    inputSchema: {
+      campaignId: z.string().optional(),
+      adsetId: z.string().optional(),
+      limit: z.number().int().positive().optional(),
+    },
+  },
+  async (args) => {
+    try {
+      return textResult(await reads.listAds(args));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "list_posts",
+  {
+    description: "List Facebook Page posts that an ad creative promotes.",
+    inputSchema: { limit: z.number().int().positive().optional() },
+  },
+  async (args) => {
+    try {
+      return textResult(await reads.listPosts(args));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "get_page_insights",
+  {
+    description: "Page Graph API metrics from page_insight_daily over a trailing window (default 30 days).",
+    inputSchema: { days: z.number().int().positive().optional() },
+  },
+  async ({ days }) => {
+    try {
+      return textResult(await reads.getPageInsights({ days }));
     } catch (err) {
       return errorResult(err);
     }
@@ -239,9 +437,11 @@ server.registerTool(
     description:
       "List customer orders recorded by the bot or the dashboard, newest first. Optionally filter by " +
       "status: pending (customer committed, awaiting delivery), delivered (courier collected the cash), " +
-      "or cancelled. Cash on delivery — 'delivered' is the only status that means money was collected.",
+      "cancelled, or lost (the customer committed but the product was out of stock — no stock was " +
+      "reserved and no money is owed; these are the restock leads, with the customer's phone number). " +
+      "Cash on delivery — 'delivered' is the only status that means money was collected.",
     inputSchema: {
-      status: z.enum(["pending", "delivered", "cancelled"]).optional(),
+      status: z.enum(["pending", "delivered", "cancelled", "lost"]).optional(),
       limit: z.number().int().positive().optional(),
     },
   },
@@ -294,12 +494,64 @@ server.registerTool(
   {
     description:
       "Units and value sold over a trailing window (default 30 days), broken down by product. " +
-      "Cancelled orders are excluded, matching how their stock is returned.",
+      "Only pending and delivered orders count as sold, matching which statuses hold stock. " +
+      "Cancelled and lost orders are excluded; lost demand (customers who committed to an " +
+      "out-of-stock product) is reported separately as ordersLost / valueLostGel / lostByProduct.",
     inputSchema: { days: z.number().int().positive().optional() },
   },
   async ({ days }) => {
     try {
       return textResult(await reads.getSalesSummary({ days }));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "list_suppliers",
+  {
+    description: "List purchasing suppliers (China vendors), including how many purchase orders each has.",
+    inputSchema: { activeOnly: z.boolean().optional() },
+  },
+  async ({ activeOnly }) => {
+    try {
+      return textResult(await reads.listSuppliersTool({ activeOnly }));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "list_purchase_orders",
+  {
+    description:
+      "List purchase orders (goods from suppliers). Status: draft, ordered, shipped, received, cancelled. " +
+      "Stock only moves when a PO is received.",
+    inputSchema: {
+      status: z.enum(["draft", "ordered", "shipped", "received", "cancelled"]).optional(),
+      supplierId: z.string().optional(),
+    },
+  },
+  async (args) => {
+    try {
+      return textResult(await reads.listPurchaseOrdersTool(args));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "get_purchase_order",
+  {
+    description: "Get one purchase order with line items and landed costs, by id or poNumber.",
+    inputSchema: { id: z.string().optional(), poNumber: z.number().int().positive().optional() },
+  },
+  async (args) => {
+    try {
+      return textResult(await reads.getPurchaseOrderTool(args));
     } catch (err) {
       return errorResult(err);
     }
