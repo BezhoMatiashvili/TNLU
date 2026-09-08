@@ -128,7 +128,8 @@ model Ad {
   rawJson    Json
   updatedAt  DateTime @updatedAt
 
-  insights AdInsightDaily[]
+  insights            AdInsightDaily[]
+  insightsDemographic AdInsightDemographic[]
 
   @@index([adsetId])
   @@map("ad")
@@ -178,6 +179,41 @@ model AdInsightDaily {
   @@unique([adId, date])
   @@index([date])
   @@map("ad_insight_daily")
+}
+
+/// Same insights edge as AdInsightDaily, but fetched with breakdowns — Meta's own
+/// aggregate demographic performance, based on actually served impressions, not
+/// an inference. Meta rejects age+gender+publisher_platform combined with the
+/// actions/leads field as one 3-way breakdown, so this is populated by TWO
+/// separate breakdown fetches (age+gender, and publisher_platform), each row
+/// carrying "all" for the axis it wasn't broken out on — distinct from
+/// "unknown", which means Meta itself couldn't attribute that dimension.
+model AdInsightDemographic {
+  id                String   @id @default(uuid())
+  adId              String
+  ad                Ad       @relation(fields: [adId], references: [adId])
+  adsetId           String
+  campaignId        String
+  adAccountId       String
+  date              DateTime @db.Date
+  ageRange          String
+  gender            String
+  publisherPlatform String
+  impressions       Int      @default(0)
+  clicks            Int      @default(0)
+  spend             Decimal  @default(0)
+  reach             Int?
+  cpc               Decimal?
+  cpm               Decimal?
+  ctr               Decimal?
+  actionsJson       Json?
+  leadsCount        Int?
+  costPerLead       Decimal?
+  rawJson           Json
+
+  @@unique([adId, date, ageRange, gender, publisherPlatform])
+  @@index([date])
+  @@map("ad_insight_demographic")
 }
 
 /// hasContactInfo is common to be false — Leads Center submissions frequently
@@ -333,6 +369,14 @@ model ConversationAnalysis {
   customerName       String?
   customerPhone      String?
   hasAddress         Boolean      @default(false)
+  /// Verbatim/normalized address text as given in the chat, possibly partial (e.g.
+  /// just a city). Null when never mentioned even if hasAddress ended up true from
+  /// an older analysis pass that didn't extract this field.
+  deliveryAddress    String?
+  /// "18-25" | "26-40" | "41-60" | "60+" | "unknown" — an LLM guess from writing
+  /// style/content cues, never a fact the customer stated. Coarse on purpose: a
+  /// wrong guess should not look falsely precise.
+  ageRange           String?
   demandSummary      String?
   unmetNeedsJson     Json?
   objectionsJson     Json?
@@ -364,7 +408,9 @@ model SyncRun {
 /// Key/value config: tnlu_campaign_keywords, required_campaign_name_prefix,
 /// sync_interval_fast_minutes, sync_interval_slow_minutes, ads_write_enabled,
 /// bot_enabled_global, max_daily_budget_per_campaign, bot_system_prompt (string),
-/// bot_faqs (array of {q, a}).
+/// bot_faqs (array of {q, a}), bot_comment_ack_reply (string),
+/// bot_greetings (array of strings, up to 5 — a customer message that is JUST a
+/// greeting gets a random one of these verbatim instead of an LLM-generated reply).
 model AppSetting {
   key   String @id
   value Json

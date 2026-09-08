@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { callBot, escapeRegExp, runBotTurn, type BotAction, type ChatTurn } from "@/lib/bot/llm";
 import { buildSystemPrompt, isBotEnabledGlobally } from "@/lib/bot/context";
 import { salesTools } from "@/lib/bot/tools";
-import { listActiveProducts, type CatalogProduct } from "@/lib/sales/catalog";
+import { listAllProducts, type CatalogProduct } from "@/lib/sales/catalog";
 import { isSafetyNetEnabled, recordSaleIfMissed } from "@/lib/sales/commitmentCheck";
 import { sendMessengerMessage, sendPrivateReplyToComment } from "@/lib/meta/send";
 import { postCommentReply } from "@/lib/meta/replyComment";
@@ -21,6 +21,38 @@ type BotTurnToolCalls = Awaited<ReturnType<typeof runBotTurn>>["toolCalls"];
 
 const COMMENT_ACK_REPLY_KEY = "bot_comment_ack_reply";
 const DEFAULT_COMMENT_ACK_REPLY = "Sent you a DM 📩";
+const GREETINGS_KEY = "bot_greetings";
+
+/**
+ * Georgian script, its Latin-letter transliteration (this business's customers write both,
+ * see isGeorgianReply above), and English — normalized to exactly how normalizeGreeting
+ * reduces them: lowercase, no punctuation/emoji, elongation collapsed.
+ */
+const GREETING_WORDS = new Set([
+  "გამარჯობა",
+  "გამარჯობათ",
+  "სალამი",
+  "სალამ",
+  "გაუმარჯოს",
+  "დილა მშვიდობისა",
+  "საღამო მშვიდობისა",
+  "ღამე მშვიდობისა",
+  "gamarjoba",
+  "gamarjobat",
+  "salami",
+  "salam",
+  "hi",
+  "hii",
+  "hello",
+  "hey",
+  "hey there",
+  "good morning",
+  "good evening",
+  "morning",
+  "evening",
+  "yo",
+  "sup",
+]);
 
 const GEORGIAN_SCRIPT = /[Ⴀ-ჿ]/;
 
@@ -77,14 +109,22 @@ export function stripJunkPrefixLine(text: string): { text: string; note?: string
 }
 
 /**
- * True when `text` quotes the exact GEL price of a product that is currently out of
- * stock. Observed live: with the OUT OF STOCK catalog section already correctly
- * omitting the price, and check_stock already correctly omitting it too, the model
- * still stated an out-of-stock item's price anyway — including once with no tool call
- * at all that turn, and the number wasn't present anywhere in its visible history
- * either. The catalog and check_stock fixes are necessary but were not sufficient on
- * their own, so this cross-checks the actual reply text against live stock as a
- * backstop, the same way isGeorgianReply backstops the language rule.
+ * True when `text` quotes the exact GEL price of a product that is not currently
+ * sellable — out of stock OR deactivated. Observed live: with the OUT OF STOCK catalog
+ * section already correctly omitting the price, and check_stock already correctly
+ * omitting it too, the model still stated an unavailable item's price anyway —
+ * including once with no tool call at all that turn, and the number wasn't present
+ * anywhere in its visible history either. The catalog and check_stock fixes are
+ * necessary but were not sufficient on their own, so this cross-checks the actual
+ * reply text against live availability as a backstop, the same way isGeorgianReply
+ * backstops the language rule.
+ *
+ * `products` MUST be the full catalog (listAllProducts), not listActiveProducts: a
+ * product just flipped to isActive=false is exactly the case this exists to catch, and
+ * it can't be checked against a list that has already excluded it. Observed live 07
+ * Sep — every product deactivated, the model still echoed an old in-stock answer from
+ * earlier in the conversation, and a validator built from the active-only list had
+ * nothing to compare the reply against.
  *
  * The pattern is built from the price rather than interpolated raw: salePriceGel is a
  * decimal, and an unescaped "129.5" would turn the "." into a wildcard that matches
@@ -96,7 +136,7 @@ export function stripJunkPrefixLine(text: string): { text: string; note?: string
 export function mentionsOutOfStockPrice(text: string, products: CatalogProduct[]): boolean {
   const currency = "(?:₾|gel|lari|ლარ)";
   return products.some((p) => {
-    if (p.stockQty > 0) return false;
+    if (p.isActive && p.stockQty > 0) return false;
     const amount = `${escapeRegExp(String(Math.trunc(Number(p.salePriceGel))))}(?:[.,]\\d{1,2})?`;
     return new RegExp(`(?:${amount}\\s*-?\\s*${currency}|${currency}\\s*-?\\s*${amount})`, "i").test(text);
   });
@@ -106,8 +146,9 @@ export function mentionsOutOfStockPrice(text: string, products: CatalogProduct[]
 export function validateSalesReply(text: string, products: CatalogProduct[]): string | null {
   if (!isGeorgianReply(text)) return "it was not written in Georgian";
   if (mentionsOutOfStockPrice(text, products)) {
-    return "it quoted a price for a product that is currently out of stock — never quote a price for " +
-      "anything not in the IN STOCK section, even one you or the customer mentioned earlier in this chat";
+    return "it quoted a price for a product that is not currently available (out of stock or no longer " +
+      "sold) — never quote a price for anything not in the IN STOCK section, even one you or the " +
+      "customer mentioned earlier in this chat";
   }
   return null;
 }
@@ -115,6 +156,41 @@ export function validateSalesReply(text: string, products: CatalogProduct[]): st
 /** isValidReply for comment-DM replies — no catalog/tools on that call, so only the language rule applies. */
 function validateCommentReply(text: string): string | null {
   return isGeorgianReply(text) ? null : "it was not written in Georgian";
+}
+
+/**
+ * Lowercase, strip punctuation/emoji (anything that isn't a letter, digit, or space), and
+ * collapse a run of 3+ repeated characters down to one — so "Gamarjobaaaa!! 😊" and
+ * "gamarjoba" normalize the same way. Exported for the guard script.
+ */
+export function normalizeGreeting(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/(.)\1{2,}/g, "$1")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+/**
+ * True only when the WHOLE message — the entire burst, not just its first word — is
+ * nothing but a greeting. Deliberately narrow (exact match against GREETING_WORDS after
+ * normalizing) so a real question that happens to open with "gamarjoba" — e.g. "gamarjoba,
+ * ra fasi aqvs kamera?" — is never mistaken for small talk and still reaches the LLM.
+ */
+export function isGreetingOnly(text: string): boolean {
+  const normalized = normalizeGreeting(text);
+  return normalized.length > 0 && GREETING_WORDS.has(normalized);
+}
+
+/** One of the admin's configured greeting texts, chosen at random. Null if none are set. */
+async function pickGreetingReply(): Promise<string | null> {
+  const setting = await prisma.appSetting.findUnique({ where: { key: GREETINGS_KEY } });
+  const greetings = ((setting?.value as string[] | undefined) ?? [])
+    .map((g) => g.trim())
+    .filter((g) => g.length > 0);
+  if (greetings.length === 0) return null;
+  return greetings[Math.floor(Math.random() * greetings.length)];
 }
 
 async function recordFailure(channel: string, replyingToId: string, err: unknown) {
@@ -255,6 +331,36 @@ export async function replyToMessage(conversationId: string, burst: Burst): Prom
   let delivered: { sentMessageId: string; replyText: string; toolCalls: BotTurnToolCalls } | null = null;
 
   try {
+    // A pure greeting ("გამარჯობა", "hi"…) skips the LLM entirely and gets one of the
+    // admin's own preset texts, chosen at random — see isGreetingOnly. Falls through to
+    // the normal LLM flow below if no greetings are configured yet (pickGreetingReply
+    // returns null), so this is a no-op until the settings page has at least one.
+    if (isGreetingOnly(messageText)) {
+      const preset = await pickGreetingReply();
+      if (preset) {
+        const sentMessageId = await sendMessengerMessage(conversation.pageId, conversation.participantPsid, preset);
+        delivered = { sentMessageId, replyText: preset, toolCalls: [] };
+        await prisma.$transaction([
+          prisma.message.create({
+            data: {
+              messageId: sentMessageId,
+              conversationId,
+              senderId: conversation.pageId,
+              senderType: "page_bot",
+              messageText: preset,
+              createdTime: new Date(),
+              rawJson: { sentByBot: true, greeting: true } as never,
+            },
+          }),
+          prisma.botReplyAttempt.updateMany({
+            where: { channel: "messenger", replyingToMessageId: { in: messageIds } },
+            data: { status: "sent", sentMessageId },
+          }),
+        ]);
+        return true;
+      }
+    }
+
     // Exclude EVERY message in the burst, not just the newest. All of them are already
     // joined into `messageText` below, so leaving any in history would reproduce the
     // degenerate shape documented here before: consecutive, byte-identical {role: "user"}
@@ -267,7 +373,7 @@ export async function replyToMessage(conversationId: string, burst: Burst): Prom
     const imageCatalog = await listActiveProductsWithImages();
     const alreadySentSkus = await alreadySentPhotoSkus(conversationId);
     const imageTool = buildProductImagesTool(imageCatalog, { alreadySentSkus });
-    const products = await listActiveProducts();
+    const products = await listAllProducts();
 
     // Sales-enabled: a Messenger thread is private and persistent, so it can hold a
     // phone number and an address and the bot can genuinely close a sale in it.
@@ -462,7 +568,7 @@ export async function replyToWebsiteMessage(
   const imageCatalog = await listActiveProductsWithImages();
   const alreadySentSkus = await alreadySentPhotoSkus(conversationId);
   const imageTool = buildProductImagesTool(imageCatalog, { alreadySentSkus });
-  const products = await listActiveProducts();
+  const products = await listAllProducts();
 
   const systemPrompt = await buildSystemPrompt(process.env.META_PAGE_ID ?? "", {
     sales: true,

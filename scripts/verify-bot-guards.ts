@@ -1,6 +1,7 @@
 import "dotenv/config";
 import {
   isGeorgianReply,
+  isGreetingOnly,
   mentionsOutOfStockPrice,
   stripJunkPrefixLine,
   validateSalesReply,
@@ -47,7 +48,7 @@ function check(label: string, ok: boolean, detail: string) {
   }
 }
 
-function product(sku: string, salePriceGel: number, stockQty: number): CatalogProduct {
+function product(sku: string, salePriceGel: number, stockQty: number, isActive = true): CatalogProduct {
   return {
     id: sku,
     sku,
@@ -58,6 +59,7 @@ function product(sku: string, salePriceGel: number, stockQty: number): CatalogPr
     description: null,
     salePriceGel,
     stockQty,
+    isActive,
   } as CatalogProduct;
 }
 
@@ -65,6 +67,10 @@ const CATALOG: CatalogProduct[] = [
   product("wifi-indoor", 150, 0),
   product("solar-4g", 220, 0),
   product("4g-ups", 130, 3),
+  // live, 07 Sep — deactivated with stock still on the shelf. The bug this fixture
+  // guards: mentionsOutOfStockPrice used to be handed listActiveProducts(), a list that
+  // had already excluded this row, so it could never be checked against at all.
+  product("solar-4g-ptz", 220, 5, false),
 ];
 
 function main() {
@@ -134,6 +140,11 @@ function main() {
       !mentionsOutOfStockPrice("ჩემი ნომერია 5551500 ₾", CATALOG),
       "1500 must not match 150",
     );
+    check(
+      "a deactivated product's price is caught even though it still has stock",
+      mentionsOutOfStockPrice("მზის პანელიანი მბრუნავი კამერა 220 ₾", CATALOG),
+      "solar-4g-ptz has stockQty=5 but isActive=false",
+    );
   }
 
   console.log("\nCombined sales validator");
@@ -153,6 +164,38 @@ function main() {
       validateSalesReply("შიდა WiFi კამერა ღირს 150 ₾.", CATALOG) !== null,
       "price rule",
     );
+  }
+
+  console.log("\nGreeting-only detection");
+  {
+    for (const greeting of [
+      "გამარჯობა",
+      "Gamarjoba!",
+      "gamarjobaaaa 😊",
+      "  SALAMI  ",
+      "Hi",
+      "hello!",
+      "HEY THERE",
+      "Good morning :)",
+    ]) {
+      check("a pure greeting is detected", isGreetingOnly(greeting), JSON.stringify(greeting));
+    }
+
+    for (const notJustAGreeting of [
+      "გამარჯობა, ra fasi aqvs kamera?",
+      "hi, do you have the wifi camera in stock",
+      "gamarjoba\nromel kamerebi gakvt",
+      "წავიდეთ",
+      "",
+      "😊👍",
+      "hi there is my order ready",
+    ]) {
+      check(
+        "a real question is never mistaken for small talk",
+        !isGreetingOnly(notJustAGreeting),
+        JSON.stringify(notJustAGreeting),
+      );
+    }
   }
 
   console.log("\nConversation history");

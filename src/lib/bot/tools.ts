@@ -48,7 +48,9 @@ export function salesTools(ctx: SalesToolContext): BotTool[] {
         "Look up products in the real catalog with their current availability and price in GEL. " +
         "Call this before promising availability, quoting a price, or recording an order — never " +
         "answer those from memory. The query can be in Georgian, in Georgian written with Latin " +
-        "letters, or in English, in the customer's own words.",
+        "letters, or in English, in the customer's own words. The moment the customer states how " +
+        "many units they want, call this again with quantity set to that number — this is the ONLY " +
+        "way to learn whether that many can actually be fulfilled; it never reveals the real count.",
       parameters: {
         type: "object",
         properties: {
@@ -58,12 +60,20 @@ export function salesTools(ctx: SalesToolContext): BotTool[] {
               "What the customer is asking for, in their own words (e.g. 'მზის პანელით კამერა', " +
               "'4g kamera', 'indoor wifi camera').",
           },
+          quantity: {
+            type: "integer",
+            description:
+              "How many units the customer said they want, if a number has been mentioned. Omit this " +
+              "when no quantity has come up yet.",
+          },
         },
         required: ["query"],
       },
       readOnly: true,
       execute: async (args) => {
         const query = typeof args.query === "string" ? args.query : "";
+        const rawQuantity = Number(args.quantity);
+        const quantity = Number.isInteger(rawQuantity) && rawQuantity > 0 ? rawQuantity : null;
         const matches = await searchProducts(query);
         return {
           content: {
@@ -73,6 +83,14 @@ export function salesTools(ctx: SalesToolContext): BotTool[] {
             // structural fix as the baked-in catalog in lib/sales/catalog.ts: observed
             // live, the model quoted an out-of-stock item's price anyway when the price
             // was present alongside an available=false flag it was merely told to check.
+            //
+            // sufficientForQuantity answers "can THIS MANY be fulfilled", never the count
+            // itself — the model has no other way to learn that a requested quantity is
+            // too high, since the actual stockQty never reaches it. Observed live 07 Sep:
+            // asked for 4 of a camera with 3 on the shelf, the bot had nothing to check
+            // that against, so it asked for the customer's name/phone/address for 4 units
+            // and only would have found out it could not deliver them after record_order
+            // — or worse, after the safety net silently filed it as a lost sale instead.
             matches: matches.map((p) => {
               const available = p.stockQty > 0;
               return {
@@ -81,14 +99,22 @@ export function salesTools(ctx: SalesToolContext): BotTool[] {
                 nameKa: p.nameKa,
                 ...(available ? { priceGel: p.salePriceGel } : {}),
                 available,
+                ...(quantity !== null ? { sufficientForQuantity: p.stockQty >= quantity } : {}),
               };
             }),
             note:
               matches.length === 0
                 ? "Nothing in the catalog matches. Do not invent a product — say it is not available and offer what is."
-                : "Only offer items with available=true — those are the only ones with a priceGel at all. " +
-                  "An item with no priceGel is out of stock: never invent a price for it, just say it's " +
-                  "unavailable and suggest an available alternative.",
+                : quantity !== null
+                  ? "Only offer items with available=true — those are the only ones with a priceGel at all. " +
+                    "sufficientForQuantity says whether the requested quantity can be fulfilled RIGHT NOW — " +
+                    "never the real stock count, and never say it. When it is false, do NOT ask for the " +
+                    "customer's name, phone, or address for that quantity: tell them honestly (without ever " +
+                    "stating how many you actually have) that you can't provide that many right now, and " +
+                    "either offer to sell what you can or offer to take a phone number for when more arrives."
+                  : "Only offer items with available=true — those are the only ones with a priceGel at all. " +
+                    "An item with no priceGel is out of stock: never invent a price for it, just say it's " +
+                    "unavailable and suggest an available alternative.",
           },
         };
       },

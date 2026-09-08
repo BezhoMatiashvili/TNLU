@@ -382,6 +382,64 @@ export async function getAdPerformance(opts: { campaignId?: string; days?: numbe
   return { windowDays: days, rowCount: rows.length, totals, rows };
 }
 
+/**
+ * Meta's own aggregate demographic performance (age/gender/platform), from
+ * AdInsightDemographic — real served-impression data, not an inference. Grouped
+ * by bucket rather than returned as flat daily rows, since "which segment
+ * performs best" is the actual ad-optimization question this answers.
+ */
+export async function getAdDemographics(opts: { campaignId?: string; days?: number } = {}) {
+  const days = opts.days ?? 30;
+  const since = new Date();
+  since.setDate(since.getDate() - days);
+
+  const rows = await prisma.adInsightDemographic.findMany({
+    where: {
+      date: { gte: since },
+      ...(opts.campaignId ? { campaignId: opts.campaignId } : {}),
+    },
+    select: {
+      ageRange: true,
+      gender: true,
+      publisherPlatform: true,
+      spend: true,
+      impressions: true,
+      clicks: true,
+      leadsCount: true,
+    },
+  });
+
+  const buckets = new Map<
+    string,
+    { ageRange: string; gender: string; publisherPlatform: string; spend: number; impressions: number; clicks: number; leads: number }
+  >();
+  for (const r of rows) {
+    const key = `${r.ageRange}|${r.gender}|${r.publisherPlatform}`;
+    const bucket = buckets.get(key) ?? {
+      ageRange: r.ageRange,
+      gender: r.gender,
+      publisherPlatform: r.publisherPlatform,
+      spend: 0,
+      impressions: 0,
+      clicks: 0,
+      leads: 0,
+    };
+    bucket.spend += Number(r.spend);
+    bucket.impressions += r.impressions;
+    bucket.clicks += r.clicks;
+    bucket.leads += r.leadsCount ?? 0;
+    buckets.set(key, bucket);
+  }
+
+  return {
+    windowDays: days,
+    rowCount: rows.length,
+    buckets: [...buckets.values()]
+      .map((b) => ({ ...b, costPerLead: b.leads > 0 ? Math.round((b.spend / b.leads) * 100) / 100 : null }))
+      .sort((a, b) => b.spend - a.spend),
+  };
+}
+
 export async function listConversations(opts: { limit?: number } = {}) {
   return prisma.conversation.findMany({
     take: opts.limit ?? 50,
@@ -464,7 +522,7 @@ function topCounts(counts: Map<string, number>, limit = 15) {
 }
 
 export async function summarizeConversations() {
-  const [totalConversations, analyzed, byTier, byProduct] = await Promise.all([
+  const [totalConversations, analyzed, byTier, byProduct, byAge] = await Promise.all([
     prisma.conversation.count(),
     prisma.conversationAnalysis.count(),
     prisma.conversationAnalysis.groupBy({
@@ -475,6 +533,10 @@ export async function summarizeConversations() {
       by: ["productModel"],
       _count: { _all: true },
       orderBy: { _count: { productModel: "desc" } },
+    }),
+    prisma.conversationAnalysis.groupBy({
+      by: ["ageRange"],
+      _count: { _all: true },
     }),
   ]);
 
@@ -503,13 +565,15 @@ export async function summarizeConversations() {
     byProduct: byProduct
       .filter((row) => row.productModel)
       .map((row) => ({ productModel: row.productModel, count: row._count._all })),
+    byAgeRange: Object.fromEntries(byAge.map((row) => [row.ageRange ?? "unknown", row._count._all])),
     topObjections: topCounts(objections),
     topUnmetNeeds: topCounts(unmetNeeds),
     averageQuotedPriceGel: priced > 0 ? Math.round((priceSum / priced) * 100) / 100 : null,
     pricedConversations: priced,
     note:
       "These rows come from the offline LLM pass in scripts/analyze-conversations.ts. " +
-      "confirmed_order means the customer committed in chat (cash-on-delivery) — not that cash was collected.",
+      "confirmed_order means the customer committed in chat (cash-on-delivery) — not that cash was collected. " +
+      "ageRange is an LLM guess from chat tone/content, not a stated fact.",
   };
 }
 
@@ -533,6 +597,8 @@ export async function listConversationAnalyses(
       customerName: true,
       customerPhone: true,
       hasAddress: true,
+      deliveryAddress: true,
+      ageRange: true,
       demandSummary: true,
       unmetNeedsJson: true,
       objectionsJson: true,

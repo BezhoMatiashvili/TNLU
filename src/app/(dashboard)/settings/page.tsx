@@ -106,8 +106,10 @@ export default async function SettingsPage() {
         </CardHeader>
         <CardContent>
           <p className="text-sm text-foreground-muted">
-            Not built yet — coming in a later milestone, restricted to the dedicated TNLU ad
-            account only, behind a confirmation step and a full write-audit log.
+            Live via the API and MCP tools (pause, resume, budget, create) — restricted to the
+            dedicated TNLU ad account only, previewed before every change, and fully logged to
+            the write-audit trail. There is no button here yet; writes are triggered by API call
+            or by asking Claude, each requiring an explicit confirm step.
           </p>
         </CardContent>
       </Card>

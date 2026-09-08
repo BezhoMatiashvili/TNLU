@@ -6,13 +6,16 @@ const PROMPT_KEY = "bot_system_prompt";
 const FAQS_KEY = "bot_faqs";
 const COMMENT_ACK_REPLY_KEY = "bot_comment_ack_reply";
 const DEFAULT_COMMENT_ACK_REPLY = "Sent you a DM 📩";
+const GREETINGS_KEY = "bot_greetings";
+const MAX_GREETINGS = 5;
 
 export async function GET() {
-  const [enabledRow, promptRow, faqsRow, ackRow] = await Promise.all([
+  const [enabledRow, promptRow, faqsRow, ackRow, greetingsRow] = await Promise.all([
     prisma.appSetting.findUnique({ where: { key: ENABLED_KEY } }),
     prisma.appSetting.findUnique({ where: { key: PROMPT_KEY } }),
     prisma.appSetting.findUnique({ where: { key: FAQS_KEY } }),
     prisma.appSetting.findUnique({ where: { key: COMMENT_ACK_REPLY_KEY } }),
+    prisma.appSetting.findUnique({ where: { key: GREETINGS_KEY } }),
   ]);
 
   return NextResponse.json({
@@ -20,6 +23,7 @@ export async function GET() {
     systemPrompt: (promptRow?.value as string | undefined) ?? "",
     faqs: (faqsRow?.value as { q: string; a: string }[] | undefined) ?? [],
     commentAckReply: (ackRow?.value as string | undefined) ?? DEFAULT_COMMENT_ACK_REPLY,
+    greetings: (greetingsRow?.value as string[] | undefined) ?? [],
   });
 }
 
@@ -34,12 +38,16 @@ export async function POST(request: NextRequest) {
       )
     : null;
   const commentAckReply = typeof body.commentAckReply === "string" ? body.commentAckReply : null;
+  const greetings = Array.isArray(body.greetings)
+    ? body.greetings.filter((g: unknown): g is string => typeof g === "string" && g.trim().length > 0).slice(0, MAX_GREETINGS)
+    : null;
 
-  if (enabled === null || systemPrompt === null || faqs === null || commentAckReply === null) {
+  if (enabled === null || systemPrompt === null || faqs === null || commentAckReply === null || greetings === null) {
     return NextResponse.json(
       {
         error:
-          "enabled (boolean), systemPrompt (string), faqs (array of {q, a}), and commentAckReply (string) are required.",
+          "enabled (boolean), systemPrompt (string), faqs (array of {q, a}), commentAckReply (string), and " +
+          `greetings (array of up to ${MAX_GREETINGS} strings) are required.`,
       },
       { status: 400 },
     );
@@ -54,7 +62,12 @@ export async function POST(request: NextRequest) {
       create: { key: COMMENT_ACK_REPLY_KEY, value: commentAckReply },
       update: { value: commentAckReply },
     }),
+    prisma.appSetting.upsert({
+      where: { key: GREETINGS_KEY },
+      create: { key: GREETINGS_KEY, value: greetings },
+      update: { value: greetings },
+    }),
   ]);
 
-  return NextResponse.json({ ok: true, enabled, systemPrompt, faqs, commentAckReply });
+  return NextResponse.json({ ok: true, enabled, systemPrompt, faqs, commentAckReply, greetings });
 }

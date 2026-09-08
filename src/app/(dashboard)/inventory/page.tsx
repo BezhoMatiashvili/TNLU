@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { StatTile } from "@/components/ui/stat-tile";
+import { ProductRowActions } from "@/components/inventory/product-row-actions";
 import { formatNumber } from "@/lib/analytics/format";
 import { getInventoryStats, listProducts } from "@/lib/inventory/products";
 import { cn } from "@/lib/utils";
@@ -127,6 +128,7 @@ export default async function InventoryPage(props: PageProps<"/inventory">) {
                     <Th className="text-right">Photos</Th>
                     <Th>Status</Th>
                     <Th className="text-right">Updated</Th>
+                    <Th className="text-right">Actions</Th>
                   </Tr>
                 </Thead>
                 <Tbody>
@@ -172,6 +174,13 @@ export default async function InventoryPage(props: PageProps<"/inventory">) {
                         </Badge>
                       </Td>
                       <Td numeric>{product.updatedAt.toLocaleDateString()}</Td>
+                      <Td>
+                        <ProductRowActions
+                          productId={product.id}
+                          isActive={product.isActive}
+                          canDelete={product.canDelete}
+                        />
+                      </Td>
                     </Tr>
                   ))}
                 </Tbody>

@@ -60,6 +60,25 @@ server.registerTool(
 );
 
 server.registerTool(
+  "get_ad_demographics",
+  {
+    description:
+      "Get Meta's own aggregate ad performance broken down by age bracket, gender, and platform " +
+      "(Facebook vs Instagram) from the local database (ad_insight_demographic) — real served-impression " +
+      "data, not an inference. Grouped by bucket, sorted by spend, optionally filtered by campaignId, " +
+      "over a trailing window in days (default 30).",
+    inputSchema: { campaignId: z.string().optional(), days: z.number().int().positive().optional() },
+  },
+  async ({ campaignId, days }) => {
+    try {
+      return textResult(await reads.getAdDemographics({ campaignId, days }));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
   "list_conversations",
   {
     description:

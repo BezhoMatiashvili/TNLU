@@ -10,6 +10,7 @@ export type CatalogProduct = {
   description: string | null;
   salePriceGel: number;
   stockQty: number;
+  isActive: boolean;
 };
 
 const CATALOG_SELECT = {
@@ -22,6 +23,7 @@ const CATALOG_SELECT = {
   description: true,
   salePriceGel: true,
   stockQty: true,
+  isActive: true,
 } as const;
 
 type CatalogRow = {
@@ -34,6 +36,7 @@ type CatalogRow = {
   description: string | null;
   salePriceGel: unknown;
   stockQty: number;
+  isActive: boolean;
 };
 
 /** Prisma Decimal -> number once, at the edge, so nothing downstream does Decimal math by accident. */
@@ -44,6 +47,22 @@ function toCatalogProduct(row: CatalogRow): CatalogProduct {
 export async function listActiveProducts(): Promise<CatalogProduct[]> {
   const rows = await prisma.product.findMany({
     where: { isActive: true },
+    orderBy: [{ stockQty: "desc" }, { name: "asc" }],
+    select: CATALOG_SELECT,
+  });
+  return rows.map(toCatalogProduct);
+}
+
+/**
+ * Active AND inactive products — used only to validate what the bot actually said, never
+ * to decide what it may offer. `listActiveProducts` (and everything downstream of it: the
+ * prompt catalog, check_stock) must stay restricted to isActive, but a reply-text safety
+ * net built from that same restricted list can never catch the model quoting a price for a
+ * product that was just deactivated — it isn't in the list to check against. See
+ * mentionsOutOfStockPrice in lib/bot/reply.ts.
+ */
+export async function listAllProducts(): Promise<CatalogProduct[]> {
+  const rows = await prisma.product.findMany({
     orderBy: [{ stockQty: "desc" }, { name: "asc" }],
     select: CATALOG_SELECT,
   });

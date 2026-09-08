@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, Thead, Tbody, Tr, Th, Td, SortableTh } from "@/components/ui/table";
 import { StatTile } from "@/components/ui/stat-tile";
 import { PoStatusBadge } from "@/components/purchasing/po-status-badge";
+import { PoRowActions } from "@/components/purchasing/po-row-actions";
 import { listPurchaseOrders } from "@/lib/purchasing/orders";
 import { formatDate, formatGel } from "@/lib/purchasing/format";
 import { PO_STATUSES, STATUS_LABEL, isPoStatus } from "@/lib/purchasing/status";
@@ -137,6 +138,7 @@ export default async function PurchasingPage(props: PageProps<"/purchasing">) {
                   <SortableTh label="Landed" sortKey="landed" currentSort={sort} currentDir={dir} hrefBuilder={hrefBuilder} className="text-right" />
                   <SortableTh label="Ordered" sortKey="ordered" currentSort={sort} currentDir={dir} hrefBuilder={hrefBuilder} />
                   <Th>Expected / received</Th>
+                  <Th className="text-right">Actions</Th>
                 </Tr>
               </Thead>
               <Tbody>
@@ -164,6 +166,9 @@ export default async function PurchasingPage(props: PageProps<"/purchasing">) {
                           : po.expectedAt
                             ? `expected ${formatDate(po.expectedAt)}`
                             : "—"}
+                    </Td>
+                    <Td>
+                      <PoRowActions poId={po.id} status={po.status} lineCount={po.items.length} />
                     </Td>
                   </Tr>
                 ))}

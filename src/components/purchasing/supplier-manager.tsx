@@ -175,7 +175,7 @@ export function SupplierManager({ suppliers }: { suppliers: SupplierDto[] }) {
                   <Th>Reach</Th>
                   <Th className="text-right">Orders</Th>
                   <Th>Status</Th>
-                  <Th />
+                  <Th className="text-right">Actions</Th>
                 </Tr>
               </Thead>
               <Tbody>

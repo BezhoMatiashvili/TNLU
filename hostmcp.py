@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """Host local stdio MCP servers over Streamable HTTP for Claude.
 
-No login, OAuth, token, or password is required. Claude Code connects with:
+For local-only use (the default), no login, OAuth, token, or password is required:
 
     python3 hostmcp.py
     claude mcp add --transport http tnlu-ads http://127.0.0.1:8765/mcp
+
+If bound off loopback (e.g. behind a reverse proxy), set MCP_PUBLIC_TOKEN (or --token) to a
+long random value — every request must then include it as a URL path segment
+(/mcp/<token>), or it 404s. No OAuth flow is ever offered either way.
 """
 
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import os
 import shutil
@@ -40,6 +45,11 @@ SERVERS: dict[str, dict[str, Any]] = {
 DEFAULT_SERVER = next(iter(SERVERS))
 SESSION_HEADER = "Mcp-Session-Id"
 PROTOCOL_HEADER = "Mcp-Protocol-Version"
+
+# Set from --token/MCP_PUBLIC_TOKEN in main() before the server starts. None means the
+# local-only, zero-auth behavior this file always had; any other value means every
+# request must carry it as a URL path segment (see _resolve_server).
+PUBLIC_TOKEN: str | None = None
 
 # Never advertise OAuth. Claude treats these as "please log in".
 _OAUTH_PATHS = {
@@ -175,13 +185,28 @@ SESSIONS = SessionStore()
 
 def _resolve_server(path: str) -> str | None:
     clean = path.rstrip("/") or "/"
-    if clean in {"/mcp", "/"}:
-        return DEFAULT_SERVER
+    if PUBLIC_TOKEN is None:
+        if clean in {"/mcp", "/"}:
+            return DEFAULT_SERVER
+        prefix = "/mcp/"
+        if clean.startswith(prefix):
+            name = clean[len(prefix) :]
+            if name in SERVERS:
+                return name
+        return None
+    # Token configured: bare /mcp (and /) stop routing entirely — only a path
+    # carrying the correct token does. Compared with hmac.compare_digest, not
+    # ==, so a wrong guess can't be timed byte-by-byte.
     prefix = "/mcp/"
-    if clean.startswith(prefix):
-        name = clean[len(prefix) :]
-        if name in SERVERS:
-            return name
+    if not clean.startswith(prefix):
+        return None
+    candidate, _, name = clean[len(prefix) :].partition("/")
+    if not hmac.compare_digest(candidate, PUBLIC_TOKEN):
+        return None
+    if name == "":
+        return DEFAULT_SERVER
+    if name in SERVERS:
+        return name
     return None
 
 
@@ -253,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
                 _json_bytes(
                     {
                         "status": "ok",
-                        "auth": "none",
+                        "auth": "token" if PUBLIC_TOKEN else "none",
                         "servers": list(SERVERS),
                     }
                 ),
@@ -344,12 +369,24 @@ def parse_args() -> argparse.Namespace:
         default=int(os.environ.get("MCP_PORT", "8765")),
         help="Port (default 8765)",
     )
+    parser.add_argument(
+        "--token",
+        default=os.environ.get("MCP_PUBLIC_TOKEN") or None,
+        help=(
+            "Require this value as a URL path segment (/mcp/<token>) before routing any "
+            "request; wrong or missing token 404s. Required once --host is off loopback — "
+            "generate one with `openssl rand -hex 32`. Leave unset for local-only use."
+        ),
+    )
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
-    url = f"http://{args.host}:{args.port}/mcp"
+    global PUBLIC_TOKEN
+    PUBLIC_TOKEN = args.token
+    base = f"http://{args.host}:{args.port}"
+    url = f"{base}/mcp/{PUBLIC_TOKEN}" if PUBLIC_TOKEN else f"{base}/mcp"
 
     for name, spec in SERVERS.items():
         command = spec["command"]
@@ -358,10 +395,10 @@ def main() -> None:
                 f"MCP '{name}' command not found: {command}\nRun `npm install` first."
             )
 
-    if args.host not in {"127.0.0.1", "localhost", "::1"}:
+    if args.host not in {"127.0.0.1", "localhost", "::1"} and not PUBLIC_TOKEN:
         print(
-            "Warning: bound off localhost with no password. Anyone who can "
-            "reach this host can call ads/stock write tools.\n",
+            "Warning: bound off localhost with no token configured. Anyone who can "
+            "reach this host can call ads/stock write tools. Set MCP_PUBLIC_TOKEN or --token.\n",
             file=sys.stderr,
         )
 
@@ -375,7 +412,10 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _stop)
 
     print(f"Hosting {', '.join(SERVERS)} at {url}", flush=True)
-    print("Auth: none — Claude will not ask for a password\n", flush=True)
+    if PUBLIC_TOKEN:
+        print("Auth: token required in the URL path\n", flush=True)
+    else:
+        print("Auth: none — Claude will not ask for a password\n", flush=True)
     print("Add this to Claude Code (once, while the host is running):", flush=True)
     print(f"  claude mcp add --transport http tnlu-ads {url}\n", flush=True)
     print("Or put this in .mcp.json:", flush=True)

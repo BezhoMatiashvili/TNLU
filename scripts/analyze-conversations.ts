@@ -42,6 +42,14 @@ that caused hesitation (e.g. wanted an indoor camera, wanted no monthly SIM
 cost, wanted installation service, wanted a cheaper price, wanted faster
 delivery, wanted a warranty).
 
+Also extract, only when actually present in the chat:
+- deliveryAddress: the address as given, even if partial (e.g. just a city or
+  district) — null if never mentioned. Do not invent or complete an address.
+- ageRange: your best guess at the customer's age bracket from writing style
+  and content cues (formality vs slang, mentions of kids/school/work/
+  retirement/pension, etc.). This is a guess, not a fact — answer "unknown"
+  whenever there is no real signal rather than defaulting to a middle bracket.
+
 Respond with ONLY a single JSON object, no markdown fences, matching exactly:
 {
   "outcomeTier": "confirmed_order" | "probable" | "inquiry" | "no_interest",
@@ -52,6 +60,8 @@ Respond with ONLY a single JSON object, no markdown fences, matching exactly:
   "customerName": string | null,
   "customerPhone": string | null,
   "hasAddress": boolean,
+  "deliveryAddress": string | null,
+  "ageRange": "18-25" | "26-40" | "41-60" | "60+" | "unknown",
   "demandSummary": string,         // 1-2 sentences: what this customer wanted/needed
   "unmetNeeds": string[],          // things requested/hesitated over that weren't satisfied; [] if none
   "objections": string[],          // price/delivery/trust objections raised; [] if none
@@ -62,6 +72,7 @@ Respond with ONLY a single JSON object, no markdown fences, matching exactly:
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const MODEL = process.env.SALES_ANALYSIS_MODEL || "google/gemini-2.5-flash-lite";
 const CONCURRENCY = 10;
+const EXCLUDE_RECENT_DAYS = 5;
 
 type Verdict = {
   outcomeTier: "confirmed_order" | "probable" | "inquiry" | "no_interest";
@@ -72,6 +83,8 @@ type Verdict = {
   customerName: string | null;
   customerPhone: string | null;
   hasAddress: boolean;
+  deliveryAddress: string | null;
+  ageRange: "18-25" | "26-40" | "41-60" | "60+" | "unknown";
   demandSummary: string;
   unmetNeeds: string[];
   objections: string[];
@@ -89,8 +102,8 @@ function buildTranscript(messages: { senderType: string; messageText: string | n
     .join("\n");
 }
 
-async function classify(transcript: string, apiKey: string): Promise<Verdict> {
-  const response = await fetch(OPENROUTER_URL, {
+async function callOpenRouter(transcript: string, apiKey: string): Promise<Response> {
+  return fetch(OPENROUTER_URL, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -106,6 +119,14 @@ async function classify(transcript: string, apiKey: string): Promise<Verdict> {
       ],
     }),
   });
+}
+
+async function classify(transcript: string, apiKey: string): Promise<Verdict> {
+  let response = await callOpenRouter(transcript, apiKey);
+  if (response.status === 429) {
+    await new Promise((r) => setTimeout(r, 5000));
+    response = await callOpenRouter(transcript, apiKey);
+  }
 
   const json = (await response.json().catch(() => null)) as
     | { choices?: { message?: { content?: string } }[]; error?: { message?: string } }
@@ -156,6 +177,8 @@ async function processConversation(conv: {
       customerName: verdict.customerName,
       customerPhone: verdict.customerPhone,
       hasAddress: verdict.hasAddress ?? false,
+      deliveryAddress: verdict.deliveryAddress ?? null,
+      ageRange: verdict.ageRange ?? "unknown",
       demandSummary: verdict.demandSummary,
       unmetNeedsJson: verdict.unmetNeeds ?? [],
       objectionsJson: verdict.objections ?? [],
@@ -174,6 +197,8 @@ async function processConversation(conv: {
       customerName: verdict.customerName,
       customerPhone: verdict.customerPhone,
       hasAddress: verdict.hasAddress ?? false,
+      deliveryAddress: verdict.deliveryAddress ?? null,
+      ageRange: verdict.ageRange ?? "unknown",
       demandSummary: verdict.demandSummary,
       unmetNeedsJson: verdict.unmetNeeds ?? [],
       objectionsJson: verdict.objections ?? [],
@@ -195,12 +220,17 @@ async function processConversation(conv: {
 async function main() {
   const apiKey = requireEnv("OPENROUTER_API_KEY");
   const onlyMissing = process.argv.includes("--only-missing");
+  const includeRecent = process.argv.includes("--include-recent");
+  const sinceDaysArg = process.argv.find((a) => a.startsWith("--since-days="));
+  const sinceDays = sinceDaysArg ? Number(sinceDaysArg.split("=")[1]) : EXCLUDE_RECENT_DAYS;
 
   const already = onlyMissing
     ? new Set((await prisma.conversationAnalysis.findMany({ select: { conversationId: true } })).map((r) => r.conversationId))
     : new Set<string>();
 
+  const cutoff = new Date(Date.now() - sinceDays * 24 * 60 * 60 * 1000);
   const conversations = await prisma.conversation.findMany({
+    where: includeRecent ? {} : { updatedTime: { lt: cutoff } },
     select: {
       conversationId: true,
       messages: {
@@ -218,7 +248,10 @@ async function main() {
   }
   const limitArg = process.argv.find((a) => a.startsWith("--limit="));
   if (limitArg) toProcess = toProcess.slice(0, Number(limitArg.split("=")[1]));
-  console.log(`analyzing ${toProcess.length} conversations (model: ${MODEL}, concurrency: ${CONCURRENCY})`);
+  console.log(
+    `analyzing ${toProcess.length} conversations (model: ${MODEL}, concurrency: ${CONCURRENCY}, ` +
+      `excluding last ${includeRecent ? 0 : sinceDays} days)`,
+  );
 
   const stats = { done: 0, failed: 0, total: toProcess.length };
   let idx = 0;

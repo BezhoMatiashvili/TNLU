@@ -109,6 +109,9 @@ type InsightFields = {
   cpm?: string;
   ctr?: string;
   actions?: InsightAction[];
+  age?: string;
+  gender?: string;
+  publisher_platform?: string;
 };
 
 const LEAD_ACTION_TYPES = new Set(["lead", "onsite_conversion.lead_grouped"]);
@@ -318,6 +321,88 @@ export async function syncAds(datePreset: string = "last_30d"): Promise<{ record
           // fail the whole account's insight sync.
           continue;
         }
+      }
+    }
+
+    // Same edge, broken down by age/gender and separately by platform — Meta's
+    // own aggregate demographic performance, for ad-optimization queries.
+    // These two are fetched as SEPARATE calls, not one 3-way breakdown: Meta
+    // rejects `breakdowns: "age,gender,publisher_platform"` combined with the
+    // `actions` field as an invalid combination (confirmed empirically — error
+    // #100 "Current combination of data breakdown columns (action_type, age,
+    // gender, publisher_platform) is invalid"). A row not broken out on a given
+    // axis carries "all" for it (distinct from "unknown", which means Meta
+    // itself couldn't attribute that dimension for some impressions).
+    // Wrapped in its own per-account try/catch (not per-row like above) since
+    // a rejected/complex breakdown query must not take down the rest of this
+    // account's sync or the other sync jobs.
+    for (const breakdownParam of ["age,gender", "publisher_platform"]) {
+      try {
+        for await (const page of graphPaginate<InsightFields>(`${adAccountId}/insights`, {
+          params: {
+            level: "ad",
+            time_increment: "1",
+            date_preset: datePreset,
+            breakdowns: breakdownParam,
+            fields: "ad_id,adset_id,campaign_id,spend,impressions,clicks,actions,cpc,cpm,ctr,reach",
+          },
+        })) {
+          for (const row of page) {
+            const date = dateOnly(row.date_start);
+            const leadsCount =
+              row.actions
+                ?.filter((a) => LEAD_ACTION_TYPES.has(a.action_type))
+                .reduce((sum, a) => sum + Number(a.value), 0) ?? null;
+            const spend = toNumber(row.spend) ?? 0;
+            const ageRange = breakdownParam === "age,gender" ? row.age ?? "unknown" : "all";
+            const gender = breakdownParam === "age,gender" ? row.gender ?? "unknown" : "all";
+            const publisherPlatform = breakdownParam === "publisher_platform" ? row.publisher_platform ?? "unknown" : "all";
+
+            try {
+              const shared = {
+                impressions: toNumber(row.impressions) ?? 0,
+                clicks: toNumber(row.clicks) ?? 0,
+                spend,
+                reach: toNumber(row.reach),
+                cpc: toNumber(row.cpc),
+                cpm: toNumber(row.cpm),
+                ctr: toNumber(row.ctr),
+                actionsJson: row.actions ?? Prisma.JsonNull,
+                leadsCount,
+                costPerLead: leadsCount && leadsCount > 0 ? spend / leadsCount : null,
+                rawJson: row,
+              };
+              await prisma.adInsightDemographic.upsert({
+                where: {
+                  adId_date_ageRange_gender_publisherPlatform: {
+                    adId: row.ad_id,
+                    date,
+                    ageRange,
+                    gender,
+                    publisherPlatform,
+                  },
+                },
+                create: {
+                  adId: row.ad_id,
+                  adsetId: row.adset_id,
+                  campaignId: row.campaign_id,
+                  adAccountId: account.id,
+                  date,
+                  ageRange,
+                  gender,
+                  publisherPlatform,
+                  ...shared,
+                },
+                update: shared,
+              });
+              recordsSynced += 1;
+            } catch {
+              continue;
+            }
+          }
+        }
+      } catch (err) {
+        console.error(`[adsSync] "${breakdownParam}" breakdown fetch failed for ${adAccountId}:`, err);
       }
     }
   }

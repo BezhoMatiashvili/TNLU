@@ -19,6 +19,7 @@
     "verify:guards": "tsx scripts/verify-bot-guards.ts",
     "verify:debounce": "tsx scripts/verify-debounce.ts",
     "verify:commitment": "tsx scripts/verify-commitment-precision.ts",
+    "verify:manual-orders": "tsx scripts/verify-manual-orders.ts",
     "backfill:orders": "tsx scripts/backfill-orders-from-analysis.ts"
   },
   "dependencies": {

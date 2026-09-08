@@ -1,5 +1,9 @@
 import { prisma } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
 import { applyStockDelta } from "@/lib/sales/stock";
+import { ORDER_CHANNELS, type OrderDto, type OrderProductPick } from "@/lib/sales/orderDto";
+
+export { ORDER_CHANNELS, type OrderChannel, type OrderDto, type OrderItemDto, type OrderProductPick } from "@/lib/sales/orderDto";
 
 /**
  * A failure the *caller* can fix by trying again differently — an unknown sku, a
@@ -14,10 +18,17 @@ export class SalesError extends Error {
   }
 }
 
-export type OrderLineInput = { sku: string; quantity: number };
+export type OrderLineInput = { sku: string; quantity: number; unitPriceGel?: number };
 
 export type RecordOrderInput = {
   items: OrderLineInput[];
+  /**
+   * Dashboard edit of a specific pending order. When set, the complete basket is
+   * applied to that row (same delta-stock semantics as a bot re-call). Without
+   * orderId, an existing pending order is found by conversationId, or a new row
+   * is created.
+   */
+  orderId?: string | null;
   conversationId?: string | null;
   channel?: string;
   source?: string;
@@ -36,6 +47,12 @@ export type RecordOrderInput = {
    * never does. See the availability check below for what it costs to get this wrong.
    */
   allowBackorder?: boolean;
+  /**
+   * When true, empty customer fields wipe what was stored. The bot never sets this —
+   * it re-states the basket, not the whole customer record. The dashboard form sends
+   * the full customer block and must be able to clear a wrong phone number.
+   */
+  replaceCustomerDetails?: boolean;
 };
 
 export type RecordedOrderLine = {
@@ -94,6 +111,22 @@ function cleaned(value: string | null | undefined): string | null {
   return trimmed ? trimmed : null;
 }
 
+function pickDetail(
+  incoming: string | null | undefined,
+  previous: string | null | undefined,
+  replace: boolean,
+): string | null {
+  if (incoming === undefined) return previous ?? null;
+  const next = cleaned(incoming);
+  if (replace) return next;
+  return next ?? previous ?? null;
+}
+
+type NormalizedBasket = {
+  wanted: Map<string, number>;
+  priceBySku: Map<string, number>;
+};
+
 /**
  * Fold a caller's item list into one quantity per sku ("2 of X" + "1 of X" = 3) and reject
  * what no order may contain, before anything touches the database — so the same product
@@ -102,12 +135,13 @@ function cleaned(value: string | null | undefined): string | null {
  * Shared by every write path, which means a lost sale is validated exactly as strictly as
  * a booked one. Demand data that was never checked is not worth recording.
  */
-function normalizeBasket(items: OrderLineInput[]): Map<string, number> {
+function normalizeBasket(items: OrderLineInput[]): NormalizedBasket {
   if (!Array.isArray(items) || items.length === 0) {
     throw new SalesError("An order needs at least one item: [{ sku, quantity }].");
   }
 
   const wanted = new Map<string, number>();
+  const priceBySku = new Map<string, number>();
   for (const item of items) {
     const sku = typeof item?.sku === "string" ? item.sku.trim().toLowerCase() : "";
     if (!sku) throw new SalesError("Every item needs a sku from the product catalog.");
@@ -122,8 +156,32 @@ function normalizeBasket(items: OrderLineInput[]): Map<string, number> {
       );
     }
     wanted.set(sku, (wanted.get(sku) ?? 0) + quantity);
+    if (item.unitPriceGel !== undefined && item.unitPriceGel !== null) {
+      const price = typeof item.unitPriceGel === "string" ? Number(item.unitPriceGel) : Number(item.unitPriceGel);
+      if (!Number.isFinite(price) || price < 0) {
+        throw new SalesError(`unitPriceGel for "${sku}" must be a number of 0 or more.`);
+      }
+      const rounded = round2(price);
+      const previousPrice = priceBySku.get(sku);
+      if (previousPrice !== undefined && previousPrice !== rounded) {
+        throw new SalesError(`sku "${sku}" appears twice with different prices.`);
+      }
+      priceBySku.set(sku, rounded);
+    }
   }
-  return wanted;
+  return { wanted, priceBySku };
+}
+
+function unitPriceForLine(
+  productId: string,
+  sku: string,
+  previous: Map<string, { quantity: number; unitPriceGel: number }>,
+  catalogPrice: number,
+  priceBySku: Map<string, number>,
+): number {
+  const override = priceBySku.get(sku);
+  if (override !== undefined) return override;
+  return previous.get(productId)?.unitPriceGel ?? catalogPrice;
 }
 
 /**
@@ -142,11 +200,11 @@ function normalizeBasket(items: OrderLineInput[]): Map<string, number> {
  * would leave the business unable to trust either number.
  */
 export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderResult> {
-  const wanted = normalizeBasket(input.items);
+  const { wanted, priceBySku } = normalizeBasket(input.items);
   const actor = input.actor ?? "bot";
 
   return prisma.$transaction(async (tx) => {
-    if (input.conversationId) {
+    if (input.conversationId && !input.orderId) {
       // Serialize concurrent recordOrder calls for the same conversation. The race this
       // closes can't be fixed with a row lock on the order itself: the dangerous case is
       // exactly the one where no pending order exists yet, so there is nothing to lock —
@@ -179,13 +237,29 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
       productById.set(product.id, product);
     }
 
-    const existing = input.conversationId
-      ? await tx.order.findFirst({
-          where: { conversationId: input.conversationId, status: "pending" },
-          include: { items: true },
-          orderBy: { createdAt: "desc" },
-        })
-      : null;
+    let existing = null;
+    if (input.orderId) {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "customer_order" WHERE "id" = ${input.orderId} FOR UPDATE
+      `;
+      if (locked.length === 0) throw new SalesError(`No order with id ${input.orderId}.`);
+      existing = await tx.order.findUnique({
+        where: { id: input.orderId },
+        include: { items: true },
+      });
+      if (!existing) throw new SalesError(`No order with id ${input.orderId}.`);
+      if (existing.status !== "pending") {
+        throw new SalesError(
+          `Only pending orders can have their items edited. This order is ${existing.status}. Cancel or reopen it first.`,
+        );
+      }
+    } else if (input.conversationId) {
+      existing = await tx.order.findFirst({
+        where: { conversationId: input.conversationId, status: "pending" },
+        include: { items: true },
+        orderBy: { createdAt: "desc" },
+      });
+    }
 
     const previous = new Map<string, { quantity: number; unitPriceGel: number }>();
     for (const item of existing?.items ?? []) {
@@ -265,10 +339,16 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
 
     for (const [productId, quantity] of target) {
       const product = productById.get(productId)!;
-      // An existing line keeps the price it was quoted at; only a newly added line
-      // takes today's catalog price. A price change must not rewrite what someone was
-      // already promised mid-conversation.
-      const unitPriceGel = previous.get(productId)?.unitPriceGel ?? Number(product.salePriceGel);
+      // An existing line keeps the price it was quoted at unless a human passed an
+      // explicit unitPriceGel; only a newly added line takes today's catalog price.
+      // A silent catalog change must not rewrite what someone was already promised.
+      const unitPriceGel = unitPriceForLine(
+        productId,
+        product.sku.toLowerCase(),
+        previous,
+        Number(product.salePriceGel),
+        priceBySku,
+      );
       await tx.orderItem.upsert({
         where: { orderId_productId: { orderId: order.id, productId } },
         create: { orderId: order.id, productId, quantity, unitPriceGel },
@@ -285,7 +365,13 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
     let totalGel = 0;
     for (const [productId, quantity] of target) {
       const product = productById.get(productId)!;
-      const unitPriceGel = previous.get(productId)?.unitPriceGel ?? Number(product.salePriceGel);
+      const unitPriceGel = unitPriceForLine(
+        productId,
+        product.sku.toLowerCase(),
+        previous,
+        Number(product.salePriceGel),
+        priceBySku,
+      );
       const stockAfter = stockAfterByProduct.get(productId) ?? product.stockQty;
       totalGel += unitPriceGel * quantity;
       lines.push({
@@ -299,21 +385,20 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
     }
     totalGel = round2(totalGel);
 
-    const customerName = cleaned(input.customerName) ?? existing?.customerName ?? null;
-    const customerPhone = cleaned(input.customerPhone) ?? existing?.customerPhone ?? null;
-    const deliveryAddress = cleaned(input.deliveryAddress) ?? existing?.deliveryAddress ?? null;
+    const replace = input.replaceCustomerDetails === true;
+    const customerName = pickDetail(input.customerName, existing?.customerName, replace);
+    const customerPhone = pickDetail(input.customerPhone, existing?.customerPhone, replace);
+    const deliveryAddress = pickDetail(input.deliveryAddress, existing?.deliveryAddress, replace);
 
     const updated = await tx.order.update({
       where: { id: order.id },
       data: {
         totalGel,
-        // Details already captured are never erased by a later call that happens not to
-        // repeat them — the bot re-states the basket, not the whole customer record.
         customerName,
         customerPhone,
         deliveryAddress,
-        evidenceQuote: cleaned(input.evidenceQuote) ?? order.evidenceQuote,
-        notes: cleaned(input.notes) ?? order.notes,
+        evidenceQuote: pickDetail(input.evidenceQuote, order.evidenceQuote, replace),
+        notes: pickDetail(input.notes, order.notes, replace),
         rawToolCall: (input.rawToolCall ?? order.rawToolCall ?? null) as never,
         channel: input.channel ?? order.channel,
       },
@@ -409,7 +494,7 @@ export type RecordLostSaleResult = {
  * already has a live order: a sale that is booked is not lost.
  */
 export async function recordLostSale(input: RecordLostSaleInput): Promise<RecordLostSaleResult | null> {
-  const wanted = normalizeBasket(input.items);
+  const { wanted } = normalizeBasket(input.items);
   if (!input.conversationId?.trim()) {
     throw new SalesError("A lost sale needs the conversationId it was lost in.");
   }
@@ -641,4 +726,153 @@ export async function getLostSaleForConversation(conversationId: string) {
     include: { items: { include: { product: { select: { sku: true, name: true } } } } },
     orderBy: { createdAt: "desc" },
   });
+}
+
+export async function listOrderFormProducts(includeProductIds: string[] = []): Promise<OrderProductPick[]> {
+  const rows = await prisma.product.findMany({
+    where:
+      includeProductIds.length > 0
+        ? { OR: [{ isActive: true }, { id: { in: includeProductIds } }] }
+        : { isActive: true },
+    orderBy: [{ isActive: "desc" }, { name: "asc" }],
+    select: {
+      id: true,
+      sku: true,
+      name: true,
+      nameKa: true,
+      salePriceGel: true,
+      stockQty: true,
+      isActive: true,
+    },
+  });
+  return rows.map((row) => ({ ...row, salePriceGel: Number(row.salePriceGel) }));
+}
+
+const ORDER_DETAIL_INCLUDE = {
+  items: {
+    include: { product: { select: { sku: true, name: true, nameKa: true } } },
+    orderBy: { product: { name: "asc" as const } },
+  },
+};
+
+function iso(d: Date | null | undefined): string | null {
+  return d ? d.toISOString() : null;
+}
+
+type OrderDetailRow = Prisma.OrderGetPayload<{ include: typeof ORDER_DETAIL_INCLUDE }>;
+
+export function toOrderDto(row: OrderDetailRow): OrderDto {
+  return {
+    id: row.id,
+    orderNumber: row.orderNumber,
+    conversationId: row.conversationId,
+    channel: row.channel,
+    source: row.source,
+    status: row.status,
+    customerName: row.customerName,
+    customerPhone: row.customerPhone,
+    deliveryAddress: row.deliveryAddress,
+    totalGel: Number(row.totalGel),
+    notes: row.notes,
+    evidenceQuote: row.evidenceQuote,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    deliveredAt: iso(row.deliveredAt),
+    cancelledAt: iso(row.cancelledAt),
+    items: row.items.map((item) => ({
+      id: item.id,
+      productId: item.productId,
+      sku: item.product.sku,
+      name: item.product.name,
+      nameKa: item.product.nameKa,
+      quantity: item.quantity,
+      unitPriceGel: Number(item.unitPriceGel),
+    })),
+  };
+}
+
+export async function getOrder(orderId: string): Promise<OrderDto | null> {
+  const row = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: ORDER_DETAIL_INCLUDE,
+  });
+  return row ? toOrderDto(row) : null;
+}
+
+/**
+ * Hard-delete a cancelled or lost order. Pending and delivered rows still hold
+ * (or held) stock: cancel first so units return to the shelf, then delete.
+ * StockMovement.refId is a loose pointer, so ledger history stays after the row is gone.
+ */
+export async function deleteOrder(orderId: string): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<{ id: string; status: string }[]>`
+      SELECT "id", "status" FROM "customer_order" WHERE "id" = ${orderId} FOR UPDATE
+    `;
+    if (locked.length === 0) throw new SalesError(`No order with id ${orderId}.`);
+    const status = locked[0].status;
+    if (status === "pending" || status === "delivered") {
+      throw new SalesError(
+        "Cancel the order first so its units return to stock, then delete it. Delivered and pending orders cannot be removed.",
+      );
+    }
+    if (status !== "cancelled" && status !== "lost") {
+      throw new SalesError(`Cannot delete an order in status "${status}".`);
+    }
+    await tx.order.delete({ where: { id: orderId } });
+  });
+}
+
+export type DashboardOrderWrite = {
+  items: OrderLineInput[];
+  conversationId: string | null;
+  channel: string;
+  customerName: string | null;
+  customerPhone: string | null;
+  deliveryAddress: string | null;
+  notes: string | null;
+  allowBackorder: boolean;
+};
+
+export function parseDashboardOrderWrite(body: Record<string, unknown>): DashboardOrderWrite {
+  if (!Array.isArray(body.items)) {
+    throw new SalesError("items must be an array of { sku, quantity }.");
+  }
+  const items: OrderLineInput[] = body.items.map((raw) => {
+    if (!raw || typeof raw !== "object") {
+      throw new SalesError("Each item must be an object with sku and quantity.");
+    }
+    const item = raw as Record<string, unknown>;
+    const parsed: OrderLineInput = {
+      sku: typeof item.sku === "string" ? item.sku : "",
+      quantity: Number(item.quantity),
+    };
+    if (item.unitPriceGel !== undefined && item.unitPriceGel !== null && item.unitPriceGel !== "") {
+      parsed.unitPriceGel = Number(item.unitPriceGel);
+    }
+    return parsed;
+  });
+  // Validate quantities/skus before the transaction so a bad form round-trip is a 400, not a 500.
+  normalizeBasket(items);
+
+  const channelRaw = typeof body.channel === "string" ? body.channel.trim() : "phone";
+  if (!(ORDER_CHANNELS as readonly string[]).includes(channelRaw)) {
+    throw new SalesError(`channel must be one of: ${ORDER_CHANNELS.join(", ")}.`);
+  }
+
+  const conversationId =
+    typeof body.conversationId === "string" && body.conversationId.trim()
+      ? body.conversationId.trim()
+      : null;
+
+  return {
+    items,
+    conversationId,
+    channel: channelRaw,
+    customerName: cleaned(typeof body.customerName === "string" ? body.customerName : null),
+    customerPhone: cleaned(typeof body.customerPhone === "string" ? body.customerPhone : null),
+    deliveryAddress: cleaned(typeof body.deliveryAddress === "string" ? body.deliveryAddress : null),
+    notes: cleaned(typeof body.notes === "string" ? body.notes : null),
+    allowBackorder: body.allowBackorder === true,
+  };
 }

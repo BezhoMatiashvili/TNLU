@@ -25,10 +25,6 @@ export default async function ProductDetailPage(props: PageProps<"/inventory/[pr
   if (!product) notFound();
 
   const stockVariant = product.stockQty <= 0 ? "critical" : product.stockQty <= 3 ? "warning" : "success";
-  const canDelete =
-    product.history.orderItems === 0 &&
-    product.history.stockMovements === 0 &&
-    product.history.purchaseOrderItems === 0;
 
   return (
     <div className="flex flex-col gap-4">
@@ -137,7 +133,11 @@ export default async function ProductDetailPage(props: PageProps<"/inventory/[pr
               <CardTitle>Availability</CardTitle>
             </CardHeader>
             <CardContent>
-              <ProductStatusActions productId={product.id} isActive={product.isActive} canDelete={canDelete} />
+              <ProductStatusActions
+                productId={product.id}
+                isActive={product.isActive}
+                canDelete={product.canDelete}
+              />
             </CardContent>
           </Card>
         </div>

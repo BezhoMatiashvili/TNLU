@@ -75,15 +75,23 @@ export default async function OrdersPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <h1 className="text-lg font-semibold">Orders &amp; stock</h1>
-        <p className="text-sm text-foreground-muted">
-          Every sale the bot books lands here the moment the customer commits, and takes its
-          units out of stock in the same transaction. Cash on delivery — “delivered” means the
-          courier collected the cash. A customer who committed to something that was out of
-          stock is recorded too, as “lost”: no stock moves and it counts as no revenue, but
-          the demand and their phone number are kept.
-        </p>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-lg font-semibold">Orders &amp; stock</h1>
+          <p className="text-sm text-foreground-muted">
+            Every sale the bot books lands here the moment the customer commits, and takes its
+            units out of stock in the same transaction. Cash on delivery — “delivered” means the
+            courier collected the cash. A customer who committed to something that was out of
+            stock is recorded too, as “lost”: no stock moves and it counts as no revenue, but
+            the demand and their phone number are kept.
+          </p>
+        </div>
+        <Link
+          href="/orders/new"
+          className="shrink-0 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground"
+        >
+          Add order
+        </Link>
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -199,8 +207,8 @@ export default async function OrdersPage() {
         <CardContent>
           {orders.length === 0 ? (
             <p className="text-sm text-foreground-muted">
-              No orders yet. The bot records one the moment a customer explicitly commits to buying
-              and has given at least two of name, phone and address.
+              No orders yet. Add one by hand, or the bot records one the moment a customer
+              explicitly commits to buying and has given at least two of name, phone and address.
             </p>
           ) : (
             <Table>
@@ -226,7 +234,11 @@ export default async function OrdersPage() {
 
                   return (
                     <Tr key={order.id}>
-                      <Td mono>#{order.orderNumber}</Td>
+                      <Td mono>
+                        <Link href={`/orders/${order.id}`} className="text-accent hover:underline">
+                          #{order.orderNumber}
+                        </Link>
+                      </Td>
                       <Td>
                         <div className="font-medium">{order.customerName ?? "—"}</div>
                         <div className="text-xs text-foreground-muted">
@@ -267,7 +279,17 @@ export default async function OrdersPage() {
                         {timeAgo(order.createdAt)}
                       </Td>
                       <Td>
-                        <OrderStatusActions orderId={order.id} status={order.status} />
+                        <div className="flex flex-col items-end gap-1">
+                          {order.status === "pending" && (
+                            <Link
+                              href={`/orders/${order.id}/edit`}
+                              className="text-xs text-accent hover:underline"
+                            >
+                              Edit
+                            </Link>
+                          )}
+                          <OrderStatusActions orderId={order.id} status={order.status} />
+                        </div>
                       </Td>
                     </Tr>
                   );

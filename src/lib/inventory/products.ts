@@ -278,16 +278,25 @@ const PRODUCT_LIST_SELECT = {
     take: 1,
     select: { id: true, width: true, height: true },
   },
-  _count: { select: { images: true } },
+  _count: { select: { images: true, orderItems: true, stockMovements: true, purchaseOrderItems: true } },
 } satisfies Prisma.ProductSelect;
 
 type ProductListRow = Prisma.ProductGetPayload<{ select: typeof PRODUCT_LIST_SELECT }>;
+
+function canDeleteProduct(counts: {
+  orderItems: number;
+  stockMovements: number;
+  purchaseOrderItems: number;
+}): boolean {
+  return counts.orderItems === 0 && counts.stockMovements === 0 && counts.purchaseOrderItems === 0;
+}
 
 /** Prisma Decimal -> number once, at the edge, for JSON responses and client components. */
 export type ProductSummary = Omit<ProductListRow, "salePriceGel" | "images" | "_count"> & {
   salePriceGel: number;
   primaryImage: { id: string; width: number; height: number } | null;
   imageCount: number;
+  canDelete: boolean;
 };
 
 function toSummary(row: ProductListRow): ProductSummary {
@@ -297,6 +306,7 @@ function toSummary(row: ProductListRow): ProductSummary {
     salePriceGel: Number(row.salePriceGel),
     primaryImage: images[0] ?? null,
     imageCount: _count.images,
+    canDelete: canDeleteProduct(_count),
   };
 }
 
@@ -395,6 +405,7 @@ export async function getProductDetail(productId: string): Promise<ProductDetail
       stockMovements: _count.stockMovements,
       purchaseOrderItems: _count.purchaseOrderItems,
     },
+    canDelete: canDeleteProduct(_count),
     stockMovements,
   };
 }

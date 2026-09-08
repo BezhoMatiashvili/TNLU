@@ -28,9 +28,10 @@ export default async function CampaignsPage(props: PageProps<"/campaigns">) {
   const dir = rawSearchParams.dir === "asc" ? "asc" : "desc";
   const scopeFilter = rawSearchParams.scope === "all" ? "all" : "in";
 
-  const [campaigns, rollup] = await Promise.all([
+  const [campaigns, rollup, lifetimeRollup] = await Promise.all([
     prisma.campaign.findMany({ include: { adAccount: true } }),
     getCampaignRollup(rangeDays),
+    rangeDays === "all" ? Promise.resolve(null) : getCampaignRollup("all"),
   ]);
 
   const rows = campaigns
@@ -44,7 +45,12 @@ export default async function CampaignsPage(props: PageProps<"/campaigns">) {
         ctr: null,
         costPerLead: null,
       };
-      return { campaign: c, inScope, metrics };
+      // A paused/inactive campaign can show $0 for the selected window while still
+      // holding real historical spend — surface that instead of letting it read as
+      // a dead/broken campaign.
+      const lifetimeSpend = lifetimeRollup?.get(c.campaignId)?.spend ?? 0;
+      const showLifetimeHint = metrics.spend === 0 && lifetimeSpend > 0;
+      return { campaign: c, inScope, metrics, lifetimeSpend, showLifetimeHint };
     })
     .filter((row) => scopeFilter === "all" || row.inScope);
 
@@ -151,7 +157,7 @@ export default async function CampaignsPage(props: PageProps<"/campaigns">) {
                 </Tr>
               </Thead>
               <Tbody>
-                {rows.map(({ campaign: c, inScope, metrics }) => (
+                {rows.map(({ campaign: c, inScope, metrics, lifetimeSpend, showLifetimeHint }) => (
                   <Tr key={c.id}>
                     <Td>
                       <Link href={`/campaigns/${c.campaignId}`} className="font-medium text-accent hover:underline">
@@ -165,7 +171,14 @@ export default async function CampaignsPage(props: PageProps<"/campaigns">) {
                     <Td>
                       <Badge variant={inScope ? "accent" : "neutral"}>{inScope ? "In scope" : "Excluded"}</Badge>
                     </Td>
-                    <Td numeric mono>{formatCurrency(metrics.spend, c.adAccount.currency)}</Td>
+                    <Td numeric mono>
+                      {formatCurrency(metrics.spend, c.adAccount.currency)}
+                      {showLifetimeHint && (
+                        <p className="text-xs font-normal text-foreground-muted">
+                          all-time {formatCurrency(lifetimeSpend, c.adAccount.currency)}
+                        </p>
+                      )}
+                    </Td>
                     <Td numeric mono>{metrics.leads}</Td>
                     <Td numeric mono>{metrics.ctr != null ? formatPercent(metrics.ctr) : "—"}</Td>
                     <Td numeric mono>
