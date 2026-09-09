@@ -9,7 +9,17 @@ import { safeCompare } from "@/lib/auth/timingSafeEqual";
 // /api/webhooks/meta is Meta calling us directly — it has no cookie either, and
 // authenticates itself via the GET verify-token / POST signature check instead (see
 // that route for why).
-const PUBLIC_PATHS = ["/login", "/chat", "/chat-widget.js", "/api/chat", "/api/webhooks/meta"];
+// /privacy is the privacy policy Meta's App Review links to from the app's Basic
+// Settings — it has to be reachable by Meta's reviewer and by the public, neither of
+// whom has a dashboard session.
+const PUBLIC_PATHS = [
+  "/login",
+  "/chat",
+  "/chat-widget.js",
+  "/api/chat",
+  "/api/webhooks/meta",
+  "/privacy",
+];
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;

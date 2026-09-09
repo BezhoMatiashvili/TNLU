@@ -44,6 +44,7 @@ export async function syncConversations(): Promise<{ recordsSynced: number }> {
           updatedTime: new Date(conv.updated_time),
           unreadCount: conv.unread_count ?? 0,
           snippet: conv.snippet ?? null,
+          botEnabled: true,
           rawJson: conv,
         },
         update: {

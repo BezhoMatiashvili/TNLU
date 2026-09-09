@@ -49,6 +49,7 @@ async function resolveNewConversation(pageId: string, psid: string): Promise<str
         updatedTime: conversation.updated_time ? new Date(conversation.updated_time) : new Date(),
         unreadCount: conversation.unread_count ?? 0,
         snippet: conversation.snippet ?? null,
+        botEnabled: true,
         rawJson: conversation as never,
       },
       update: { participantPsid: psid },
