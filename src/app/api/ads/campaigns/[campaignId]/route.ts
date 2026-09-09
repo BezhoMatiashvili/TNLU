@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { pauseCampaign, resumeCampaign, updateCampaignBudget } from "@/lib/meta/ads";
+import { pauseCampaign, resumeCampaign, updateCampaignBudget, updateCampaignLifetimeBudget } from "@/lib/meta/ads";
 import { ScopeViolationError } from "@/lib/meta/scopeGuard";
 import { WritesDisabledError } from "@/lib/meta/writeGate";
 import { MetaApiError } from "@/lib/meta/client";
@@ -23,7 +23,7 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/ads/cam
   }
 
   const body = await request.json().catch(() => ({}));
-  const { action, adAccountId, confirm, dailyBudget } = body;
+  const { action, adAccountId, confirm, dailyBudget, lifetimeBudget } = body;
 
   if (typeof adAccountId !== "string") {
     return NextResponse.json({ error: "adAccountId is required." }, { status: 400 });
@@ -49,9 +49,18 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/ads/cam
         }
         result = await updateCampaignBudget(campaignId, adAccountId, dailyBudget, opts);
         break;
+      case "lifetime_budget":
+        if (typeof lifetimeBudget !== "number" || !Number.isFinite(lifetimeBudget) || lifetimeBudget <= 0) {
+          return NextResponse.json(
+            { error: "lifetimeBudget (positive number, minor currency units) is required for action=lifetime_budget." },
+            { status: 400 },
+          );
+        }
+        result = await updateCampaignLifetimeBudget(campaignId, adAccountId, lifetimeBudget, opts);
+        break;
       default:
         return NextResponse.json(
-          { error: "action must be one of: pause, resume, budget." },
+          { error: "action must be one of: pause, resume, budget, lifetime_budget." },
           { status: 400 },
         );
     }

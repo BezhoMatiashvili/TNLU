@@ -446,6 +446,120 @@ server.registerTool(
   },
 );
 
+server.registerTool(
+  "inspect_ad",
+  {
+    description:
+      "Live read (direct Meta call, not the local DB) of one ad's actual creative: its video/link " +
+      "attachment and current body copy. Use this before duplicate_ad to see exactly what will carry " +
+      "over and what the current text says. adId comes from list_ads.",
+    inputSchema: { adId: z.string() },
+  },
+  async ({ adId }) => {
+    try {
+      return textResult(await writes.inspectAdTool(adId));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "duplicate_ad",
+  {
+    description:
+      `Create a new ad by duplicating an existing one's creative — this is the ad/creative creation ` +
+      "(video attachment + description text) this MCP previously could not do; create_campaign only " +
+      "makes an empty container. Reads sourceAdId's creative, builds a new creative that's identical " +
+      "except bodyText replaces the ad copy (the video or link attachment carries over automatically), " +
+      "then creates a new ad in adsetId (defaults to the source ad's own ad set) pointing at it. The new " +
+      `ad is always created PAUSED. Restricted to the dedicated TNLU ad account (${DEDICATED_ACCOUNT_ID}). ` +
+      "confirm defaults to false (preview only — shows the exact creative/ad payloads that would be " +
+      "created, nothing is created on Meta).",
+    inputSchema: {
+      adAccountId: z.string(),
+      sourceAdId: z.string(),
+      name: z.string(),
+      bodyText: z.string(),
+      adsetId: z.string().optional(),
+      confirm: z.boolean().optional(),
+    },
+  },
+  async (args) => {
+    try {
+      return textResult(await writes.duplicateAdTool({ ...args, confirm: args.confirm ?? false }));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "pause_ad",
+  {
+    description:
+      `Pause one ad directly, without touching its campaign or ad set (other ads sharing that budget keep ` +
+      "running). The natural follow-up to duplicate_ad: once the new ad is live, pause the stale one it " +
+      `replaced. Restricted to the dedicated TNLU ad account (${DEDICATED_ACCOUNT_ID}). confirm defaults to ` +
+      "false (preview only, nothing changed).",
+    inputSchema: { adId: z.string(), adAccountId: z.string(), confirm: z.boolean().optional() },
+  },
+  async ({ adId, adAccountId, confirm }) => {
+    try {
+      return textResult(await writes.pauseAdTool(adId, adAccountId, confirm ?? false));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "resume_ad",
+  {
+    description:
+      "Activate one ad directly. duplicate_ad always creates its new ad PAUSED — when the ad set and " +
+      "campaign around it are already live, this is the step that makes it start delivering. WARNING: if " +
+      "the ad set has a funded active budget, this can start real ad spend within seconds — same caveat as " +
+      `resume_campaign. Restricted to the dedicated TNLU ad account (${DEDICATED_ACCOUNT_ID}). confirm ` +
+      "defaults to false (preview only, no risk); only pass confirm:true after the account owner has " +
+      "explicitly approved activating this specific ad.",
+    inputSchema: { adId: z.string(), adAccountId: z.string(), confirm: z.boolean().optional() },
+  },
+  async ({ adId, adAccountId, confirm }) => {
+    try {
+      return textResult(await writes.resumeAdTool(adId, adAccountId, confirm ?? false));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "update_lifetime_budget",
+  {
+    description:
+      "Update a campaign's lifetime budget, in minor currency units (e.g. cents/tetri) — for campaigns " +
+      "configured with a lifetime budget instead of a daily one (a campaign has exactly one of the two, " +
+      "never both). Restricted to the dedicated TNLU ad account. confirm defaults to false (preview only, " +
+      "nothing changed).",
+    inputSchema: {
+      campaignId: z.string(),
+      adAccountId: z.string(),
+      lifetimeBudget: z.number().positive(),
+      confirm: z.boolean().optional(),
+    },
+  },
+  async ({ campaignId, adAccountId, lifetimeBudget, confirm }) => {
+    try {
+      return textResult(
+        await writes.updateLifetimeBudgetTool(campaignId, adAccountId, lifetimeBudget, confirm ?? false),
+      );
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
 // --- Sales & stock tools: the operational side of the business, as opposed to the
 // ads side above. Reads hit the local DB directly; the two writes go through the
 // dashboard so the stock ledger keeps a single writer. ---

@@ -27,6 +27,7 @@ export default async function CampaignsPage(props: PageProps<"/campaigns">) {
   const sort: SortKey = SORT_KEYS.includes(sortParam as SortKey) ? (sortParam as SortKey) : "spend";
   const dir = rawSearchParams.dir === "asc" ? "asc" : "desc";
   const scopeFilter = rawSearchParams.scope === "all" ? "all" : "in";
+  const statusFilter = rawSearchParams.status === "active" ? "active" : "all";
 
   const [campaigns, rollup, lifetimeRollup] = await Promise.all([
     prisma.campaign.findMany({ include: { adAccount: true } }),
@@ -52,7 +53,8 @@ export default async function CampaignsPage(props: PageProps<"/campaigns">) {
       const showLifetimeHint = metrics.spend === 0 && lifetimeSpend > 0;
       return { campaign: c, inScope, metrics, lifetimeSpend, showLifetimeHint };
     })
-    .filter((row) => scopeFilter === "all" || row.inScope);
+    .filter((row) => scopeFilter === "all" || row.inScope)
+    .filter((row) => statusFilter === "all" || row.campaign.status === "ACTIVE");
 
   rows.sort((a, b) => {
     let cmp = 0;
@@ -61,10 +63,15 @@ export default async function CampaignsPage(props: PageProps<"/campaigns">) {
     else if (sort === "leads") cmp = a.metrics.leads - b.metrics.leads;
     else if (sort === "ctr") cmp = (a.metrics.ctr ?? -1) - (b.metrics.ctr ?? -1);
     else if (sort === "costPerLead") cmp = (a.metrics.costPerLead ?? -1) - (b.metrics.costPerLead ?? -1);
+    if (cmp === 0) cmp = a.campaign.name.localeCompare(b.campaign.name);
     return dir === "asc" ? cmp : -cmp;
   });
 
-  const baseParams = new URLSearchParams({ range: String(rangeDays), scope: scopeFilter });
+  const baseParams = new URLSearchParams({
+    range: String(rangeDays),
+    scope: scopeFilter,
+    status: statusFilter,
+  });
   const hrefBuilder = (nextSort: string, nextDir: "asc" | "desc") =>
     buildHref(baseParams, { sort: nextSort, dir: nextDir });
 
@@ -100,6 +107,25 @@ export default async function CampaignsPage(props: PageProps<"/campaigns">) {
           )}
         >
           All campaigns
+        </Link>
+        <span className="ml-2 text-foreground-muted">Status:</span>
+        <Link
+          href={buildHref(baseParams, { status: "all" })}
+          className={cn(
+            "rounded-full px-2 py-1 font-medium",
+            statusFilter === "all" ? "bg-accent text-accent-foreground" : "text-foreground-muted hover:bg-border/40",
+          )}
+        >
+          All
+        </Link>
+        <Link
+          href={buildHref(baseParams, { status: "active" })}
+          className={cn(
+            "rounded-full px-2 py-1 font-medium",
+            statusFilter === "active" ? "bg-accent text-accent-foreground" : "text-foreground-muted hover:bg-border/40",
+          )}
+        >
+          Active only
         </Link>
       </div>
 

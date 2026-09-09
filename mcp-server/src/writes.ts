@@ -55,6 +55,39 @@ export function resumeCampaignTool(campaignId: string, adAccountId: string, conf
   return callDashboardApi(`/api/ads/campaigns/${campaignId}`, { action: "resume", adAccountId, confirm });
 }
 
+export type DuplicateAdArgs = {
+  adAccountId: string;
+  sourceAdId: string;
+  name: string;
+  bodyText: string;
+  adsetId?: string;
+  confirm?: boolean;
+};
+
+/**
+ * Duplicates an existing ad's creative (video/link attachment carries over
+ * untouched) with new body copy, then creates a new PAUSED ad pointing at it —
+ * the ad/creative creation this MCP was missing alongside create_campaign.
+ */
+export function duplicateAdTool(args: DuplicateAdArgs) {
+  return callDashboardApi("/api/ads/ads", args);
+}
+
+/** Live read of one ad's creative (video id / link, page id, current body copy). */
+export function inspectAdTool(adId: string) {
+  return callDashboardApi("/api/ads/ads/inspect", { adId });
+}
+
+/** Pauses one ad directly — the companion to duplicate_ad for retiring the ad it replaced. */
+export function pauseAdTool(adId: string, adAccountId: string, confirm: boolean) {
+  return callDashboardApi(`/api/ads/ads/${adId}`, { action: "pause", adAccountId, confirm });
+}
+
+/** Activates one ad directly — duplicate_ad always creates its new ad PAUSED, this is the step to launch it. */
+export function resumeAdTool(adId: string, adAccountId: string, confirm: boolean) {
+  return callDashboardApi(`/api/ads/ads/${adId}`, { action: "resume", adAccountId, confirm });
+}
+
 export function updateBudgetTool(
   campaignId: string,
   adAccountId: string,
@@ -62,6 +95,20 @@ export function updateBudgetTool(
   confirm: boolean,
 ) {
   return callDashboardApi(`/api/ads/campaigns/${campaignId}`, { action: "budget", adAccountId, dailyBudget, confirm });
+}
+
+export function updateLifetimeBudgetTool(
+  campaignId: string,
+  adAccountId: string,
+  lifetimeBudget: number,
+  confirm: boolean,
+) {
+  return callDashboardApi(`/api/ads/campaigns/${campaignId}`, {
+    action: "lifetime_budget",
+    adAccountId,
+    lifetimeBudget,
+    confirm,
+  });
 }
 
 // --- Sales & stock -----------------------------------------------------------
