@@ -21,7 +21,9 @@ import type { Burst } from "@/lib/bot/replyQueue";
 type BotTurnToolCalls = Awaited<ReturnType<typeof runBotTurn>>["toolCalls"];
 
 const COMMENT_ACK_REPLY_KEY = "bot_comment_ack_reply";
-const DEFAULT_COMMENT_ACK_REPLY = "Sent you a DM 📩";
+// Georgian: this is the PUBLIC half of the flow — the one line strangers scrolling the post
+// actually see — on a page whose every other reply is in Georgian script.
+const DEFAULT_COMMENT_ACK_REPLY = "მოგწერეთ პირადში 📩";
 const GREETINGS_KEY = "bot_greetings";
 
 /**
@@ -154,10 +156,11 @@ export function validateSalesReply(text: string, products: CatalogProduct[]): st
   return null;
 }
 
-/** isValidReply for comment-DM replies — no catalog/tools on that call, so only the language rule applies. */
-function validateCommentReply(text: string): string | null {
-  return isGeorgianReply(text) ? null : "it was not written in Georgian";
-}
+// The comment path used to validate only the language, because it had no catalog to check a
+// price against. It has one now (buildSystemPrompt's `catalog` option), so it reuses
+// validateSalesReply and gets mentionsOutOfStockPrice with it — without that, a channel that
+// is explicitly told not to ask clarifying questions is also the one channel with nothing
+// checking the price it commits to in public.
 
 /**
  * Lowercase, strip punctuation/emoji (anything that isn't a letter, digit, or space), and
@@ -540,11 +543,15 @@ export async function replyToComment(commentId: string): Promise<boolean> {
     // bot cannot answer "ფასი?" at all. singleShot: this private reply is the only message
     // Meta will let us send to this commenter — see singleShotRules in lib/bot/context.ts.
     const systemPrompt = await buildSystemPrompt(comment.pageId, { catalog: true, singleShot: true });
+    // listAllProducts, not listActiveProducts — see mentionsOutOfStockPrice: the backstop has to
+    // be able to recognise the price of a product that was just deactivated, which is exactly the
+    // one missing from the active list.
+    const products = await listAllProducts();
     const replyText = await callBot({
       systemPrompt,
       history: [],
       userMessage: comment.message,
-      isValidReply: validateCommentReply,
+      isValidReply: (text) => validateSalesReply(text, products),
       sanitizeReply: stripJunkPrefixLine,
     });
     const sentMessageId = await sendPrivateReplyToComment(comment.pageId, commentId, replyText);
