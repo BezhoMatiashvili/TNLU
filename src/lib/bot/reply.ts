@@ -5,6 +5,7 @@ import { salesTools } from "@/lib/bot/tools";
 import { listAllProducts, type CatalogProduct } from "@/lib/sales/catalog";
 import { isSafetyNetEnabled, recordSaleIfMissed } from "@/lib/sales/commitmentCheck";
 import { sendMessengerMessage, sendPrivateReplyToComment } from "@/lib/meta/send";
+import { MetaApiError } from "@/lib/meta/client";
 import { postCommentReply } from "@/lib/meta/replyComment";
 import { listActiveProductsWithImages } from "@/lib/inventory/images";
 import {
@@ -208,6 +209,31 @@ async function recordFailure(channel: string, replyingToId: string, err: unknown
  * A 3-message burst whose turn failed would otherwise leave 2 rows pending forever: the
  * customer is never answered, and for the length of the lease their next message is blocked.
  */
+/**
+ * Meta error 10 on a PSID-targeted send: "Cannot message users who are not admins, developers
+ * or testers of the app until pages_messaging permission is reviewed and the app is live."
+ * It is a standing account-level gate, not a transient fault — every DM to every real customer
+ * fails this way until pages_messaging reaches Advanced Access. Verified 2026-09-22 against the
+ * live Send API; comment Private Replies (recipient.comment_id) are NOT subject to it.
+ */
+function isMetaMessagingGate(err: unknown): boolean {
+  return err instanceof MetaApiError && err.code === 10;
+}
+
+/**
+ * Terminal state for a burst Meta refused to deliver. Deliberately NOT "failed": nothing is
+ * broken here and no retry can help, but a person can still answer from the Page inbox, where
+ * the app gate does not apply. A distinct status is what makes that queue findable instead of
+ * burying these among genuine faults.
+ */
+async function blockBurst(messageIds: string[], err: unknown) {
+  const message = err instanceof Error ? err.message : String(err);
+  await prisma.botReplyAttempt.updateMany({
+    where: { channel: "messenger", replyingToMessageId: { in: messageIds } },
+    data: { status: "blocked_by_meta", errorMessage: message },
+  });
+}
+
 async function failBurst(messageIds: string[], err: unknown) {
   const message = err instanceof Error ? err.message : String(err);
   await prisma.botReplyAttempt.updateMany({
@@ -470,6 +496,14 @@ export async function replyToMessage(conversationId: string, burst: Burst): Prom
       await resolveDeliveredBurst(conversation, delivered, messageIds, err);
       return true;
     }
+    // The apology fallback is itself a PSID-targeted send, so when the gate is what threw,
+    // it fails with the identical error — attempting it just spends a second API call to
+    // arrive at the same silence. Record the burst as blocked instead, so these customers
+    // surface as a list someone can answer by hand rather than vanishing into an error log.
+    if (isMetaMessagingGate(err)) {
+      await blockBurst(messageIds, err);
+      return false;
+    }
     const fallbackSent = await sendFallbackReply(conversation, messageIds, err);
     if (!fallbackSent) {
       await failBurst(messageIds, err);
@@ -502,7 +536,10 @@ export async function replyToComment(commentId: string): Promise<boolean> {
   }
 
   try {
-    const systemPrompt = await buildSystemPrompt(comment.pageId);
+    // catalog: the comment path has no tools, so the prices have to be in the prompt or the
+    // bot cannot answer "ფასი?" at all. singleShot: this private reply is the only message
+    // Meta will let us send to this commenter — see singleShotRules in lib/bot/context.ts.
+    const systemPrompt = await buildSystemPrompt(comment.pageId, { catalog: true, singleShot: true });
     const replyText = await callBot({
       systemPrompt,
       history: [],

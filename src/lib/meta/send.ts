@@ -7,6 +7,37 @@ import { graphMultipartRequest, graphRequest, getPageAccessToken } from "@/lib/m
 // keeps that case a truncated reply instead of total silence.
 const MAX_MESSAGE_TEXT_LENGTH = 2000;
 
+/**
+ * Messenger and Instagram render message text literally — there is no Markdown in a DM, so
+ * "**140 ლარი**" reaches the customer with the asterisks still in it. The model emits Markdown
+ * anyway (reliably so once the prompt carries a product catalog, which is a list), and no
+ * prompt rule fixes it every time. Stripping it here, at the send boundary, covers every
+ * caller and cannot be undone by prompt drift. Deliberately NOT applied to the website widget,
+ * which renders rich text properly — see src/app/api/chat/route.ts.
+ */
+export function toMessengerPlainText(text: string): string {
+  return (
+    text
+      // List markers first: a leading "*" must be read as a bullet, never as emphasis syntax.
+      .replace(/^[ \t]*[*+-][ \t]+/gm, "• ")
+      // ATX headings: "## ფასები" -> "ფასები".
+      .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+      // Fenced and inline code. Before emphasis so backticked text is not re-scanned.
+      .replace(/```[a-zA-Z]*\n?([\s\S]*?)```/g, "$1")
+      .replace(/`([^`\n]+)`/g, "$1")
+      // Images then links, so the "!" form is consumed before the plain-link pattern sees it.
+      .replace(/!\[[^\]]*\]\(([^)\s]+)[^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, "$1 ($2)")
+      // Emphasis. Each marker must sit against a non-space character, which is what keeps
+      // arithmetic ("2 * 3") and snake_case identifiers from being eaten as delimiters.
+      .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "$1")
+      .replace(/__(?=\S)([\s\S]*?\S)__/g, "$1")
+      .replace(/\*(?=\S)([^*\n]*?\S)\*/g, "$1")
+      .replace(/(?<![A-Za-z0-9_])_(?=\S)([^_\n]*?\S)_(?![A-Za-z0-9_])/g, "$1")
+      .trim()
+  );
+}
+
 function truncateForSend(text: string): string {
   if (text.length <= MAX_MESSAGE_TEXT_LENGTH) return text;
   const ellipsis = "…";
@@ -36,7 +67,7 @@ export async function sendPrivateReplyToComment(
     maxRetries: 0,
     params: {
       recipient: JSON.stringify({ comment_id: commentId }),
-      message: JSON.stringify({ text: truncateForSend(text) }),
+      message: JSON.stringify({ text: truncateForSend(toMessengerPlainText(text)) }),
     },
   });
 
@@ -60,7 +91,7 @@ export async function sendMessengerMessage(
     maxRetries: 0,
     params: {
       recipient: JSON.stringify({ id: recipientPsid }),
-      message: JSON.stringify({ text: truncateForSend(text) }),
+      message: JSON.stringify({ text: truncateForSend(toMessengerPlainText(text)) }),
       messaging_type: "RESPONSE",
     },
   });
