@@ -16,4 +16,7 @@ export async function register() {
   }
   const { startScheduler } = await import("./lib/sync/scheduler");
   startScheduler();
+  // Separate timer, off unless TNLU_COMPETITOR_AUTOSCAN=1 (see lib/competitors/scheduler.ts).
+  const { startCompetitorScheduler } = await import("./lib/competitors/scheduler");
+  startCompetitorScheduler();
 }

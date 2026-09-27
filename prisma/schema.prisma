@@ -710,3 +710,173 @@ model ProductImage {
   @@index([productId, sortOrder])
   @@map("product_image")
 }
+
+// ─── Competitor ad intelligence (src/lib/competitors) ────────────────────────────────────
+//
+// Everything below is collected from Meta's public Ad Library web page for Georgia. The
+// official Ad Library API cannot supply it: it returns commercial (non-political) ads only
+// for EU/UK delivery, and this app is not even verified for it (code 10 / subcode 2332002).
+//
+// Meta publishes no spend or impressions for these ads, and outside the EU it hides an ad
+// the moment it stops. So "how well did it do" is inferred from what our own repeated scans
+// observe: how long an ad has kept running, whether the advertiser duplicated it, how many
+// placements it runs on, and — once the history builds up — whether it was switched off
+// within days (see lib/competitors/scoring.ts).
+
+/// An advertiser seen in the Ad Library. `pageId` is the id the Ad Library reports, which is
+/// NOT the number in the page's profile URL.
+model CompetitorPage {
+  id              String    @id @default(uuid())
+  pageId          String    @unique
+  name            String
+  profileUrl      String?
+  pictureUrl      String?
+  likeCount       Int?
+  categories      String[]  @default([])
+  /// candidate: seen in a keyword search, not yet classified. competitor: sells what we sell.
+  /// ignored: not a competitor (phone shops advertising "camera" phones, fridge "chambers").
+  status          String    @default("candidate")
+  /// "manual" once the owner overrides the classifier — later scans never flip it back.
+  statusSource    String    @default("auto")
+  relevance       Float?
+  relevanceReason String?
+  sells           String[]  @default([])
+  /// Active-ad total the Ad Library reported on the last page-scoped fetch.
+  activeAdCount   Int?
+  firstSeenAt     DateTime  @default(now())
+  lastSeenAt      DateTime  @default(now())
+  lastPageScanAt  DateTime?
+  classifiedAt    DateTime?
+
+  ads CompetitorAd[]
+
+  @@index([status])
+  @@map("competitor_page")
+}
+
+/// One Ad Library ad (an "ad_archive_id"). `thumb` is the first image / video poster, fetched at
+/// scan time because Meta's CDN URLs are signed and expire within days; it is omitted from every
+/// query by default (lib/db.ts) and served by /api/competitors/media/[adId].
+model CompetitorAd {
+  id               String         @id @default(uuid())
+  adArchiveId      String         @unique
+  pageId           String
+  page             CompetitorPage @relation(fields: [pageId], references: [pageId], onDelete: Cascade)
+  collationId      String?
+  /// How many ads the advertiser runs with this exact creative + text — duplication is how
+  /// advertisers scale an ad that works.
+  collationCount   Int?
+  startDate        DateTime
+  /// Ad Library "end_date": the last day the ad delivered (today, for a live ad).
+  lastDeliveryDate DateTime?
+  firstSeenAt      DateTime       @default(now())
+  lastSeenAt       DateTime       @default(now())
+  isActive         Boolean        @default(true)
+  /// Set when a complete page-scoped scan no longer lists the ad: it was switched off.
+  stoppedAt        DateTime?
+  platforms        String[]       @default([])
+  displayFormat    String?
+  ctaType          String?
+  ctaText          String?
+  title            String?
+  body             String?
+  linkUrl          String?
+  linkDescription  String?
+  /// [{ kind: "image" | "video", url, posterUrl? }] — refreshed on every scan that sees the ad.
+  media            Json
+  thumb            Bytes?
+  matchedKeywords  String[]       @default([])
+  rawSnapshot      Json
+  /// "ad_library" (a competitor ad scraped from the library) or "own" (one of TNLU's ads, pulled
+  /// from the Marketing API with its real spend — adArchiveId is then "own:<ad id>").
+  source           String         @default("ad_library")
+  /// Our own ads only: spend, impressions, CTR, messages, cost per result, post engagement.
+  realMetrics      Json?
+  /// Jev's text-only gate, run before any media is downloaded: probability the ad sells a
+  /// security camera, and which kind. Only ads that pass are sent to Gemini.
+  relevance        Float?
+  productType      String?
+  /// ffprobe/ffmpeg measurements of the video file (cuts, loudness, resolution) — null when
+  /// ffmpeg is not installed or the ad is an image.
+  measurements     Json?
+  /// Up to 3 small JPEG key frames (base64) for the filmstrip: first frame, ~3s, middle.
+  frames           Json?
+  score            Float?
+  /// winner | average | loser | new (too young to judge) — lib/competitors/scoring.ts
+  tier             String?
+  scoreDetail      Json?
+  /// AdFeatures (lib/competitors/schemas.ts), extracted by Gemini from text + image/video.
+  analysis         Json?
+  analysisModel    String?
+  analyzedAt       DateTime?
+  analysisError    String?
+
+  @@index([pageId])
+  @@index([tier])
+  @@index([isActive])
+  @@index([relevance])
+  @@map("competitor_ad")
+}
+
+/// Search terms the discovery loop runs. "expanded" terms were proposed by Gemini from real
+/// competitor ads; "manual" ones were added by the owner.
+model CompetitorKeyword {
+  id              String    @id @default(uuid())
+  term            String    @unique
+  source          String    @default("seed")
+  enabled         Boolean   @default(true)
+  lastRunAt       DateTime?
+  lastResultCount Int?
+  /// Competitor pages this term has surfaced so far — the yield that decides whether it is worth
+  /// keeping.
+  competitorHits  Int       @default(0)
+  createdAt       DateTime  @default(now())
+
+  @@map("competitor_keyword")
+}
+
+model CompetitorScanRun {
+  id         String    @id @default(uuid())
+  /// manual | scheduled
+  trigger    String
+  /// running | success | partial | error
+  status     String
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  requests   Int       @default(0)
+  stats      Json?
+  /// Human-readable step log, newest last.
+  log        Json?
+  error      String?
+
+  @@index([startedAt])
+  @@map("competitor_scan_run")
+}
+
+/// A "what separates winners from losers" report: `stats` is the deterministic feature-lift
+/// table computed in code, `report` Gemini's reading of it (InsightReport).
+model CompetitorInsight {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  model     String
+  adCount   Int
+  stats     Json
+  report    Json
+
+  @@map("competitor_insight")
+}
+
+/// Ad copy Gemini wrote for one of OUR products, modelled on a competitor ad and/or the latest
+/// insight report. `variants` is AdVariant[] (lib/competitors/schemas.ts).
+model CompetitorAdIdea {
+  id           String   @id @default(uuid())
+  createdAt    DateTime @default(now())
+  sourceAdId   String?
+  productSku   String?
+  model        String
+  instructions String?
+  variants     Json
+
+  @@index([createdAt])
+  @@map("competitor_ad_idea")
+}

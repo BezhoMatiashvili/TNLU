@@ -15,6 +15,7 @@ const LINKS: { href: string; label: string; icon: IconName }[] = [
   { href: "/suppliers", label: "Suppliers", icon: "truck" },
   { href: "/inventory", label: "Inventory", icon: "box" },
   { href: "/offers", label: "Offers", icon: "gift" },
+  { href: "/competitors", label: "Competitors", icon: "radar" },
   { href: "/settings", label: "Settings", icon: "settings" },
 ];
 

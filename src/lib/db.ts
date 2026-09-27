@@ -9,7 +9,8 @@ function createClient() {
     // Product photo bytes are never fetched by accident: a product list that includes
     // its images must not drag bytea through the query. The two readers that need the
     // bytes select them explicitly (lib/inventory/images.ts).
-    omit: { productImage: { data: true, thumbData: true } },
+    // Competitor ad thumbnails likewise: only /api/competitors/media reads them.
+    omit: { productImage: { data: true, thumbData: true }, competitorAd: { thumb: true } },
   });
 }
 
