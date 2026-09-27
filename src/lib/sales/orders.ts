@@ -1,6 +1,13 @@
 import { prisma } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
 import { applyStockDelta } from "@/lib/sales/stock";
+import {
+  bundleAvailability,
+  contentsForLines,
+  expandToItems,
+  isBundleKind,
+  loadBundleContents,
+} from "@/lib/sales/bundles";
 import { ORDER_CHANNELS, type OrderDto, type OrderProductPick } from "@/lib/sales/orderDto";
 
 export { ORDER_CHANNELS, type OrderChannel, type OrderDto, type OrderItemDto, type OrderProductPick } from "@/lib/sales/orderDto";
@@ -216,7 +223,7 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
     }
 
     const catalog = await tx.product.findMany({
-      select: { id: true, sku: true, name: true, salePriceGel: true, stockQty: true, isActive: true },
+      select: { id: true, sku: true, name: true, salePriceGel: true, stockQty: true, isActive: true, kind: true },
     });
     const bySku = new Map(catalog.map((p) => [p.sku.toLowerCase(), p]));
     const activeSkus = catalog.filter((p) => p.isActive).map((p) => p.sku);
@@ -270,6 +277,54 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
       }
     }
 
+    // Order LINES and shelf UNITS are two different maps once offers exist: a line may be a
+    // bundle, and a bundle takes its stock from the items inside it. Everything about stock
+    // below works on the expanded, physical view; everything about the order's lines and
+    // prices keeps working on the lines. A kit and a loose camera in one basket both land
+    // on the camera's key here, which is what makes the availability check see them both.
+    const isBundle = (productId: string) => isBundleKind(productById.get(productId)?.kind);
+    const bundleIds = [...productById.keys()].filter(isBundle);
+    // An offer line already on this order keeps the contents it was booked with (its
+    // snapshot), exactly as it keeps its quoted price; a new line takes today's contents.
+    // So an admin editing the offer mid-conversation changes nothing about this customer's
+    // set, and restating the basket moves no stock.
+    const contents = contentsForLines(await loadBundleContents(tx, bundleIds), existing?.items ?? []);
+    for (const productId of target.keys()) {
+      if (isBundle(productId) && (contents.get(productId)?.length ?? 0) === 0) {
+        const bundle = productById.get(productId)!;
+        throw new SalesError(
+          `"${bundle.name}" (${bundle.sku}) has no contents set up yet and cannot be sold. Do NOT record it ` +
+            "and do NOT promise it — offer the products it would contain instead.",
+        );
+      }
+    }
+    const previousQty = new Map([...previous].map(([productId, line]) => [productId, line.quantity]));
+    const physicalTarget = expandToItems(target, contents, isBundle);
+    const physicalPrevious = expandToItems(previousQty, contents, isBundle);
+    const physicalIds = new Set([...physicalTarget.keys(), ...physicalPrevious.keys()]);
+    const itemById = new Map(catalog.map((p) => [p.id, p]));
+
+    /** The line the customer actually asked for that needs more of `itemId` — named in errors. */
+    const lineNeeding = (itemId: string) => {
+      for (const [productId, quantity] of target) {
+        const grew = quantity > (previousQty.get(productId) ?? 0);
+        if (!grew) continue;
+        if (productId === itemId) return productById.get(productId)!;
+        if (contents.get(productId)?.some((part) => part.productId === itemId)) return productById.get(productId)!;
+      }
+      return itemById.get(itemId)!;
+    };
+    const outOfStock = (itemId: string, available: number, needed: number) => {
+      const line = lineNeeding(itemId);
+      const item = itemById.get(itemId)!;
+      const shortPart = line.id === itemId ? "" : ` (not enough "${item.name}" left for it)`;
+      return new SalesError(
+        `"${line.name}" (${line.sku}) is out of stock${shortPart} — ${Math.max(available, 0)} ` +
+          `available, ${needed} needed. Do NOT record this order and do NOT promise the ` +
+          "product. Tell the customer honestly that it is not available right now.",
+      );
+    };
+
     // Availability, checked before anything is written — no order row, no stock move.
     // Observed live (order #23, 06 Sep): with no check here the safety net booked a camera
     // that was at 0, drove stock to -1, and the customer was told in that same turn that
@@ -280,17 +335,11 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
     // working, since those are how a booked order gets amended and how cancel_order gives
     // the units back.
     if (!input.allowBackorder) {
-      for (const productId of new Set([...target.keys(), ...previous.keys()])) {
-        const difference = (target.get(productId) ?? 0) - (previous.get(productId)?.quantity ?? 0);
+      for (const itemId of physicalIds) {
+        const difference = (physicalTarget.get(itemId) ?? 0) - (physicalPrevious.get(itemId) ?? 0);
         if (difference <= 0) continue;
-        const product = productById.get(productId)!;
-        if (product.stockQty < difference) {
-          throw new SalesError(
-            `"${product.name}" (${product.sku}) is out of stock — ${Math.max(product.stockQty, 0)} ` +
-              `available, ${difference} needed. Do NOT record this order and do NOT promise the ` +
-              "product. Tell the customer honestly that it is not available right now.",
-          );
-        }
+        const item = itemById.get(itemId)!;
+        if (item.stockQty < difference) throw outOfStock(itemId, item.stockQty, difference);
       }
     }
 
@@ -313,15 +362,19 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
       }));
 
     const stockAfterByProduct = new Map(catalog.map((p) => [p.id, p.stockQty]));
+    const bundleSkus = [...target.keys(), ...previous.keys()]
+      .filter(isBundle)
+      .map((productId) => productById.get(productId)!.sku);
+    const viaOffers = bundleSkus.length > 0 ? ` (incl. offer ${[...new Set(bundleSkus)].join(", ")})` : "";
 
-    for (const productId of new Set([...target.keys(), ...previous.keys()])) {
-      const targetQty = target.get(productId) ?? 0;
-      const previousQty = previous.get(productId)?.quantity ?? 0;
-      const difference = targetQty - previousQty;
+    for (const itemId of physicalIds) {
+      const targetQty = physicalTarget.get(itemId) ?? 0;
+      const previousUnits = physicalPrevious.get(itemId) ?? 0;
+      const difference = targetQty - previousUnits;
       if (difference === 0) continue;
 
       const moved = await applyStockDelta(tx, {
-        productId,
+        productId: itemId,
         // More units ordered than before -> that many leave the shelf. Fewer (or the
         // line removed entirely) -> they come back.
         delta: -difference,
@@ -331,10 +384,18 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
         actor,
         note:
           difference > 0
-            ? `order #${order.orderNumber}: ${previousQty} -> ${targetQty}`
-            : `order #${order.orderNumber}: reduced ${previousQty} -> ${targetQty}`,
+            ? `order #${order.orderNumber}: ${previousUnits} -> ${targetQty}${viaOffers}`
+            : `order #${order.orderNumber}: reduced ${previousUnits} -> ${targetQty}${viaOffers}`,
       });
-      stockAfterByProduct.set(productId, moved.stockQty);
+      // The check above read stock at the start of this transaction, and nothing locks
+      // those rows until the decrement itself. Two conversations buying the last camera —
+      // or one buying the kit while another buys the camera alone, which now share a shelf
+      // — can both pass it. The decrement is atomic, so its result is the truth: if it went
+      // below zero, this order is the one that lost the race, and throwing rolls it back.
+      if (difference > 0 && moved.stockQty < 0 && !input.allowBackorder) {
+        throw outOfStock(itemId, moved.stockQty + difference, difference);
+      }
+      stockAfterByProduct.set(itemId, moved.stockQty);
     }
 
     for (const [productId, quantity] of target) {
@@ -349,10 +410,11 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
         Number(product.salePriceGel),
         priceBySku,
       );
+      const bundleContents = isBundle(productId) ? (contents.get(productId) as Prisma.InputJsonValue) : undefined;
       await tx.orderItem.upsert({
         where: { orderId_productId: { orderId: order.id, productId } },
-        create: { orderId: order.id, productId, quantity, unitPriceGel },
-        update: { quantity, unitPriceGel },
+        create: { orderId: order.id, productId, quantity, unitPriceGel, bundleContents },
+        update: { quantity, unitPriceGel, bundleContents },
       });
     }
 
@@ -372,7 +434,13 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
         Number(product.salePriceGel),
         priceBySku,
       );
-      const stockAfter = stockAfterByProduct.get(productId) ?? product.stockQty;
+      const parts = isBundle(productId) ? contents.get(productId) ?? [] : null;
+      const stockAfter = parts
+        ? bundleAvailability(parts, stockAfterByProduct)
+        : stockAfterByProduct.get(productId) ?? product.stockQty;
+      const backordered = parts
+        ? parts.some((part) => (stockAfterByProduct.get(part.productId) ?? 0) < 0)
+        : stockAfter < 0;
       totalGel += unitPriceGel * quantity;
       lines.push({
         sku: product.sku,
@@ -380,7 +448,7 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
         quantity,
         unitPriceGel,
         stockAfter,
-        backordered: stockAfter < 0,
+        backordered,
       });
     }
     totalGel = round2(totalGel);
@@ -506,7 +574,7 @@ export async function recordLostSale(input: RecordLostSaleInput): Promise<Record
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${input.conversationId}))`;
 
     const catalog = await tx.product.findMany({
-      select: { id: true, sku: true, name: true, salePriceGel: true, stockQty: true, isActive: true },
+      select: { id: true, sku: true, name: true, salePriceGel: true, stockQty: true, isActive: true, kind: true },
     });
     const bySku = new Map(catalog.map((p) => [p.sku.toLowerCase(), p]));
 
@@ -598,15 +666,24 @@ export async function recordLostSale(input: RecordLostSaleInput): Promise<Record
       }
     }
 
+    // Snapshotted like a booked line: reviving this lost sale once the goods land
+    // (setOrderStatus lost -> pending) takes stock by these contents.
+    const isBundle = (productId: string) => isBundleKind(productById.get(productId)?.kind);
+    const contents = contentsForLines(
+      await loadBundleContents(tx, [...target.keys()].filter(isBundle)),
+      existing?.items ?? [],
+    );
+
     const lines: RecordLostSaleResult["lines"] = [];
     let totalGel = 0;
     for (const [productId, quantity] of target) {
       const product = productById.get(productId)!;
       const unitPriceGel = quotedPrice.get(productId) ?? Number(product.salePriceGel);
+      const bundleContents = isBundle(productId) ? (contents.get(productId) as Prisma.InputJsonValue) : undefined;
       await tx.orderItem.upsert({
         where: { orderId_productId: { orderId: order.id, productId } },
-        create: { orderId: order.id, productId, quantity, unitPriceGel },
-        update: { quantity, unitPriceGel },
+        create: { orderId: order.id, productId, quantity, unitPriceGel, bundleContents },
+        update: { quantity, unitPriceGel, bundleContents },
       });
       totalGel += unitPriceGel * quantity;
       lines.push({ sku: product.sku, name: product.name, quantity, unitPriceGel, stockQty: product.stockQty });
@@ -679,10 +756,24 @@ export async function setOrderStatus(
     const nowCommitted = STOCK_COMMITTED.has(status);
 
     if (wasCommitted !== nowCommitted) {
-      for (const item of order.items) {
+      // Offer lines hand back (or re-take) the items inside them, never the offer itself —
+      // see lib/sales/bundles.ts.
+      const kinds = await tx.product.findMany({
+        where: { id: { in: order.items.map((item) => item.productId) } },
+        select: { id: true, kind: true },
+      });
+      const bundleIds = new Set(kinds.filter((p) => isBundleKind(p.kind)).map((p) => p.id));
+      // Each line hands back what IT took — its own snapshot — not what the offer holds today.
+      const contents = contentsForLines(await loadBundleContents(tx, bundleIds), order.items);
+      const units = expandToItems(
+        new Map(order.items.map((item) => [item.productId, item.quantity])),
+        contents,
+        (productId) => bundleIds.has(productId),
+      );
+      for (const [productId, quantity] of units) {
         await applyStockDelta(tx, {
-          productId: item.productId,
-          delta: nowCommitted ? -item.quantity : item.quantity,
+          productId,
+          delta: nowCommitted ? -quantity : quantity,
           reason: nowCommitted ? "sale" : "cancel_restore",
           refType: "order",
           refId: order.id,
@@ -743,9 +834,24 @@ export async function listOrderFormProducts(includeProductIds: string[] = []): P
       salePriceGel: true,
       stockQty: true,
       isActive: true,
+      kind: true,
     },
   });
-  return rows.map((row) => ({ ...row, salePriceGel: Number(row.salePriceGel) }));
+  // An offer shows how many complete sets can be made, not its own always-0 column, so a
+  // phone order for the kit is judged against the same number the bot sees.
+  const bundleIds = rows.filter((row) => isBundleKind(row.kind)).map((row) => row.id);
+  const contents = await loadBundleContents(prisma, bundleIds);
+  const partIds = [...contents.values()].flat().map((part) => part.productId);
+  const partStock = new Map(
+    (await prisma.product.findMany({ where: { id: { in: partIds } }, select: { id: true, stockQty: true } })).map(
+      (p) => [p.id, p.stockQty],
+    ),
+  );
+  return rows.map(({ kind, ...row }) => ({
+    ...row,
+    salePriceGel: Number(row.salePriceGel),
+    stockQty: isBundleKind(kind) ? bundleAvailability(contents.get(row.id) ?? [], partStock) : row.stockQty,
+  }));
 }
 
 const ORDER_DETAIL_INCLUDE = {

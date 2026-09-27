@@ -1,4 +1,5 @@
 import { prisma } from "../../src/lib/db";
+import { listAllProducts } from "../../src/lib/sales/catalog";
 import { PO_INCLUDE, toPurchaseOrderDto } from "../../src/lib/purchasing/dto";
 import { listPurchaseOrders, getPurchaseOrder } from "../../src/lib/purchasing/orders";
 import { listSuppliers } from "../../src/lib/purchasing/suppliers";
@@ -831,15 +832,31 @@ export async function listOrders(opts: { status?: string; limit?: number } = {})
 }
 
 export async function getStock() {
-  const products = await prisma.product.findMany({
-    orderBy: [{ isActive: "desc" }, { name: "asc" }],
-    select: { sku: true, name: true, nameKa: true, salePriceGel: true, stockQty: true, isActive: true, category: true },
-  });
-  return products.map((product) => ({
-    ...product,
-    salePriceGel: Number(product.salePriceGel),
-    oversold: product.stockQty < 0,
-  }));
+  // listAllProducts, not a raw query: an offer's stockQty column is always 0 and only its
+  // computed availability (complete sets its contents make) means anything.
+  const [products, archived] = await Promise.all([
+    listAllProducts(),
+    prisma.product.findMany({ where: { archivedAt: { not: null } }, select: { sku: true } }),
+  ]);
+  // A deleted offer that had orders is kept only for their history (lib/offers/offers.ts).
+  const hidden = new Set(archived.map((p) => p.sku));
+  return products
+    .filter((product) => !hidden.has(product.sku))
+    .sort((a, b) => Number(b.isActive) - Number(a.isActive) || a.name.localeCompare(b.name))
+    .map((product) => ({
+      sku: product.sku,
+      name: product.name,
+      nameKa: product.nameKa,
+      salePriceGel: product.salePriceGel,
+      stockQty: product.stockQty,
+      isActive: product.isActive,
+      category: product.category,
+      kind: product.kind === "bundle" ? "offer" : "item",
+      ...(product.kind === "bundle"
+        ? { includes: product.contents.map((part) => `${part.quantity} × ${part.sku}`), freeDelivery: product.freeDelivery }
+        : {}),
+      oversold: product.stockQty < 0,
+    }));
 }
 
 export async function getStockMovements(opts: { sku?: string; limit?: number } = {}) {

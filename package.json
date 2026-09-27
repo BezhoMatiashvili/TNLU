@@ -17,6 +17,7 @@
     "verify:sales": "tsx scripts/verify-sales-flow.ts",
     "verify:images": "tsx scripts/verify-product-images.ts",
     "verify:guards": "tsx scripts/verify-bot-guards.ts",
+    "verify:bundles": "tsx scripts/verify-bundles.ts",
     "verify:debounce": "tsx scripts/verify-debounce.ts",
     "verify:commitment": "tsx scripts/verify-commitment-precision.ts",
     "verify:manual-orders": "tsx scripts/verify-manual-orders.ts",

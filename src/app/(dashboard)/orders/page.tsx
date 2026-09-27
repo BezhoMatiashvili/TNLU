@@ -50,7 +50,7 @@ export default async function OrdersPage() {
       take: ORDERS_SHOWN,
       include: { items: { include: { product: { select: { name: true, sku: true } } } } },
     }),
-    prisma.product.findMany({ orderBy: [{ isActive: "desc" }, { name: "asc" }] }),
+    prisma.product.findMany({ where: { kind: "item" }, orderBy: [{ isActive: "desc" }, { name: "asc" }] }),
     prisma.stockMovement.findMany({
       orderBy: { createdAt: "desc" },
       take: MOVEMENTS_SHOWN,

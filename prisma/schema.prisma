@@ -459,6 +459,16 @@ model Product {
   /// SUM(delta) per product must always equal stockQty.
   stockQty     Int      @default(0)
   isActive     Boolean  @default(true)
+  /// "item": a physical good with its own shelf count. "bundle": an offer — several items
+  /// sold together as ONE order line at ONE price (lib/sales/bundles.ts). A bundle never
+  /// holds stock of its own: its stockQty stays 0 (applyStockDelta refuses it), its
+  /// availability is computed from its components, and selling it moves theirs.
+  kind         String   @default("item")
+  /// Bundles only: delivery is included free with this offer — told to customers as a perk.
+  freeDelivery Boolean  @default(false)
+  /// Bundles only: set when an offer that was already sold is deleted. Its order lines still
+  /// point at it, so the row stays for their history — hidden everywhere else, never sold.
+  archivedAt   DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -466,9 +476,30 @@ model Product {
   stockMovements     StockMovement[]
   purchaseOrderItems PurchaseOrderItem[]
   images             ProductImage[]
+  /// What this bundle contains (empty for an item).
+  bundleComponents   BundleComponent[] @relation("BundleContents")
+  /// Bundles this item is part of (empty for a bundle).
+  partOfBundles      BundleComponent[] @relation("BundlePart")
 
   @@index([isActive])
+  @@index([kind])
   @@map("product")
+}
+
+/// One line of a bundle's contents: `quantity` units of item `productId` per bundle sold.
+/// Freely editable: every order line snapshots the contents it was sold with
+/// (OrderItem.bundleContents), so changing them only affects orders booked afterwards.
+model BundleComponent {
+  id        String  @id @default(uuid())
+  bundleId  String
+  bundle    Product @relation("BundleContents", fields: [bundleId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation("BundlePart", fields: [productId], references: [id])
+  quantity  Int
+
+  @@unique([bundleId, productId])
+  @@index([productId])
+  @@map("bundle_component")
 }
 
 /// One customer order. The business is cash-on-delivery, so `status` tracks physical
@@ -523,6 +554,10 @@ model OrderItem {
   product      Product @relation(fields: [productId], references: [id])
   quantity     Int
   unitPriceGel Decimal @db.Decimal(12, 2)
+  /// Offer lines only: what ONE unit of the offer contained when this line was booked,
+  /// [{ productId, quantity }]. Stock moves and cancellations use this, not the offer's
+  /// current contents — which is what lets an offer be edited after it has been sold.
+  bundleContents Json?
 
   @@unique([orderId, productId])
   @@index([productId])

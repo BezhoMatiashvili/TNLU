@@ -59,11 +59,22 @@ export async function applyStockDelta(
   // apply their own delta to whatever the row holds at that moment, and the row lock
   // Postgres takes for the UPDATE means the returned stockQty is this movement's true
   // balanceAfter — not a value read before someone else's write.
-  const product = await tx.product.update({
+  const { kind, ...product } = await tx.product.update({
     where: { id: input.productId },
     data: { stockQty: { increment: input.delta } },
-    select: { id: true, sku: true, name: true, stockQty: true },
+    select: { id: true, sku: true, name: true, stockQty: true, kind: true },
   });
+
+  // A bundle (offer) holds no stock of its own — its contents do (lib/sales/bundles.ts).
+  // Every stock writer funnels through here (sales, receiving, shelf counts, the MCP
+  // adjust_stock tool), so this one check is what keeps a count from ever being parked on
+  // an offer, where it would sell units the shelf does not have. Throwing rolls the
+  // increment above back with the caller's transaction.
+  if (kind === "bundle") {
+    throw new Error(
+      `"${product.name}" (${product.sku}) is an offer — it has no stock of its own. Adjust the stock of the items it contains instead.`,
+    );
+  }
 
   await tx.stockMovement.create({
     data: {
@@ -98,11 +109,16 @@ export async function setStockCount(
   // FOR UPDATE, not a plain read: the delta is derived from the current value, so the
   // row has to stay still between reading it and writing the movement. Without the
   // lock, a sale landing in between would be silently overwritten by this count.
-  const locked = await tx.$queryRaw<{ stockQty: number }[]>`
-    SELECT "stockQty" FROM "product" WHERE "id" = ${input.productId} FOR UPDATE
+  const locked = await tx.$queryRaw<{ stockQty: number; kind: string; name: string }[]>`
+    SELECT "stockQty", "kind", "name" FROM "product" WHERE "id" = ${input.productId} FOR UPDATE
   `;
   if (locked.length === 0) {
     throw new Error(`no product with id ${input.productId}`);
+  }
+  // Checked here as well as in applyStockDelta: counting an offer to its current 0 would
+  // otherwise "succeed" as a no-op below and look like the count was accepted.
+  if (locked[0].kind === "bundle") {
+    throw new Error(`"${locked[0].name}" is an offer — it has no stock of its own. Count the items it contains instead.`);
   }
 
   const delta = input.newQty - locked[0].stockQty;

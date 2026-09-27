@@ -691,7 +691,9 @@ server.registerTool(
   {
     description:
       "Current stock level and sale price for every product in the catalog. A negative stockQty " +
-      "(oversold: true) means more has been promised to customers than is physically held.",
+      "(oversold: true) means more has been promised to customers than is physically held. Rows with " +
+      "kind \"offer\" are bundles (e.g. camera + memory card): their stockQty is how many complete sets " +
+      "the items they include can make, and they cannot be adjusted directly — adjust their items.",
     inputSchema: {},
   },
   async () => {

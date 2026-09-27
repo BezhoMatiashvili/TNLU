@@ -2,7 +2,10 @@ import "dotenv/config";
 import {
   isGeorgianReply,
   isGreetingOnly,
+  MAX_REPLY_CHARS,
   mentionsOutOfStockPrice,
+  sanitizeCustomerReply,
+  stripInternalCodes,
   stripJunkPrefixLine,
   validateSalesReply,
 } from "../src/lib/bot/reply";
@@ -60,7 +63,23 @@ function product(sku: string, salePriceGel: number, stockQty: number, isActive =
     salePriceGel,
     stockQty,
     isActive,
-  } as CatalogProduct;
+    kind: "item",
+    freeDelivery: false,
+    contents: [],
+  };
+}
+
+/** An offer: its stockQty is the number of complete sets, as listAllProducts computes it. */
+function bundle(sku: string, salePriceGel: number, sets: number, isActive = true): CatalogProduct {
+  return {
+    ...product(sku, salePriceGel, sets, isActive),
+    kind: "bundle",
+    freeDelivery: true,
+    contents: [
+      { sku: "solar-4g", name: "Solar camera", nameKa: null, aliases: [], quantity: 1 },
+      { sku: "sd-64gb", name: "64GB card", nameKa: null, aliases: [], quantity: 1 },
+    ],
+  };
 }
 
 const CATALOG: CatalogProduct[] = [
@@ -94,6 +113,60 @@ function main() {
     ]) {
       check("a real reply is left alone", stripJunkPrefixLine(good).text === good, JSON.stringify(good.split("\n")[0]));
     }
+  }
+
+  console.log("\nInternal codes and markdown (the sku=wifi / **(wifi-indoor)** leaks)");
+  {
+    const live = [product("wifi", 150, 2), product("solar-4g", 249, 1), product("wifi-indoor", 150, 0, false)];
+
+    // live, 27 Sep 12:42:50 — the catalog's sku tag copied into a customer reply.
+    const skuTag = stripInternalCodes("• WiFi კამერა (sku=wifi) - 150 GEL. ეს არის შიდა კამერა.", live);
+    check("a (sku=…) tag is removed", skuTag.text === "• WiFi კამერა - 150 GEL. ეს არის შიდა კამერა.", JSON.stringify(skuTag.text));
+    check("the repair is reported", Boolean(skuTag.note), skuTag.note ?? "no note");
+
+    // live, 08 Sep 18:30:13 — markdown bullets and bold, with the bare sku in brackets.
+    const markdown = stripInternalCodes("*   **WiFi კამერა (wifi-indoor)** - 150 GEL.\n*   **მზის პანელიანი 4G კამერა (solar-4g)** - 249 GEL.", live);
+    check(
+      "markdown bold, bullets and a bracketed sku are cleaned",
+      markdown.text === "• WiFi კამერა - 150 GEL.\n• მზის პანელიანი 4G კამერა - 249 GEL.",
+      JSON.stringify(markdown.text),
+    );
+
+    const braces = stripInternalCodes("მზის პანელიანი 4G კამერა {sku: solar-4g} — 249 ₾", live);
+    check("the new {sku: …} catalog tag is removed too", braces.text === "მზის პანელიანი 4G კამერა — 249 ₾", JSON.stringify(braces.text));
+
+    for (const good of [
+      "WiFi კამერა — 150 ₾, შიდა სივრცისთვის. სად გინდათ დამონტაჟება?",
+      "4G კამერა (სიმ ბარათით) — 249 ₾",
+      "შიდა კამერა (WiFi) — 150 ₾",
+      "გამარჯობა! 😊\nრით შემიძლია დაგეხმაროთ?",
+    ]) {
+      check("a clean reply is left alone", stripInternalCodes(good, live).text === good, JSON.stringify(good.slice(0, 40)));
+    }
+
+    const both = sanitizeCustomerReply(live)("kinder\nWiFi კამერა (sku=wifi) — 150 ₾");
+    check("junk prefix and sku tag are both repaired in one pass", both.text === "WiFi კამერა — 150 ₾", JSON.stringify(both.text));
+  }
+
+  console.log("\nReply length backstop");
+  {
+    const live = [product("wifi", 150, 2), product("solar-4g", 249, 1)];
+    // live, 27 Sep 12:42:50 — the 1,166-character brochure reply, reconstructed to its length.
+    const brochure = "გამარჯობა! 😊 ამჟამად მარაგში გვაქვს WiFi კამერა, ორი ლინზა აქვს ერთდროულად. ".repeat(16);
+    const reason = validateSalesReply(brochure, live);
+    check("a brochure-length reply is sent back for a rewrite", reason !== null && reason.includes("too long"), `${brochure.length} chars`);
+
+    // The longest legitimate shape: an order confirmation with every detail read back.
+    const confirmation =
+      "გმადლობთ, გიორგი! 😊 თქვენი შეკვეთა #124 მიღებულია: 1 x მზის პანელიანი 4G კამერა — 249 ₾.\n" +
+      "მისამართი: თბილისი, ვაჟა-ფშაველას გამზირი 45, ბინა 12. ტელეფონი: 599 12 34 56.\n" +
+      "მიწოდება 1-2 სამუშაო დღეში, აქციის ფარგლებში უფასოდ. გადაიხდით კურიერთან, კამერის მიღებისას.\n" +
+      "კიდევ რამე ხომ არ გაინტერესებთ?";
+    check(
+      "a full order confirmation is under the cap",
+      confirmation.length < MAX_REPLY_CHARS && validateSalesReply(confirmation, live) === null,
+      `${confirmation.length} of ${MAX_REPLY_CHARS} chars`,
+    );
   }
 
   console.log("\nGeorgian script");
@@ -144,6 +217,41 @@ function main() {
       "a deactivated product's price is caught even though it still has stock",
       mentionsOutOfStockPrice("მზის პანელიანი მბრუნავი კამერა 220 ₾", CATALOG),
       "solar-4g-ptz has stockQty=5 but isActive=false",
+    );
+
+    // The card that exists only inside an offer is inactive, so its price is an
+    // "unavailable" one — and before the digit boundary, 49 matched inside "249 ₾".
+    const withCard = [product("solar-4g", 249, 15), product("wifi", 150, 2), product("sd-64gb", 49, 15, false), product("x", 50, 0)];
+    check(
+      "an unavailable price is not matched inside a bigger in-stock one",
+      !mentionsOutOfStockPrice("მზის პანელიანი 4G კამერა — 249 ₾", withCard) &&
+        !mentionsOutOfStockPrice("WiFi კამერა — 150 ₾", withCard),
+      "49 ₾ card vs 249 ₾, 50 ₾ item vs 150 ₾",
+    );
+    check(
+      "the unavailable price itself is still caught",
+      mentionsOutOfStockPrice("ბარათი ცალკე 49 ₾", withCard) && mentionsOutOfStockPrice("50.00 ₾", withCard),
+      "49 ₾ and 50.00 ₾ on their own",
+    );
+
+    // An offer priced like the item it is built around: the kit sells out (card gone)
+    // while the camera is still on the shelf at the very same 249.
+    const kitGone = [product("solar-4g", 249, 3), product("sd-64gb", 30, 0, false), bundle("solar-kit", 249, 0)];
+    check(
+      "a sold-out offer does not block its in-stock item's identical price",
+      !mentionsOutOfStockPrice("მზის პანელიანი 4G კამერა — 249 ₾", kitGone),
+      "kit 249 unavailable, camera 249 in stock",
+    );
+    const kitPricier = [product("solar-4g", 249, 3), bundle("solar-kit", 269, 0)];
+    check(
+      "a sold-out offer's own price is caught",
+      mentionsOutOfStockPrice("კამერა + ბარათი 269 ₾", kitPricier),
+      "kit 269 unavailable",
+    );
+    check(
+      "an available offer's price is allowed",
+      !mentionsOutOfStockPrice("კამერა + ბარათი 269 ₾", [product("solar-4g", 249, 3), bundle("solar-kit", 269, 3)]),
+      "kit 269 with 3 sets",
     );
   }
 

@@ -112,6 +112,48 @@ export function stripJunkPrefixLine(text: string): { text: string; note?: string
 }
 
 /**
+ * Internal codes and markdown that reached customers verbatim: "WiFi კამერა (sku=wifi)" on
+ * 27 Sep, and "*   **WiFi კამერა (wifi-indoor)**" on 08 Sep — Messenger renders neither
+ * the asterisks nor any meaning for the code, so the customer sees a broken message from a
+ * business that looks automated. The prompt now says not to; this is the backstop.
+ *
+ * Repairs rather than rejects, like stripJunkPrefixLine: in both observed replies the rest
+ * of the text was a usable answer. A sku is removed only after "sku=" / "sku:" or when it
+ * stands alone in brackets as an exact, same-case match — the leak is a copy of the catalog,
+ * so it keeps the catalog's spelling. Never as a bare word or case-insensitively, which would
+ * eat the "WiFi" in "WiFi კამერა" or "(WiFi)" for a product whose sku is "wifi".
+ */
+export function stripInternalCodes(
+  text: string,
+  products: CatalogProduct[],
+): { text: string; note?: string } {
+  let cleaned = text
+    .replace(/[ \t]*[({[][ \t]*sku[ \t]*[:=][ \t]*[\w.-]+[ \t]*[)}\]]/gi, "")
+    .replace(/[ \t]*\bsku[ \t]*[:=][ \t]*[\w.-]+/gi, "");
+  for (const { sku } of products) {
+    cleaned = cleaned.replace(new RegExp(`[ \\t]*[({[][ \\t]*${escapeRegExp(sku)}[ \\t]*[)}\\]]`, "g"), "");
+  }
+  cleaned = cleaned
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*[*-][ \t]+/gm, "• ")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/[ \t]+$/gm, "");
+
+  return cleaned === text ? { text } : { text: cleaned, note: "stripped internal codes/markdown before sending" };
+}
+
+/** Every repair a customer-facing reply gets before it is validated, in order. */
+export function sanitizeCustomerReply(products: CatalogProduct[]) {
+  return (text: string): { text: string; note?: string } => {
+    const junk = stripJunkPrefixLine(text);
+    const codes = stripInternalCodes(junk.text, products);
+    const notes = [junk.note, codes.note].filter(Boolean);
+    return { text: codes.text, ...(notes.length > 0 ? { note: notes.join("; ") } : {}) };
+  };
+}
+
+/**
  * True when `text` quotes the exact GEL price of a product that is not currently
  * sellable — out of stock OR deactivated. Observed live: with the OUT OF STOCK catalog
  * section already correctly omitting the price, and check_stock already correctly
@@ -138,16 +180,41 @@ export function stripJunkPrefixLine(text: string): { text: string; note?: string
  */
 export function mentionsOutOfStockPrice(text: string, products: CatalogProduct[]): boolean {
   const currency = "(?:₾|gel|lari|ლარ)";
+  const sellable = (p: CatalogProduct) => p.isActive && p.stockQty > 0;
+  const whole = (p: CatalogProduct) => String(Math.trunc(Number(p.salePriceGel)));
+  // A price something sellable really costs can never be evidence of quoting the
+  // unavailable one. Two products may share a price — and an offer is often priced exactly
+  // like the item it is built around (the 249 ₾ camera and the 249 ₾ camera + card kit), so
+  // the kit selling out while the camera is still on the shelf must not turn every correct
+  // "249 ₾" into a rejected reply and, after the retries, an apology to the customer.
+  const livePrices = new Set(products.filter(sellable).map(whole));
   return products.some((p) => {
-    if (p.isActive && p.stockQty > 0) return false;
-    const amount = `${escapeRegExp(String(Math.trunc(Number(p.salePriceGel))))}(?:[.,]\\d{1,2})?`;
+    if (sellable(p) || livePrices.has(whole(p))) return false;
+    // (?<!\d) and (?!\d): the amount must be the whole number, not the tail of a bigger
+    // one. Without them an unavailable 49 ₾ item matched inside "249 ₾" and a 50 ₾ one
+    // inside "150 ₾" — rejecting correct quotes of what IS in stock.
+    const amount = `(?<![\\d.,])${escapeRegExp(whole(p))}(?:[.,]\\d{1,2})?(?!\\d)`;
     return new RegExp(`(?:${amount}\\s*-?\\s*${currency}|${currency}\\s*-?\\s*${amount})`, "i").test(text);
   });
 }
 
+/**
+ * A backstop for the prompt's length rule, not the rule itself — set well above what a good
+ * reply needs. In the 30 days before 27 Sep the bot's own replies had a median of 90
+ * characters and a 95th percentile of 412; only the brochure-style dumps went past 1,100.
+ * Deliberately generous because the price of a false positive is high: exhausting the retry
+ * budget sends the customer FALLBACK_REPLY_TEXT, an apology instead of any answer.
+ */
+export const MAX_REPLY_CHARS = 600;
+
 /** Combined isValidReply for the sales-enabled channels (Messenger, website widget). */
 export function validateSalesReply(text: string, products: CatalogProduct[]): string | null {
   if (!isGeorgianReply(text)) return "it was not written in Georgian";
+  if (text.length > MAX_REPLY_CHARS) {
+    return `it was ${text.length} characters — far too long for a chat message read on a phone. ` +
+      "Rewrite it in at most 3-4 short lines: answer only what the customer asked, one line per " +
+      "product, and end with one question";
+  }
   if (mentionsOutOfStockPrice(text, products)) {
     return "it quoted a price for a product that is not currently available (out of stock or no longer " +
       "sold) — never quote a price for anything not in the IN STOCK section, even one you or the " +
@@ -420,7 +487,7 @@ export async function replyToMessage(conversationId: string, burst: Burst): Prom
         imageCatalog,
       ),
       isValidReply: (candidate) => validateSalesReply(candidate, products),
-      sanitizeReply: stripJunkPrefixLine,
+      sanitizeReply: sanitizeCustomerReply(products),
     });
     const photoActions = await resolvePhotoActions({
       actions,
@@ -552,7 +619,7 @@ export async function replyToComment(commentId: string): Promise<boolean> {
       history: [],
       userMessage: comment.message,
       isValidReply: (text) => validateSalesReply(text, products),
-      sanitizeReply: stripJunkPrefixLine,
+      sanitizeReply: sanitizeCustomerReply(products),
     });
     const sentMessageId = await sendPrivateReplyToComment(comment.pageId, commentId, replyText);
 
@@ -628,6 +695,7 @@ export async function replyToWebsiteMessage(
       imageCatalog,
     ),
     isValidReply: (candidate) => validateSalesReply(candidate, products),
+    sanitizeReply: sanitizeCustomerReply(products),
   });
   const photoActions = await resolvePhotoActions({
     actions,

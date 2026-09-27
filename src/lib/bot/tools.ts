@@ -91,12 +91,25 @@ export function salesTools(ctx: SalesToolContext): BotTool[] {
             // that against, so it asked for the customer's name/phone/address for 4 units
             // and only would have found out it could not deliver them after record_order
             // — or worse, after the safety net silently filed it as a lost sale instead.
+            //
+            // An offer (kind "offer") says what it includes and whether delivery is free,
+            // and gets the same treatment otherwise: its availability is how many complete
+            // sets the shelf can make (lib/sales/bundles.ts), so a kit whose card ran out is
+            // unavailable even while the camera alone is not.
             matches: matches.map((p) => {
               const available = p.stockQty > 0;
+              const offer = p.kind === "bundle";
               return {
                 sku: p.sku,
                 name: p.name,
                 nameKa: p.nameKa,
+                ...(offer
+                  ? {
+                      kind: "offer",
+                      includes: p.contents.map((part) => `${part.quantity} × ${part.nameKa ?? part.name}`),
+                      freeDelivery: p.freeDelivery,
+                    }
+                  : {}),
                 ...(available ? { priceGel: p.salePriceGel } : {}),
                 available,
                 ...(quantity !== null ? { sufficientForQuantity: p.stockQty >= quantity } : {}),
@@ -115,6 +128,14 @@ export function salesTools(ctx: SalesToolContext): BotTool[] {
                   : "Only offer items with available=true — those are the only ones with a priceGel at all. " +
                     "An item with no priceGel is out of stock: never invent a price for it, just say it's " +
                     "unavailable and suggest an available alternative.",
+            ...(matches.some((p) => p.kind === "bundle" && p.stockQty > 0)
+              ? {
+                  offers:
+                    "A match with kind=offer is a set sold as ONE item at its own priceGel, booked under its " +
+                    "own sku. When an available offer includes what the customer wants, lead with the offer " +
+                    "and say what comes with it (and free delivery when freeDelivery is true).",
+                }
+              : {}),
           },
         };
       },
@@ -129,17 +150,18 @@ export function salesTools(ctx: SalesToolContext): BotTool[] {
         "updates that same order and adjusts stock by the difference — it does NOT create a " +
         "second order — so use it again whenever the customer adds an item, changes a quantity, " +
         "or finally gives the detail that was missing. Never call it twice to mean 'two of these'; " +
-        "set quantity instead.",
+        "set quantity instead. An offer (a set such as camera + memory card) is ONE item: book it " +
+        "under the offer's own sku, never as its separate parts.",
       parameters: {
         type: "object",
         properties: {
           items: {
             type: "array",
-            description: "Every product in this order. Use sku values returned by check_stock.",
+            description: "Every product or offer in this order. Use sku values returned by check_stock.",
             items: {
               type: "object",
               properties: {
-                sku: { type: "string", description: "Product sku from the catalog." },
+                sku: { type: "string", description: "Product or offer sku from the catalog." },
                 quantity: { type: "integer", description: "How many units, 1 or more." },
               },
               required: ["sku", "quantity"],

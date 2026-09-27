@@ -1,6 +1,7 @@
 import sharp from "sharp";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { BUNDLE, ITEM, bundleAvailability } from "@/lib/sales/bundles";
 
 /**
  * Product photo storage.
@@ -246,18 +247,43 @@ export async function getImageBytes(
  * chat, so it leaves the photo catalog entirely until it is back in stock.
  */
 export async function listActiveProductsWithImages(): Promise<ProductWithImages[]> {
-  return prisma.product.findMany({
-    where: { isActive: true, stockQty: { gt: 0 }, images: { some: {} } },
-    orderBy: { name: "asc" },
-    select: {
-      id: true,
-      sku: true,
-      name: true,
-      nameKa: true,
-      images: {
-        orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
-        select: { id: true, width: true, height: true },
+  const imageSelect = {
+    orderBy: [{ sortOrder: "asc" as const }, { createdAt: "asc" as const }],
+    select: { id: true, width: true, height: true },
+  };
+  const [items, bundles] = await Promise.all([
+    prisma.product.findMany({
+      where: { kind: ITEM, isActive: true, stockQty: { gt: 0 }, images: { some: {} } },
+      select: { id: true, sku: true, name: true, nameKa: true, images: imageSelect },
+    }),
+    prisma.product.findMany({
+      where: { kind: BUNDLE, isActive: true },
+      select: {
+        id: true,
+        sku: true,
+        name: true,
+        nameKa: true,
+        images: imageSelect,
+        bundleComponents: {
+          orderBy: { product: { salePriceGel: "desc" } },
+          select: { quantity: true, product: { select: { id: true, stockQty: true, images: imageSelect } } },
+        },
       },
-    },
+    }),
+  ]);
+
+  // An offer follows the same in-stock rule, judged by whether a complete set can be
+  // made (its own stockQty is always 0 — lib/sales/bundles.ts). It shows its own photos
+  // when it has any, and otherwise its contents' — most valuable part first, so the kit
+  // shows the camera — which means an offer is photographable the moment it is created,
+  // and still is if the camera itself is later taken off sale on its own.
+  const offers = bundles.flatMap(({ bundleComponents, images, ...offer }) => {
+    const parts = bundleComponents.map((c) => ({ productId: c.product.id, quantity: c.quantity }));
+    const stock = new Map(bundleComponents.map((c) => [c.product.id, c.product.stockQty]));
+    if (bundleAvailability(parts, stock) <= 0) return [];
+    const shown = images.length > 0 ? images : bundleComponents.flatMap((c) => c.product.images);
+    return shown.length > 0 ? [{ ...offer, images: shown }] : [];
   });
+
+  return [...items, ...offers].sort((a, b) => a.name.localeCompare(b.name));
 }

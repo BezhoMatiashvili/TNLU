@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { setStockCount } from "@/lib/sales/stock";
+import { ITEM } from "@/lib/sales/bundles";
 import { PRODUCT_IMAGE_META_SELECT, type ProductImageMeta } from "@/lib/inventory/images";
 
 /**
@@ -278,7 +279,7 @@ const PRODUCT_LIST_SELECT = {
     take: 1,
     select: { id: true, width: true, height: true },
   },
-  _count: { select: { images: true, orderItems: true, stockMovements: true, purchaseOrderItems: true } },
+  _count: { select: { images: true, orderItems: true, stockMovements: true, purchaseOrderItems: true, partOfBundles: true } },
 } satisfies Prisma.ProductSelect;
 
 type ProductListRow = Prisma.ProductGetPayload<{ select: typeof PRODUCT_LIST_SELECT }>;
@@ -287,8 +288,16 @@ function canDeleteProduct(counts: {
   orderItems: number;
   stockMovements: number;
   purchaseOrderItems: number;
+  partOfBundles: number;
 }): boolean {
-  return counts.orderItems === 0 && counts.stockMovements === 0 && counts.purchaseOrderItems === 0;
+  // partOfBundles: an item inside an offer can't go while the offer still lists it — the
+  // database refuses (bundle_component restricts), so the button must not promise it.
+  return (
+    counts.orderItems === 0 &&
+    counts.stockMovements === 0 &&
+    counts.purchaseOrderItems === 0 &&
+    counts.partOfBundles === 0
+  );
 }
 
 /** Prisma Decimal -> number once, at the edge, for JSON responses and client components. */
@@ -328,7 +337,9 @@ function searchWhere(q: string | undefined): Prisma.ProductWhereInput {
 export async function listProducts(opts: { q?: string; page?: number; pageSize?: number } = {}) {
   const pageSize = opts.pageSize ?? 50;
   const page = Math.max(1, opts.page ?? 1);
-  const where = searchWhere(opts.q);
+  // Physical items only. Offers (kind "bundle") live on /offers: they hold no shelf count,
+  // and listing them here would show a stock of 0 next to an editor that must refuse it.
+  const where: Prisma.ProductWhereInput = { ...searchWhere(opts.q), kind: ITEM };
   const [totalCount, rows] = await Promise.all([
     prisma.product.count({ where }),
     prisma.product.findMany({
@@ -344,10 +355,10 @@ export async function listProducts(opts: { q?: string; page?: number; pageSize?:
 
 export async function getInventoryStats() {
   const [total, active, outOfStock, activeRows] = await Promise.all([
-    prisma.product.count(),
-    prisma.product.count({ where: { isActive: true } }),
-    prisma.product.count({ where: { isActive: true, stockQty: { lte: 0 } } }),
-    prisma.product.findMany({ where: { isActive: true }, select: { stockQty: true, salePriceGel: true } }),
+    prisma.product.count({ where: { kind: ITEM } }),
+    prisma.product.count({ where: { kind: ITEM, isActive: true } }),
+    prisma.product.count({ where: { kind: ITEM, isActive: true, stockQty: { lte: 0 } } }),
+    prisma.product.findMany({ where: { kind: ITEM, isActive: true }, select: { stockQty: true, salePriceGel: true } }),
   ]);
   const stockValueGel = activeRows.reduce(
     (sum, row) => sum + Math.max(0, row.stockQty) * Number(row.salePriceGel),
@@ -376,7 +387,7 @@ export async function getProductDetail(productId: string): Promise<ProductDetail
     select: {
       ...PRODUCT_LIST_SELECT,
       images: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: PRODUCT_IMAGE_META_SELECT },
-      _count: { select: { images: true, orderItems: true, stockMovements: true, purchaseOrderItems: true } },
+      _count: { select: { images: true, orderItems: true, stockMovements: true, purchaseOrderItems: true, partOfBundles: true } },
       stockMovements: {
         orderBy: { createdAt: "desc" },
         take: 20,

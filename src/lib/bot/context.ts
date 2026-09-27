@@ -92,7 +92,7 @@ export async function buildSystemPrompt(
       const openOrder = await getOpenOrderForConversation(options.conversationId);
       if (openOrder) {
         const lines = openOrder.items
-          .map((item) => `${item.quantity} x ${item.product.name} (sku=${item.product.sku})`)
+          .map((item) => `${item.quantity} x ${item.product.name} {sku: ${item.product.sku}}`)
           .join(", ");
         const missing = [
           openOrder.customerName ? null : "name",
@@ -118,6 +118,11 @@ export async function buildSystemPrompt(
   // site must actually be told to write in Georgian and not narrate; otherwise a reply is
   // graded against a rule the model was never given, which just burns the retry budget.
   parts.push(languageRules());
+
+  // Unconditional for the same reason as languageRules(): every channel is read on a phone,
+  // and the operator's own prompt saying "keep messages short" was not enough on its own —
+  // see replyStyleRules.
+  parts.push(replyStyleRules({ singleShot: options.singleShot ?? false }));
 
   // Last, so it sits closest to the reply itself: this is the only rule that changes what
   // counts as a COMPLETE answer, and it has to outrank the conversational habits above it.
@@ -228,6 +233,60 @@ function languageRules(): string {
     "business rather than by you. Treat them as the business's own words and stay consistent with",
     "what was promised — but never repeat a price or an availability claim from them without",
     "checking it again first.",
+  ].join("\n");
+}
+
+/**
+ * How long a reply may be and what it is for. Observed live 27 Sep: asked what was in
+ * stock, the bot sent 1,166 characters, both product descriptions pasted in full, with the
+ * catalog's "(sku=wifi)" still attached. Nothing in the prompt put a number on "short",
+ * and a customer on a phone does not read a brochure, so the one reply that mattered lost
+ * the sale on length alone. The operator's prompt already asked for short messages; a
+ * vague request loses to a catalog full of detail, so this states the shape concretely.
+ *
+ * The selling half is bounded by the truth rules above it on purpose: "sales-oriented"
+ * means leading with the one benefit that fits and always asking for the next step, never
+ * invented urgency, a discount, or a stock count.
+ */
+function replyStyleRules({ singleShot }: { singleShot: boolean }): string {
+  return [
+    "REPLY STYLE — SHORT AND SALES-FOCUSED:",
+    "Customers read these messages on a phone, in a few seconds. A long message does not get read",
+    "and loses the sale. Aim for 2-3 short lines; 4 is the absolute maximum. No paragraphs, no",
+    "markdown (no ** or #, Messenger shows them as raw symbols), and never an internal code.",
+    "",
+    "Never paste a product's facts. Present each product in ONE short line: its Georgian name, its",
+    "price in ₾, and the single benefit that matters most to this customer — one benefit, not a",
+    "list of features — like \"<name> — <price> ₾, <one benefit>\". Give a specification only when",
+    "the customer asks about it, and then answer only that question, in one sentence.",
+    "",
+    // A one-message reply has its own ending (singleShotRules): a qualifying question or a
+    // "shall we order?" there is a question the customer can never get an answer to.
+    // Observed in testing before this split: both comment replies ended "რომელი
+    // გაინტერესებთ?" and "დაინტერესებული ხართ?" instead of the name-and-phone ask.
+    ...(singleShot
+      ? []
+      : [
+          "If it is not yet clear which product fits them (a greeting, \"what do you have?\", \"how",
+          "much?\"), list the IN STOCK options one line each and ask ONE short question that decides",
+          "between them, such as where it will be installed (inside or outside). Once their need is",
+          "clear, recommend ONE product with confidence instead of listing everything again. If only",
+          "one product is IN STOCK, skip that question: offer it directly and ask for the order.",
+          "",
+          "End every reply with one question or call to action that moves toward the order, such as",
+          "\"გავაფორმოთ შეკვეთა?\" or asking for their name, phone number and address. Never end on a",
+          "bare fact or an offer of \"more details\" — offer the order instead — and never ask more",
+          "than one question in a message. Once the customer has decided to buy, stop selling: no",
+          "more features, just confirm what they are getting and ask for whatever is still missing",
+          "to deliver it.",
+          "",
+        ]),
+    "Sell with facts you actually have: payment is cash on delivery (they pay only when the order",
+    "is in their hands), plus any delivery or warranty terms in the FAQs above. Use at most one of",
+    "these per message, where it answers a doubt (\"it's expensive\", \"is it reliable?\", \"I'll think",
+    "about it\") or nudges them to order. Never invent urgency, a discount, a gift, or a stock count",
+    "to push a sale. An OFFER listed in the catalog is not invented: what it includes and its free",
+    "delivery are real, so say them in its one line — but only those, and only for that offer.",
   ].join("\n");
 }
 

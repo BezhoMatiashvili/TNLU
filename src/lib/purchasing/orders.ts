@@ -50,10 +50,19 @@ type ResolvedLine = { productId: string; quantity: number; unitCostGel: number }
 async function resolveLines(tx: Tx, lines: PoLineInput[]): Promise<ResolvedLine[]> {
   const existingIds = lines.flatMap((line) => (line.kind === "existing" ? [line.productId] : []));
   if (existingIds.length > 0) {
-    const found = await tx.product.findMany({ where: { id: { in: existingIds } }, select: { id: true } });
+    const found = await tx.product.findMany({
+      where: { id: { in: existingIds } },
+      select: { id: true, name: true, kind: true },
+    });
     const foundIds = new Set(found.map((p) => p.id));
     const missing = existingIds.find((id) => !foundIds.has(id));
     if (missing) throw new PurchasingError(`Unknown product id ${missing}.`, 400);
+    // Refused here rather than at receive time, where applyStockDelta would refuse it anyway
+    // — by then the order would already be saved with a line that can never be received.
+    const offer = found.find((p) => p.kind === "bundle");
+    if (offer) {
+      throw new PurchasingError(`"${offer.name}" is an offer, not an item — purchase the items it contains instead.`, 400);
+    }
   }
 
   const resolved: ResolvedLine[] = [];
