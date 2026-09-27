@@ -185,6 +185,11 @@ export async function executeScan(runId: string): Promise<void> {
     });
     let newAds = 0;
     const newPages = new Set<string>();
+    // A keyword search whose results fit on one page lists EVERY live ad matching it, so an ad that
+    // matched it before and is missing now has been switched off — unless something else in this
+    // scan saw it (checked via lastSeenAt at the end). This is what detects stops for advertisers
+    // that are never scanned whole (gadget shops, retailers, and specialists with 30+ ads).
+    const stopCandidates = new Set<string>();
     for (const [i, k] of keywords.entries()) {
       if (budget() <= 0 || libraryError) break;
       if (i > 0) await politePause();
@@ -192,6 +197,14 @@ export async function executeScan(runId: string): Promise<void> {
         log.requests++;
         const res = await searchAdLibrary({ kind: "keyword", term: k.term }, session);
         const stored = await upsertLibraryAds(res.ads, { keyword: k.term, seenAt: now });
+        if (res.total !== null && res.total <= res.ads.length) {
+          const seen = res.ads.map((a) => a.adArchiveId);
+          const previously = await prisma.competitorAd.findMany({
+            where: { source: "ad_library", isActive: true, matchedKeywords: { has: k.term }, adArchiveId: { notIn: seen } },
+            select: { adArchiveId: true },
+          });
+          previously.forEach((a) => stopCandidates.add(a.adArchiveId));
+        }
         newAds += stored.newAds;
         stored.newPageIds.forEach((p) => newPages.add(p));
         await prisma.competitorKeyword.update({ where: { id: k.id }, data: { lastRunAt: now, lastResultCount: res.total ?? res.ads.length } });
@@ -235,6 +248,14 @@ export async function executeScan(runId: string): Promise<void> {
         if (err instanceof AdLibraryError && err.kind !== "timeout" && err.kind !== "http") libraryError = err;
         await log.say(`${page.name} failed: ${err instanceof Error ? err.message : String(err)}`);
       }
+    }
+    if (stopCandidates.size) {
+      const gone = await prisma.competitorAd.updateMany({
+        where: { adArchiveId: { in: [...stopCandidates] }, isActive: true, lastSeenAt: { lt: now } },
+        data: { isActive: false, stoppedAt: now },
+      });
+      stopped += gone.count;
+      if (gone.count) await log.say(`${gone.count} ads missing from complete keyword searches — switched off since last scan.`);
     }
     stats.stoppedDetected = stopped;
     const gate2 = await gateAds();

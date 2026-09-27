@@ -31,6 +31,17 @@ const JEV_CHECK = {
   primaryAngle: AD_QUESTIONS.primaryAngle,
 } as const;
 
+const SAME_PRODUCT = {
+  sameProduct: {
+    type: "noul",
+    instructions: "Is this ad advertising exactly `product` (not one of `otherProducts`)?",
+    criteria: {
+      true: "The product shown and its claims match `product`.",
+      false: "It advertises one of the other products, several products, or it is unclear.",
+    },
+  },
+} as const;
+
 /** Which of Jev's product types count as "the same kind of camera" as one of our product categories. */
 const OWN_TYPES_BY_CATEGORY: Record<string, string[]> = {
   solar: ["solar_4g", "sim_4g"],
@@ -64,11 +75,30 @@ export async function generateIdeas(args: { productSku: string; sourceAdId?: str
     where: { kind: "bundle", isActive: true, archivedAt: null, bundleComponents: { some: { productId: product.id } } },
     select: { name: true, nameKa: true, salePriceGel: true, freeDelivery: true, bundleComponents: { select: { quantity: true, product: { select: { name: true } } } } },
   });
+  // Sibling products (including inactive ones like the rotating solar camera) are named so neither
+  // Gemini nor Jev borrows their features — a PTZ ad's "360° rotation" is not a fact about solar-4g.
+  const siblings = await prisma.product.findMany({
+    where: { id: { not: product.id }, kind: "item", archivedAt: null },
+    select: { sku: true, name: true, nameKa: true, description: true },
+  });
   const ownTypes = OWN_TYPES_BY_CATEGORY[product.category ?? ""] ?? [];
   const ownAds = ownTypes.length
-    ? await prisma.competitorAd.findMany({ where: { source: "own", productType: { in: ownTypes }, analyzedAt: { not: null }, analysisError: null }, select: { analysis: true }, take: 30 })
+    ? await prisma.competitorAd.findMany({ where: { source: "own", productType: { in: ownTypes }, analyzedAt: { not: null }, analysisError: null }, select: { analysis: true, body: true }, take: 30 })
     : [];
-  const ownClaims = [...new Set(ownAds.flatMap((a) => (a.analysis as StoredAdAnalysis | null)?.reading.claims ?? []))].slice(0, 25);
+  // Jev decides, per own ad, whether it advertises THIS product — only those ads' claims count as facts.
+  const sameProduct = await mapLimit(ownAds, 8, async (ad) => {
+    const reading = (ad.analysis as StoredAdAnalysis | null)?.reading;
+    const res = await decide(
+      {
+        product: { sku: product.sku, name: product.name, description: product.description },
+        otherProducts: siblings.map((p) => ({ sku: p.sku, name: p.name, description: p.description })),
+        ad: { productShown: reading?.productShown, productModel: reading?.productModel, claims: reading?.claims, text: ad.body?.slice(0, 800) },
+      },
+      SAME_PRODUCT,
+    );
+    return res.answers.sameProduct.noul >= 0.6 ? (reading?.claims ?? []) : [];
+  });
+  const ownClaims = [...new Set(sameProduct.flatMap((r) => (r.ok ? r.value : [])))].slice(0, 25);
   const facts = {
     product: product.nameKa ?? product.name,
     description: product.description,
@@ -81,6 +111,7 @@ export async function generateIdeas(args: { productSku: string; sourceAdId?: str
       contains: o.bundleComponents.map((c) => `${c.quantity}× ${c.product.name}`),
     })),
     claimsOurOwnAdsAlreadyMake: ownClaims,
+    differentProductsDoNotBorrowFrom: siblings.map((p) => `${p.nameKa ?? p.name}${p.description ? ` — ${p.description}` : ""}`),
   };
 
   const source = args.sourceAdId

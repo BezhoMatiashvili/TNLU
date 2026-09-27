@@ -276,6 +276,9 @@ export async function pendingAnalysisIds(limit: number, source: "ad_library" | "
       source,
       relevance: { gte: RELEVANT_AT },
       page: { status: source === "own" ? "self" : "competitor" },
+      // Our low-spend ads ("new") prove nothing either way — spend the analysis on ads that have a
+      // real cost-per-result verdict (rescoreOwnAds runs in syncOwnAds, before this).
+      ...(source === "own" ? { tier: { in: ["winner", "average", "loser"] } } : {}),
       OR: [{ analyzedAt: null }, { analysisError: { not: null }, analyzedAt: { lt: dayAgo } }],
     },
     orderBy: [{ isActive: "desc" }, { lastSeenAt: "desc" }],
