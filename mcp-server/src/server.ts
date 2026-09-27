@@ -3,8 +3,19 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import * as reads from "./reads.js";
 import * as writes from "./writes.js";
+import * as delivery from "./delivery.js";
 
-const server = new McpServer({ name: "tnlu-ads-mcp", version: "0.1.0" });
+const server = new McpServer(
+  { name: "tnlu-ads-mcp", version: "0.1.0" },
+  {
+    instructions:
+      "Ads write tools only preview unless called with confirm:true — a result with applied:false changed " +
+      "nothing on Meta. Only tell the owner something was paused or changed when the result says " +
+      "applied:true, and for ad on/off state check verified/liveAfter (or get_delivery_status), never the " +
+      "list_* tools, which read a DB mirror that lags behind writes. Pausing a campaign stops its delivery " +
+      "but leaves its ads switched ON in Ads Manager; to turn ads off, use pause_all_ads or pause_ad.",
+  },
+);
 
 // Read once at startup so tool descriptions can't drift from the actual
 // enforced scope (src/lib/meta/scopeGuard.ts reads the same env var at call
@@ -21,6 +32,44 @@ function errorResult(err: unknown) {
   return { content: [{ type: "text" as const, text: message }], isError: true };
 }
 
+const PREVIEW_NOTE = "PREVIEW ONLY — nothing was changed on Meta. Call this tool again with confirm:true to apply it.";
+
+/**
+ * A preview and a real write both come back as plain JSON, and a model reading a preview has
+ * reported it to the owner as done. `applied` leads every write result so the two can't blur.
+ */
+function writeResult(data: unknown, extra: Record<string, unknown> = {}) {
+  const status = (data as { status?: string } | null)?.status;
+  if (status === "preview") return textResult({ applied: false, note: PREVIEW_NOTE, ...(data as object) });
+  if (status === "success") return textResult({ applied: true, ...(data as object), ...extra });
+  return textResult(data);
+}
+
+/**
+ * After a confirmed status write, re-read the object from Meta so the result proves the change
+ * landed instead of trusting Meta's bare {success:true}.
+ */
+async function verifyStatus(data: unknown, objectId: string, expected: "PAUSED" | "ACTIVE") {
+  if ((data as { status?: string } | null)?.status !== "success") return {};
+  try {
+    const live = await delivery.readLiveStatus(objectId);
+    return { verified: live.status === expected, liveAfter: { status: live.status, effectiveStatus: live.effective_status } };
+  } catch (err) {
+    return { verified: false, liveAfter: { error: err instanceof Error ? err.message : String(err) } };
+  }
+}
+
+const CAMPAIGN_PAUSE_NOTE =
+  "The campaign is off, so nothing in it delivers — but its ad sets and ads keep their own status ACTIVE, " +
+  "so Ads Manager still shows their toggles ON (delivery: \"Campaign off\"). If the owner asked for the " +
+  "ads to be off, also run pause_all_ads (or pause_ad).";
+
+// The list_* ad tools read the DB mirror, not Meta.
+const MIRROR_NOTE =
+  "Reads the synced DB mirror, not Meta live: it lags behind any write until the next ads sync, and status " +
+  "is each object's own on/off switch, not whether it delivers (an ad in a paused campaign still says " +
+  "ACTIVE). For what is actually on right now, use get_delivery_status.";
+
 // --- Read tools: query the local Postgres DB directly, no Meta API call and
 // no dependency on the dashboard process being up. ---
 
@@ -30,7 +79,7 @@ server.registerTool(
     description:
       `List all ad campaigns synced into the local database, across every synced ad account. The writable ` +
       `account is ${DEDICATED_ACCOUNT_ID} — any other account shown here is read-only display only. ` +
-      "Optionally filter by adAccountId.",
+      `Optionally filter by adAccountId. ${MIRROR_NOTE}`,
     inputSchema: { adAccountId: z.string().optional() },
   },
   async ({ adAccountId }) => {
@@ -295,12 +344,12 @@ server.registerTool(
 server.registerTool(
   "list_ad_sets",
   {
-    description: "List ad sets, optionally filtered to one campaignId.",
+    description: `List ad sets (up to limit, default 500), optionally filtered to one campaignId. ${MIRROR_NOTE}`,
     inputSchema: { campaignId: z.string().optional(), limit: z.number().int().positive().optional() },
   },
   async (args) => {
     try {
-      return textResult(await reads.listAdSets(args));
+      return textResult(await reads.listAdSets({ ...args, limit: args.limit ?? 500 }));
     } catch (err) {
       return errorResult(err);
     }
@@ -310,7 +359,7 @@ server.registerTool(
 server.registerTool(
   "list_ads",
   {
-    description: "List individual ads, optionally filtered by campaignId or adsetId.",
+    description: `List individual ads (up to limit, default 500), optionally filtered by campaignId or adsetId. ${MIRROR_NOTE}`,
     inputSchema: {
       campaignId: z.string().optional(),
       adsetId: z.string().optional(),
@@ -319,7 +368,7 @@ server.registerTool(
   },
   async (args) => {
     try {
-      return textResult(await reads.listAds(args));
+      return textResult(await reads.listAds({ ...args, limit: args.limit ?? 500 }));
     } catch (err) {
       return errorResult(err);
     }
@@ -381,7 +430,7 @@ server.registerTool(
   },
   async (args) => {
     try {
-      return textResult(await writes.createCampaignTool({ ...args, confirm: args.confirm ?? false }));
+      return writeResult(await writes.createCampaignTool({ ...args, confirm: args.confirm ?? false }));
     } catch (err) {
       return errorResult(err);
     }
@@ -393,12 +442,15 @@ server.registerTool(
   {
     description:
       `Pause an ad campaign. Restricted to the dedicated TNLU ad account (${DEDICATED_ACCOUNT_ID}) — any other ` +
-      "adAccountId is rejected. confirm defaults to false (preview only, nothing changed).",
+      "adAccountId is rejected. confirm defaults to false (preview only, nothing changed). This stops delivery " +
+      "but does NOT switch off the campaign's ads: they keep status ACTIVE and still show ON in Ads Manager. " +
+      "When the owner asks to turn ads off / deactivate ads, use pause_all_ads (or pause_ad) instead.",
     inputSchema: { campaignId: z.string(), adAccountId: z.string(), confirm: z.boolean().optional() },
   },
   async ({ campaignId, adAccountId, confirm }) => {
     try {
-      return textResult(await writes.pauseCampaignTool(campaignId, adAccountId, confirm ?? false));
+      const result = await writes.pauseCampaignTool(campaignId, adAccountId, confirm ?? false);
+      return writeResult(result, { ...(await verifyStatus(result, campaignId, "PAUSED")), note: CAMPAIGN_PAUSE_NOTE });
     } catch (err) {
       return errorResult(err);
     }
@@ -417,7 +469,8 @@ server.registerTool(
   },
   async ({ campaignId, adAccountId, confirm }) => {
     try {
-      return textResult(await writes.resumeCampaignTool(campaignId, adAccountId, confirm ?? false));
+      const result = await writes.resumeCampaignTool(campaignId, adAccountId, confirm ?? false);
+      return writeResult(result, await verifyStatus(result, campaignId, "ACTIVE"));
     } catch (err) {
       return errorResult(err);
     }
@@ -439,7 +492,7 @@ server.registerTool(
   },
   async ({ campaignId, adAccountId, dailyBudget, confirm }) => {
     try {
-      return textResult(await writes.updateBudgetTool(campaignId, adAccountId, dailyBudget, confirm ?? false));
+      return writeResult(await writes.updateBudgetTool(campaignId, adAccountId, dailyBudget, confirm ?? false));
     } catch (err) {
       return errorResult(err);
     }
@@ -487,7 +540,7 @@ server.registerTool(
   },
   async (args) => {
     try {
-      return textResult(await writes.duplicateAdTool({ ...args, confirm: args.confirm ?? false }));
+      return writeResult(await writes.duplicateAdTool({ ...args, confirm: args.confirm ?? false }));
     } catch (err) {
       return errorResult(err);
     }
@@ -506,7 +559,52 @@ server.registerTool(
   },
   async ({ adId, adAccountId, confirm }) => {
     try {
-      return textResult(await writes.pauseAdTool(adId, adAccountId, confirm ?? false));
+      const result = await writes.pauseAdTool(adId, adAccountId, confirm ?? false);
+      return writeResult(result, await verifyStatus(result, adId, "PAUSED"));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "pause_all_ads",
+  {
+    description:
+      "Switch OFF every ad in the dedicated TNLU ad account whose own status is ACTIVE — use this for \"pause / " +
+      "deactivate / turn off all (active) ads\". Picks targets live from Meta, including ads that are not " +
+      "delivering only because their campaign is paused (Ads Manager still shows those ON). Each ad goes " +
+      "through the same gated, audited path as pause_ad. Campaigns and ad sets are left as they are. " +
+      "confirm defaults to false (preview only: lists what would be paused, nothing changed). With confirm:true " +
+      "the result re-reads Meta afterwards: only report success to the owner when verified is true; if status " +
+      "is \"incomplete\", say how many are still on and why (call again to finish a run that ran out of time); " +
+      "if \"unverified\", pausedNow ads were switched off but the re-check failed — call get_delivery_status " +
+      "before reporting.",
+    inputSchema: { confirm: z.boolean().optional() },
+  },
+  async ({ confirm }) => {
+    try {
+      return textResult(await delivery.pauseAllAds(confirm ?? false));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "get_delivery_status",
+  {
+    description:
+      "Live read from Meta (not the DB mirror) of what is actually on in the dedicated TNLU ad account: every " +
+      "campaign, ad set and ad counted by status (its own on/off switch — what Ads Manager's toggle shows) and " +
+      "effective_status (whether it can deliver, e.g. CAMPAIGN_PAUSED), plus which ads are delivering now and " +
+      "which are switched on but held back by a paused parent. Use it to answer \"is anything running?\" and to " +
+      "check the result of any pause or resume before reporting it.",
+    inputSchema: {},
+  },
+  async () => {
+    try {
+      return textResult(await delivery.getDeliveryStatus());
     } catch (err) {
       return errorResult(err);
     }
@@ -527,7 +625,8 @@ server.registerTool(
   },
   async ({ adId, adAccountId, confirm }) => {
     try {
-      return textResult(await writes.resumeAdTool(adId, adAccountId, confirm ?? false));
+      const result = await writes.resumeAdTool(adId, adAccountId, confirm ?? false);
+      return writeResult(result, await verifyStatus(result, adId, "ACTIVE"));
     } catch (err) {
       return errorResult(err);
     }
@@ -551,7 +650,7 @@ server.registerTool(
   },
   async ({ campaignId, adAccountId, lifetimeBudget, confirm }) => {
     try {
-      return textResult(
+      return writeResult(
         await writes.updateLifetimeBudgetTool(campaignId, adAccountId, lifetimeBudget, confirm ?? false),
       );
     } catch (err) {
