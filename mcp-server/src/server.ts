@@ -743,6 +743,38 @@ server.registerTool(
 );
 
 server.registerTool(
+  "get_restock_plan",
+  {
+    description:
+      "When to place the next China order and how many, per product, so a new batch lands before the shelf " +
+      "empties. Nothing is a fixed rule: the sales pace is read live as new chats/day × share of chats that buy. " +
+      "Chats come from recent days (recent count most) or, if higher, from the last few days' ad spend × chats " +
+      "per $ learned from history. The buying share is history nudged by recent in-stock results. signals " +
+      "explains both; quote them when advising. Per line: order suggestedQty by orderBy (today when status is " +
+      "order_now/stockout_risk), sellable around arrivesAround, costing cashNeededGel. reorderPoint is today's " +
+      "trigger (shelf + on the way) and moves with demand; paceLow/HighPerMonth is the likely range. " +
+      "stockout_risk means even an order today lands after the shelf empties (unavoidableGapDays): suggest " +
+      "ordering now and slowing ads. supportedAdSpendUsdPerDay is the most daily ad spend the current stock " +
+      "carries until a new order could land. launch (present while ads are off) is what to order the day ads " +
+      "go back on at the usual spend. offers[].restockReserveGel is what each offer sale must put back for the " +
+      "next batch; grossMarginGel still has to pay delivery (5.50–13₾), ads and storage before it is profit. " +
+      "For 'what if I spend $X a day on ads?' pass adSpendUsdPerDay (or chatsPerDay). Nothing is saved.",
+    inputSchema: {
+      sku: z.string().optional(),
+      adSpendUsdPerDay: z.number().min(0).max(1000).optional(),
+      chatsPerDay: z.number().min(0).max(10_000).optional(),
+    },
+  },
+  async ({ sku, adSpendUsdPerDay, chatsPerDay }) => {
+    try {
+      return textResult(await reads.getRestockPlanTool({ sku, adSpendUsdPerDay, chatsPerDay }));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
   "list_suppliers",
   {
     description: "List purchasing suppliers (China vendors), including how many purchase orders each has.",

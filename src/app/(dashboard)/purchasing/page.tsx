@@ -7,8 +7,10 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StatTile } from "@/components/ui/stat-tile";
 import { PoStatusBadge } from "@/components/purchasing/po-status-badge";
 import { PoRowActions } from "@/components/purchasing/po-row-actions";
+import { RestockPlanCard } from "@/components/purchasing/restock-plan-card";
 import type { PurchaseOrderDto } from "@/lib/purchasing/dto";
 import { listPurchaseOrders } from "@/lib/purchasing/orders";
+import { getRestockPlan } from "@/lib/purchasing/restock";
 import { formatDate, formatGel } from "@/lib/purchasing/format";
 import { PO_STATUSES, STATUS_LABEL, isPoStatus } from "@/lib/purchasing/status";
 import { BTN_PRIMARY } from "@/components/purchasing/ui";
@@ -44,7 +46,7 @@ export default async function PurchasingPage(props: PageProps<"/purchasing">) {
   const dir = first(searchParams.dir) === "asc" ? "asc" : "desc";
 
   // One query for tiles and table alike; a camera shop has tens of POs, not thousands.
-  const all = await listPurchaseOrders();
+  const [all, restockPlan] = await Promise.all([listPurchaseOrders(), getRestockPlan()]);
 
   const inTransit = all.filter((po) => po.status === "ordered" || po.status === "shipped");
   const inTransitValue = inTransit.reduce((sum, po) => sum + po.landedTotalGel, 0);
@@ -90,6 +92,8 @@ export default async function PurchasingPage(props: PageProps<"/purchasing">) {
           </Link>
         }
       />
+
+      <RestockPlanCard plan={restockPlan} />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <StatTile

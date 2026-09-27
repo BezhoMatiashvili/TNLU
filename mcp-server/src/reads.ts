@@ -4,6 +4,7 @@ import { PO_INCLUDE, toPurchaseOrderDto } from "../../src/lib/purchasing/dto";
 import { listPurchaseOrders, getPurchaseOrder } from "../../src/lib/purchasing/orders";
 import { listSuppliers } from "../../src/lib/purchasing/suppliers";
 import { isPoStatus } from "../../src/lib/purchasing/status";
+import { getRestockPlan } from "../../src/lib/purchasing/restock";
 
 /**
  * Every Prisma-mapped table. Dedicated tools cover the usual questions;
@@ -935,5 +936,42 @@ export async function getSalesSummary(opts: { days?: number } = {}) {
     byProduct: sumBySku(live),
     /** Demand that walked away, by sku — what to restock first. */
     lostByProduct: sumBySku(lost),
+  };
+}
+
+/**
+ * The dashboard's restock plan (Purchasing page), optionally as a what-if at another daily ad
+ * spend or chat rate. Dates come back as YYYY-MM-DD so a model reads them without timezone
+ * arithmetic.
+ */
+export async function getRestockPlanTool(opts: { sku?: string; adSpendUsdPerDay?: number; chatsPerDay?: number } = {}) {
+  const whatIf =
+    opts.adSpendUsdPerDay != null || opts.chatsPerDay != null
+      ? { adSpendUsdPerDay: opts.adSpendUsdPerDay, chatsPerDay: opts.chatsPerDay }
+      : undefined;
+  const plan = await getRestockPlan({ whatIf });
+  const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+  const lines = plan.lines
+    .filter((line) => !opts.sku || line.sku === opts.sku)
+    .map(({ runsOutOn, orderBy, arrivesAround, ...line }) => ({
+      ...line,
+      runsOutOn: day(runsOutOn),
+      orderBy: day(orderBy),
+      arrivesAround: day(arrivesAround),
+    }));
+  if (opts.sku && lines.length === 0) throw new Error(`No plannable product with sku ${opts.sku}.`);
+  return {
+    today: day(plan.generatedAt),
+    whatIf: plan.whatIf,
+    leadTimeDays: plan.leadTimeDays,
+    leadTimeSource: plan.leadTimeSource,
+    signals: plan.signals,
+    lines,
+    launch: plan.launch && {
+      ...plan.launch,
+      lines: plan.launch.lines.map(({ orderBy, ...line }) => ({ ...line, orderBy: day(orderBy) })),
+    },
+    offers: plan.offers,
+    cashNeededSoonGel: plan.cashNeededSoonGel,
   };
 }
