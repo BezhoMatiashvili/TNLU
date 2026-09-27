@@ -1,5 +1,6 @@
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { PageHeader } from "@/components/ui/page-header";
+import { PoStatusBadge } from "@/components/purchasing/po-status-badge";
 import { PurchaseOrderForm } from "@/components/purchasing/purchase-order-form";
 import { getPurchaseOrder } from "@/lib/purchasing/orders";
 import { loadFormPickers } from "@/lib/purchasing/pickers";
@@ -16,13 +17,12 @@ export default async function EditPurchaseOrderPage(props: PageProps<"/purchasin
 
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <Link href={`/purchasing/${order.id}`} className="text-sm text-accent hover:underline">
-          ← Purchase order #{order.poNumber}
-        </Link>
-        <h1 className="mt-1 text-lg font-semibold">Edit purchase order #{order.poNumber}</h1>
-        <p className="text-sm text-foreground-muted">Lines and costs are recomputed on save.</p>
-      </div>
+      <PageHeader
+        back={{ href: `/purchasing/${order.id}`, label: `Purchase order #${order.poNumber}` }}
+        title={`Edit purchase order #${order.poNumber}`}
+        badges={<PoStatusBadge status={order.status} />}
+        description="Lines and costs are recomputed on save."
+      />
       <PurchaseOrderForm mode="edit" initial={order} suppliers={suppliers} products={products} />
     </div>
   );

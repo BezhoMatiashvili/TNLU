@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -15,6 +15,14 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "TNLU Security — Control Panel",
   description: "Local control panel for TNLU Security: analytics, leads, conversations, and ads.",
+};
+
+// Tints a phone's browser chrome (address bar / status area) to match the header's --surface.
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#14171c" },
+  ],
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -1,12 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { cn } from "@/lib/utils";
+import { BTN_SECONDARY, INPUT, LABEL } from "@/components/ui/styles";
 
 type Faq = { q: string; a: string };
 
 const MAX_GREETINGS = 5;
 
+// A 40px target in an always-visible red on phones (hover never fires on touch) — the negative
+// margins reach into the row's padding so the row keeps its height; the quiet text link from sm up.
+const REMOVE_BUTTON =
+  "-my-2 -mr-2 inline-flex min-h-10 shrink-0 items-center px-2 text-xs font-medium text-critical sm:my-0 sm:mr-0 sm:min-h-0 sm:px-0 sm:font-normal sm:text-foreground-muted sm:hover:text-critical";
+
 export function BotSettingsForm() {
+  const formId = useId();
   const [enabled, setEnabled] = useState(false);
   const [systemPrompt, setSystemPrompt] = useState("");
   const [faqs, setFaqs] = useState<Faq[]>([]);
@@ -93,9 +101,10 @@ export function BotSettingsForm() {
 
   return (
     <div className="flex flex-col gap-4">
-      <label className="flex items-center gap-2 text-sm font-medium">
+      <label className="flex items-start gap-2 text-sm font-medium">
         <input
           type="checkbox"
+          className="mt-0.5 size-4 shrink-0"
           checked={enabled}
           onChange={(e) => save({ enabled: e.target.checked })}
         />
@@ -103,11 +112,13 @@ export function BotSettingsForm() {
       </label>
 
       <div>
-        <label className="mb-1 block text-xs font-medium text-foreground-muted">
+        <label htmlFor={`${formId}-prompt`} className={LABEL}>
           System prompt — the bot&apos;s persona and instructions
         </label>
+        {/* Four rows (~96px) is too little to edit a whole persona on a phone; from md, rows sets the height. */}
         <textarea
-          className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-accent"
+          id={`${formId}-prompt`}
+          className={cn(INPUT, "min-h-[40dvh] md:min-h-0")}
           rows={4}
           value={systemPrompt}
           onChange={(e) => setSystemPrompt(e.target.value)}
@@ -116,21 +127,19 @@ export function BotSettingsForm() {
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-medium text-foreground-muted">
+        <label className={LABEL}>
           FAQs — given to the bot as context for every reply
         </label>
         <ul className="mb-2 flex flex-col gap-2">
           {faqs.map((f, i) => (
             <li key={i} className="rounded-md border border-border p-2 text-sm">
               <div className="flex items-start justify-between gap-2">
-                <div>
+                {/* An answer can hold a pasted link, which must wrap instead of widening the page. */}
+                <div className="min-w-0 wrap-anywhere">
                   <p className="font-medium">{f.q}</p>
                   <p className="text-foreground-muted">{f.a}</p>
                 </div>
-                <button
-                  onClick={() => removeFaq(i)}
-                  className="shrink-0 text-xs text-foreground-muted hover:text-accent"
-                >
+                <button type="button" onClick={() => removeFaq(i)} className={REMOVE_BUTTON}>
                   Remove
                 </button>
               </div>
@@ -139,39 +148,35 @@ export function BotSettingsForm() {
         </ul>
         <div className="flex flex-col gap-2 sm:flex-row">
           <input
-            className="flex-1 rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-accent"
+            className={cn(INPUT, "flex-1")}
+            aria-label="Question"
             placeholder="Question"
             value={newQ}
             onChange={(e) => setNewQ(e.target.value)}
           />
           <input
-            className="flex-1 rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-accent"
+            className={cn(INPUT, "flex-1")}
+            aria-label="Answer"
             placeholder="Answer"
             value={newA}
             onChange={(e) => setNewA(e.target.value)}
           />
-          <button
-            onClick={addFaq}
-            className="w-fit rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium"
-          >
+          <button type="button" onClick={addFaq} className={cn(BTN_SECONDARY, "w-fit")}>
             Add
           </button>
         </div>
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-medium text-foreground-muted">
+        <label className={LABEL}>
           Greetings ({greetings.length}/{MAX_GREETINGS}) — when a customer message is just a greeting (&quot;გამარჯობა&quot;,
           &quot;hi&quot;…), the bot sends a random one of these verbatim instead of writing its own reply
         </label>
         <ul className="mb-2 flex flex-col gap-2">
           {greetings.map((g, i) => (
             <li key={i} className="flex items-start justify-between gap-2 rounded-md border border-border p-2 text-sm">
-              <p>{g}</p>
-              <button
-                onClick={() => removeGreeting(i)}
-                className="shrink-0 text-xs text-foreground-muted hover:text-accent"
-              >
+              <p className="min-w-0 wrap-anywhere">{g}</p>
+              <button type="button" onClick={() => removeGreeting(i)} className={REMOVE_BUTTON}>
                 Remove
               </button>
             </li>
@@ -180,15 +185,13 @@ export function BotSettingsForm() {
         {greetings.length < MAX_GREETINGS && (
           <div className="flex flex-col gap-2 sm:flex-row">
             <input
-              className="flex-1 rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-accent"
+              className={cn(INPUT, "flex-1")}
+              aria-label="Greeting text"
               placeholder="Greeting text"
               value={newGreeting}
               onChange={(e) => setNewGreeting(e.target.value)}
             />
-            <button
-              onClick={addGreeting}
-              className="w-fit rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium"
-            >
+            <button type="button" onClick={addGreeting} className={cn(BTN_SECONDARY, "w-fit")}>
               Add
             </button>
           </div>

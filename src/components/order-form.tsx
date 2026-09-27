@@ -1,21 +1,14 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { cn, isMoneyInput, normalizeDecimalInput } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
+import { Icon } from "@/components/ui/icon";
+import { Table, Thead, Tbody, Tr, Th, Td, STACKED } from "@/components/ui/table";
+import { BTN_PRIMARY, BTN_SECONDARY, INPUT, INPUT_SM, LABEL } from "@/components/ui/styles";
 import { ORDER_CHANNELS, type OrderDto, type OrderProductPick } from "@/lib/sales/orderDto";
-
-const INPUT =
-  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-accent";
-const INPUT_SM =
-  "w-full rounded-md border border-border bg-background px-2 py-1 text-sm outline-none focus:border-accent";
-const LABEL = "mb-1 block text-xs font-medium text-foreground-muted";
-const BTN_PRIMARY =
-  "rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-60";
-const BTN_SECONDARY =
-  "rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium disabled:opacity-60";
 
 type LineRow = {
   rowId: string;
@@ -41,6 +34,7 @@ function emptyLine(rowId: string): LineRow {
  */
 export function OrderForm({ mode, products, initial }: Props) {
   const router = useRouter();
+  const formId = useId();
   const seq = useRef(0);
   const nextRowId = () => `row-${++seq.current}`;
 
@@ -72,6 +66,13 @@ export function OrderForm({ mode, products, initial }: Props) {
 
   async function submit() {
     setError(null);
+    const badPrice = lines.findIndex(
+      (row) => row.sku && row.unitPriceGel.trim() !== "" && !isMoneyInput(row.unitPriceGel),
+    );
+    if (badPrice !== -1) {
+      setError(`Line ${badPrice + 1}: the unit price must be an amount like 120 or 120.50.`);
+      return;
+    }
     const items = lines
       .filter((row) => row.sku)
       .map((row) => {
@@ -131,26 +132,48 @@ export function OrderForm({ mode, products, initial }: Props) {
         <CardHeader>
           <CardTitle>Customer</CardTitle>
         </CardHeader>
-        <CardContent className="grid gap-3 sm:grid-cols-2">
+        <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {/* autoComplete off throughout: these are the customer's details, and autofill would
+              offer the admin's own name and phone. */}
           <div>
-            <label className={LABEL}>Name</label>
-            <input className={INPUT} value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
+            <label htmlFor={`${formId}-name`} className={LABEL}>Name</label>
+            <input
+              id={`${formId}-name`}
+              className={INPUT}
+              autoComplete="off"
+              value={customerName}
+              onChange={(e) => setCustomerName(e.target.value)}
+            />
           </div>
           <div>
-            <label className={LABEL}>Phone</label>
-            <input className={INPUT} value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} />
+            <label htmlFor={`${formId}-phone`} className={LABEL}>Phone</label>
+            <input
+              id={`${formId}-phone`}
+              type="tel"
+              className={INPUT}
+              autoComplete="off"
+              value={customerPhone}
+              onChange={(e) => setCustomerPhone(e.target.value)}
+            />
           </div>
           <div className="sm:col-span-2">
-            <label className={LABEL}>Delivery address</label>
+            <label htmlFor={`${formId}-address`} className={LABEL}>Delivery address</label>
             <input
+              id={`${formId}-address`}
               className={INPUT}
+              autoComplete="off"
               value={deliveryAddress}
               onChange={(e) => setDeliveryAddress(e.target.value)}
             />
           </div>
           <div>
-            <label className={LABEL}>Channel</label>
-            <select className={INPUT} value={channel} onChange={(e) => setChannel(e.target.value)}>
+            <label htmlFor={`${formId}-channel`} className={LABEL}>Channel</label>
+            <select
+              id={`${formId}-channel`}
+              className={INPUT}
+              value={channel}
+              onChange={(e) => setChannel(e.target.value)}
+            >
               {ORDER_CHANNELS.map((value) => (
                 <option key={value} value={value}>
                   {value}
@@ -159,9 +182,13 @@ export function OrderForm({ mode, products, initial }: Props) {
             </select>
           </div>
           <div>
-            <label className={LABEL}>Conversation id (optional)</label>
+            <label htmlFor={`${formId}-conversation`} className={LABEL}>Conversation id (optional)</label>
             <input
+              id={`${formId}-conversation`}
               className={INPUT}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={conversationId}
               onChange={(e) => setConversationId(e.target.value)}
               placeholder="Leave blank for walk-in / phone"
@@ -171,8 +198,14 @@ export function OrderForm({ mode, products, initial }: Props) {
             </p>
           </div>
           <div className="sm:col-span-2">
-            <label className={LABEL}>Notes</label>
-            <textarea className={INPUT} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+            <label htmlFor={`${formId}-notes`} className={LABEL}>Notes</label>
+            <textarea
+              id={`${formId}-notes`}
+              className={INPUT}
+              rows={2}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
           </div>
         </CardContent>
       </Card>
@@ -191,8 +224,8 @@ export function OrderForm({ mode, products, initial }: Props) {
               first — the bot and this form sell from the same catalog.
             </p>
           ) : (
-            <Table>
-              <Thead>
+            <Table className={STACKED.table} wrapperClassName={STACKED.wrapper}>
+              <Thead className={STACKED.thead}>
                 <Tr>
                   <Th>Product</Th>
                   <Th className="text-right">Qty</Th>
@@ -201,13 +234,18 @@ export function OrderForm({ mode, products, initial }: Props) {
                   <Th />
                 </Tr>
               </Thead>
-              <Tbody>
+              <Tbody className={STACKED.tbody}>
                 {lines.map((row) => {
                   const product = productBySku.get(row.sku);
+                  const fieldId = `${formId}-${row.rowId}`;
                   return (
-                    <Tr key={row.rowId}>
-                      <Td>
+                    <Tr key={row.rowId} className={STACKED.tr}>
+                      <Td className={cn(STACKED.td, STACKED.full)}>
+                        <label htmlFor={`${fieldId}-product`} className={STACKED.label}>
+                          Product
+                        </label>
                         <select
+                          id={`${fieldId}-product`}
                           className={INPUT_SM}
                           value={row.sku}
                           onChange={(e) => {
@@ -227,41 +265,53 @@ export function OrderForm({ mode, products, initial }: Props) {
                           ))}
                         </select>
                       </Td>
-                      <Td className="w-24">
+                      <Td className={cn(STACKED.td, "md:w-24")}>
+                        <label htmlFor={`${fieldId}-qty`} className={STACKED.label}>
+                          Qty
+                        </label>
                         <input
+                          id={`${fieldId}-qty`}
                           className={INPUT_SM}
                           type="number"
+                          inputMode="numeric"
                           min={1}
                           step={1}
                           value={row.quantity}
                           onChange={(e) => patchLine(row.rowId, { quantity: e.target.value })}
                         />
                       </Td>
-                      <Td className="w-32">
+                      <Td className={cn(STACKED.td, "md:w-32")}>
+                        <label htmlFor={`${fieldId}-price`} className={STACKED.label}>
+                          Unit price ₾
+                        </label>
                         <input
+                          id={`${fieldId}-price`}
                           className={INPUT_SM}
-                          type="number"
-                          min={0}
-                          step="0.01"
+                          type="text"
+                          inputMode="decimal"
                           value={row.unitPriceGel}
                           placeholder={product ? String(product.salePriceGel) : ""}
-                          onChange={(e) => patchLine(row.rowId, { unitPriceGel: e.target.value })}
+                          onChange={(e) => patchLine(row.rowId, { unitPriceGel: normalizeDecimalInput(e.target.value) })}
                         />
                       </Td>
-                      <Td numeric className="text-foreground-muted">
+                      <Td numeric className={cn(STACKED.td, "text-foreground-muted max-md:self-center max-md:text-left")}>
+                        <span className="text-xs md:hidden">In stock: </span>
                         {product ? product.stockQty : "—"}
                       </Td>
-                      <Td className="text-right">
+                      <Td className={cn(STACKED.td, "text-right")}>
+                        {/* A 40px red ✕ on phones (hover never fires on touch); the quiet text link from md up. */}
                         <button
                           type="button"
-                          className="text-xs text-foreground-muted hover:text-critical"
+                          aria-label="Remove line"
+                          className="inline-flex size-10 items-center justify-center rounded-md border border-border text-critical active:bg-border/40 md:size-auto md:border-0 md:text-xs md:text-foreground-muted md:hover:text-critical"
                           onClick={() =>
                             setLines((rows) =>
                               rows.length <= 1 ? [emptyLine(nextRowId())] : rows.filter((r) => r.rowId !== row.rowId),
                             )
                           }
                         >
-                          Remove
+                          <Icon name="close" className="size-4 md:hidden" />
+                          <span className="hidden md:inline">Remove</span>
                         </button>
                       </Td>
                     </Tr>
@@ -280,9 +330,10 @@ export function OrderForm({ mode, products, initial }: Props) {
             </button>
             <p className="text-sm font-medium tabular-nums">{total.toFixed(2)} ₾</p>
           </div>
-          <label className="flex items-center gap-2 text-sm">
+          <label className="flex items-start gap-2 text-sm">
             <input
               type="checkbox"
+              className="mt-0.5 size-4 shrink-0"
               checked={allowBackorder}
               onChange={(e) => setAllowBackorder(e.target.checked)}
             />
@@ -293,7 +344,7 @@ export function OrderForm({ mode, products, initial }: Props) {
 
       {error && <p className="text-sm text-critical">{error}</p>}
 
-      <div className="flex items-center gap-2">
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
         <button type="button" disabled={pending} onClick={submit} className={BTN_PRIMARY}>
           {pending ? "Saving…" : mode === "create" ? "Create order" : "Save changes"}
         </button>

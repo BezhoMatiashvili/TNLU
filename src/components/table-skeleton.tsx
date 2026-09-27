@@ -6,7 +6,7 @@ export function TableSkeleton({ rows = 8, columns = 5 }: { rows?: number; column
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
         <Skeleton className="h-5 w-40" />
-        <Skeleton className="h-4 w-72" />
+        <Skeleton className="h-4 w-full max-w-72" />
       </div>
       <Card>
         <CardHeader>
@@ -16,7 +16,7 @@ export function TableSkeleton({ rows = 8, columns = 5 }: { rows?: number; column
           {Array.from({ length: rows }).map((_, row) => (
             <div key={row} className="flex gap-4">
               {Array.from({ length: columns }).map((_, col) => (
-                <Skeleton key={col} className="h-4 flex-1" />
+                <Skeleton key={col} className={col < 3 ? "h-4 flex-1" : "hidden h-4 flex-1 md:block"} />
               ))}
             </div>
           ))}

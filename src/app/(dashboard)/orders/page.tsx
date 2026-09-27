@@ -1,9 +1,13 @@
 import { prisma } from "@/lib/db";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
+import { Table, Thead, Tbody, Tr, Th, Td, CellMeta } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { Icon } from "@/components/ui/icon";
+import { MobileList, MobileListItem, MobileListMeta } from "@/components/ui/mobile-list";
+import { PageHeader } from "@/components/ui/page-header";
 import { StatTile } from "@/components/ui/stat-tile";
+import { BTN_PRIMARY } from "@/components/ui/styles";
 import { OrderStatusActions } from "@/components/order-status-actions";
 import { StockEditor } from "@/components/stock-editor";
 import { formatNumber, timeAgo } from "@/lib/analytics/format";
@@ -30,6 +34,14 @@ const STATUS_VARIANT: Record<string, "success" | "warning" | "critical" | "neutr
  * holds no stock either, so this is the same set the shelf itself follows.
  */
 const BOOKED = new Set(["pending", "delivered"]);
+
+function missingDetails(order: { customerName: string | null; customerPhone: string | null; deliveryAddress: string | null }) {
+  return [
+    order.customerName ? null : "name",
+    order.customerPhone ? null : "phone",
+    order.deliveryAddress ? null : "address",
+  ].filter(Boolean);
+}
 
 export default async function OrdersPage() {
   const [orders, products, movements, byStatus, bookedUnits] = await Promise.all([
@@ -75,26 +87,26 @@ export default async function OrdersPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-semibold">Orders &amp; stock</h1>
-          <p className="text-sm text-foreground-muted">
+      <PageHeader
+        title="Orders & stock"
+        description={
+          <>
             Every sale the bot books lands here the moment the customer commits, and takes its
             units out of stock in the same transaction. Cash on delivery — “delivered” means the
             courier collected the cash. A customer who committed to something that was out of
             stock is recorded too, as “lost”: no stock moves and it counts as no revenue, but
             the demand and their phone number are kept.
-          </p>
-        </div>
-        <Link
-          href="/orders/new"
-          className="shrink-0 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground"
-        >
-          Add order
-        </Link>
-      </div>
+          </>
+        }
+        actions={
+          <Link href="/orders/new" className={BTN_PRIMARY}>
+            <Icon name="plus" />
+            Add order
+          </Link>
+        }
+      />
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <StatTile label="Orders booked" value={formatNumber(booked.count)} caption="pending and delivered" />
         <StatTile label="Units sold" value={formatNumber(unitsSold)} />
         <StatTile label="Value booked" value={formatGel(booked.gel)} caption="not yet collected cash" />
@@ -104,6 +116,7 @@ export default async function OrdersPage() {
           caption={pendingCount > 0 ? "stock already reserved for these" : undefined}
         />
         <StatTile
+          className="col-span-2 lg:col-span-1"
           label="Lost sales"
           value={formatNumber(lost.count)}
           caption={lost.count > 0 ? `${formatGel(lost.gel)} — committed, nothing in stock` : "none"}
@@ -157,9 +170,9 @@ export default async function OrdersPage() {
                 <Thead>
                   <Tr>
                     <Th>Product</Th>
-                    <Th>SKU</Th>
-                    <Th className="text-right">Price</Th>
-                    <Th className="text-right">In stock</Th>
+                    <Th hideBelow="sm">SKU</Th>
+                    <Th hideBelow="sm" className="text-right">Price</Th>
+                    <Th hideBelow="sm" className="text-right">In stock</Th>
                     <Th className="text-right">Counted</Th>
                   </Tr>
                 </Thead>
@@ -167,19 +180,31 @@ export default async function OrdersPage() {
                   {products.map((product) => (
                     <Tr key={product.id}>
                       <Td>
-                        <span className="font-medium">{product.name}</span>
+                        <Link href={`/inventory/${product.id}`} className="font-medium hover:underline">
+                          {product.name}
+                        </Link>
+                        {/* Not on phones: one long Georgian word here is wider than the column the
+                            count editor leaves, and would push the table sideways. */}
                         {product.nameKa && (
-                          <span className="ml-2 text-xs text-foreground-muted">{product.nameKa}</span>
+                          <span className="ml-2 hidden text-xs text-foreground-muted sm:inline">{product.nameKa}</span>
                         )}
                         {!product.isActive && (
                           <Badge variant="neutral" className="ml-2">
                             inactive
                           </Badge>
                         )}
+                        <CellMeta below="sm">
+                          <span className="font-mono">{product.sku}</span>
+                          <span>{formatGel(Number(product.salePriceGel))}</span>
+                        </CellMeta>
                       </Td>
-                      <Td mono>{product.sku}</Td>
-                      <Td numeric>{formatGel(Number(product.salePriceGel))}</Td>
-                      <Td numeric>
+                      <Td mono hideBelow="sm">
+                        {product.sku}
+                      </Td>
+                      <Td numeric hideBelow="sm">
+                        {formatGel(Number(product.salePriceGel))}
+                      </Td>
+                      <Td numeric hideBelow="sm">
                         {product.stockQty < 0 ? (
                           <span className="font-medium text-critical">{product.stockQty}</span>
                         ) : product.stockQty === 0 ? (
@@ -211,91 +236,123 @@ export default async function OrdersPage() {
               explicitly commits to buying and has given at least two of name, phone and address.
             </p>
           ) : (
-            <Table>
-              <Thead>
-                <Tr>
-                  <Th>#</Th>
-                  <Th>Customer</Th>
-                  <Th>Items</Th>
-                  <Th className="text-right">Total</Th>
-                  <Th>Source</Th>
-                  <Th>Status</Th>
-                  <Th className="text-right">Booked</Th>
-                  <Th className="text-right">Actions</Th>
-                </Tr>
-              </Thead>
-              <Tbody>
+            <>
+              <MobileList>
                 {orders.map((order) => {
-                  const missing = [
-                    order.customerName ? null : "name",
-                    order.customerPhone ? null : "phone",
-                    order.deliveryAddress ? null : "address",
-                  ].filter(Boolean);
-
+                  const missing = missingDetails(order);
                   return (
-                    <Tr key={order.id}>
-                      <Td mono>
-                        <Link href={`/orders/${order.id}`} className="text-accent hover:underline">
-                          #{order.orderNumber}
-                        </Link>
-                      </Td>
-                      <Td>
-                        <div className="font-medium">{order.customerName ?? "—"}</div>
-                        <div className="text-xs text-foreground-muted">
-                          {order.customerPhone ?? "no phone"}
-                          {order.deliveryAddress ? ` · ${order.deliveryAddress}` : ""}
-                        </div>
-                        {missing.length > 0 && order.status === "pending" && (
-                          <Badge variant="warning" className="mt-1">
-                            missing {missing.join(", ")}
-                          </Badge>
-                        )}
-                      </Td>
-                      <Td className="max-w-xs">
-                        {order.items.map((item) => (
-                          <div key={item.id} className="text-xs">
-                            {item.quantity} × {item.product.name}
-                          </div>
-                        ))}
-                      </Td>
-                      <Td numeric>{formatGel(Number(order.totalGel))}</Td>
-                      <Td>
-                        <span className="text-xs text-foreground-muted">
+                    <MobileListItem
+                      key={order.id}
+                      href={`/orders/${order.id}`}
+                      title={
+                        <>
+                          <span className="font-mono text-xs font-normal text-foreground-muted">
+                            #{order.orderNumber}
+                          </span>{" "}
+                          {order.customerName ?? "—"}
+                        </>
+                      }
+                      trailing={<span className="font-medium">{formatGel(Number(order.totalGel))}</span>}
+                    >
+                      <p className="truncate">
+                        {order.items.map((item) => `${item.quantity} × ${item.product.name}`).join(", ")}
+                      </p>
+                      <MobileListMeta>
+                        <Badge variant={STATUS_VARIANT[order.status] ?? "neutral"}>{order.status}</Badge>
+                        <span>{timeAgo(order.createdAt)}</span>
+                        <span>
                           {order.source === "bot" ? "🤖 bot" : order.source} · {order.channel}
                         </span>
-                        {order.conversationId && !order.conversationId.startsWith("web:") && (
-                          <Link
-                            href={`/conversations/${order.conversationId}`}
-                            className="ml-1 text-xs text-accent hover:underline"
-                          >
-                            chat
-                          </Link>
+                        {missing.length > 0 && order.status === "pending" && (
+                          <Badge variant="warning">missing {missing.join(", ")}</Badge>
                         )}
-                      </Td>
-                      <Td>
-                        <Badge variant={STATUS_VARIANT[order.status] ?? "neutral"}>{order.status}</Badge>
-                      </Td>
-                      <Td numeric className="text-xs text-foreground-muted">
-                        {timeAgo(order.createdAt)}
-                      </Td>
-                      <Td>
-                        <div className="flex flex-col items-end gap-1">
-                          {order.status === "pending" && (
-                            <Link
-                              href={`/orders/${order.id}/edit`}
-                              className="text-xs text-accent hover:underline"
-                            >
-                              Edit
-                            </Link>
-                          )}
-                          <OrderStatusActions orderId={order.id} status={order.status} />
-                        </div>
-                      </Td>
-                    </Tr>
+                      </MobileListMeta>
+                    </MobileListItem>
                   );
                 })}
-              </Tbody>
-            </Table>
+              </MobileList>
+              <Table wrapperClassName="hidden md:block">
+                <Thead>
+                  <Tr>
+                    <Th>#</Th>
+                    <Th>Customer</Th>
+                    <Th>Items</Th>
+                    <Th className="text-right">Total</Th>
+                    <Th hideBelow="lg">Source</Th>
+                    <Th>Status</Th>
+                    <Th className="text-right">Booked</Th>
+                    <Th className="text-right">Actions</Th>
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {orders.map((order) => {
+                    const missing = missingDetails(order);
+
+                    return (
+                      <Tr key={order.id}>
+                        <Td mono>
+                          <Link href={`/orders/${order.id}`} className="text-accent hover:underline">
+                            #{order.orderNumber}
+                          </Link>
+                        </Td>
+                        <Td>
+                          <div className="font-medium">{order.customerName ?? "—"}</div>
+                          <div className="text-xs text-foreground-muted">
+                            {order.customerPhone ?? "no phone"}
+                            {order.deliveryAddress ? ` · ${order.deliveryAddress}` : ""}
+                          </div>
+                          {missing.length > 0 && order.status === "pending" && (
+                            <Badge variant="warning" className="mt-1">
+                              missing {missing.join(", ")}
+                            </Badge>
+                          )}
+                        </Td>
+                        <Td className="max-w-xs">
+                          {order.items.map((item) => (
+                            <div key={item.id} className="text-xs">
+                              {item.quantity} × {item.product.name}
+                            </div>
+                          ))}
+                        </Td>
+                        <Td numeric>{formatGel(Number(order.totalGel))}</Td>
+                        <Td hideBelow="lg">
+                          <span className="text-xs text-foreground-muted">
+                            {order.source === "bot" ? "🤖 bot" : order.source} · {order.channel}
+                          </span>
+                          {order.conversationId && !order.conversationId.startsWith("web:") && (
+                            <Link
+                              href={`/conversations/${order.conversationId}`}
+                              className="ml-1 text-xs text-accent hover:underline"
+                            >
+                              chat
+                            </Link>
+                          )}
+                        </Td>
+                        <Td>
+                          <Badge variant={STATUS_VARIANT[order.status] ?? "neutral"}>{order.status}</Badge>
+                        </Td>
+                        <Td numeric className="text-xs text-foreground-muted">
+                          {timeAgo(order.createdAt)}
+                        </Td>
+                        <Td>
+                          <div className="flex flex-col items-end gap-1">
+                            {order.status === "pending" && (
+                              <Link
+                                href={`/orders/${order.id}/edit`}
+                                className="text-xs text-accent hover:underline"
+                              >
+                                Edit
+                              </Link>
+                            )}
+                            <OrderStatusActions orderId={order.id} status={order.status} />
+                          </div>
+                        </Td>
+                      </Tr>
+                    );
+                  })}
+                </Tbody>
+              </Table>
+            </>
           )}
         </CardContent>
       </Card>
@@ -313,14 +370,17 @@ export default async function OrdersPage() {
           ) : (
             <ul className="divide-y divide-border text-sm">
               {movements.map((movement) => (
-                <li key={movement.id} className="flex items-center justify-between gap-3 py-2">
-                  <span className="flex items-center gap-2">
+                <li
+                  key={movement.id}
+                  className="flex flex-col gap-0.5 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
                     <span
                       className={movement.delta > 0 ? "font-medium text-success" : "font-medium text-critical"}
                     >
                       {movement.delta > 0 ? `+${movement.delta}` : movement.delta}
                     </span>
-                    <span>{movement.product.name}</span>
+                    <span className="min-w-0 truncate">{movement.product.name}</span>
                     <Badge variant="neutral">{movement.reason.replace(/_/g, " ")}</Badge>
                   </span>
                   <span className="text-xs text-foreground-muted">

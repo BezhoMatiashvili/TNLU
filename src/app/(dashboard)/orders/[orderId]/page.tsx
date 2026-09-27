@@ -1,8 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
+import { Table, Thead, Tbody, Tr, Th, Td, CellMeta } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { PageHeader } from "@/components/ui/page-header";
+import { BTN_SECONDARY } from "@/components/ui/styles";
 import { OrderStatusActions } from "@/components/order-status-actions";
 import { OrderDeleteButton } from "@/components/order-delete-button";
 import { formatNumber, timeAgo } from "@/lib/analytics/format";
@@ -35,42 +38,56 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ or
 
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <Link href="/orders" className="text-xs text-accent hover:underline">
-          ← Orders
-        </Link>
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-lg font-semibold">Order #{order.orderNumber}</h1>
-          <Badge variant={STATUS_VARIANT[order.status] ?? "neutral"}>{order.status}</Badge>
-        </div>
-        <p className="text-sm text-foreground-muted">
-          {order.source} · {order.channel} · booked {timeAgo(new Date(order.createdAt))}
-        </p>
-      </div>
+      <PageHeader
+        back={{ href: "/orders", label: "Orders" }}
+        title={`Order #${order.orderNumber}`}
+        badges={<Badge variant={STATUS_VARIANT[order.status] ?? "neutral"}>{order.status}</Badge>}
+        description={
+          <>
+            {order.source} · {order.channel} · booked {timeAgo(new Date(order.createdAt))}
+          </>
+        }
+      />
 
+      {/* Thumb-sized and sharing the width on phones; the compact row from sm up. */}
       <div className="flex flex-wrap items-center gap-2">
-        <OrderStatusActions orderId={order.id} status={order.status} />
+        <OrderStatusActions
+          orderId={order.id}
+          status={order.status}
+          size="md"
+          className="w-full sm:w-auto"
+        />
         {canEdit && (
-          <Link
-            href={`/orders/${order.id}/edit`}
-            className="rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium"
-          >
+          <Link href={`/orders/${order.id}/edit`} className={cn(BTN_SECONDARY, "flex-1 sm:flex-none")}>
             Edit
           </Link>
         )}
-        {canDelete && <OrderDeleteButton orderId={order.id} />}
+        {canDelete && <OrderDeleteButton orderId={order.id} className="flex-1 sm:flex-none" />}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle>Customer</CardTitle>
           </CardHeader>
-          <CardContent className="grid gap-2 text-sm">
+          <CardContent className="grid grid-cols-1 gap-2 text-sm">
             <Field label="Name" value={order.customerName ?? "—"} />
-            <Field label="Phone" value={order.customerPhone ?? "—"} />
+            <Field
+              label="Phone"
+              value={order.customerPhone ?? "—"}
+              href={order.customerPhone ? `tel:${order.customerPhone.replace(/\s+/g, "")}` : undefined}
+            />
             <Field label="Address" value={order.deliveryAddress ?? "—"} />
-            <Field label="Conversation" value={order.conversationId ?? "—"} mono />
+            <Field
+              label="Conversation"
+              value={order.conversationId ?? "—"}
+              mono
+              href={
+                order.conversationId && !order.conversationId.startsWith("web:")
+                  ? `/conversations/${order.conversationId}`
+                  : undefined
+              }
+            />
             <Field label="Notes" value={order.notes ?? "—"} />
             {missing.length > 0 && order.status === "pending" && (
               <Badge variant="warning">missing {missing.join(", ")}</Badge>
@@ -91,7 +108,9 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ or
                   <Tr>
                     <Th>Product</Th>
                     <Th className="text-right">Qty</Th>
-                    <Th className="text-right">Unit</Th>
+                    <Th hideBelow="sm" className="text-right">
+                      Unit
+                    </Th>
                     <Th className="text-right">Line</Th>
                   </Tr>
                 </Thead>
@@ -101,16 +120,19 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ or
                       <Td>
                         <div className="font-medium">{item.name}</div>
                         <div className="font-mono text-xs text-foreground-muted">{item.sku}</div>
+                        <CellMeta below="sm">{formatGel(item.unitPriceGel)} each</CellMeta>
                       </Td>
                       <Td numeric>{item.quantity}</Td>
-                      <Td numeric>{formatGel(item.unitPriceGel)}</Td>
+                      <Td numeric hideBelow="sm">
+                        {formatGel(item.unitPriceGel)}
+                      </Td>
                       <Td numeric>{formatGel(item.unitPriceGel * item.quantity)}</Td>
                     </Tr>
                   ))}
                   <Tr>
                     <Td className="font-medium">Total</Td>
                     <Td />
-                    <Td />
+                    <Td hideBelow="sm" />
                     <Td numeric className="font-medium">
                       {formatGel(order.totalGel)}
                     </Td>
@@ -125,11 +147,28 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ or
   );
 }
 
-function Field({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+// -my-2 + min-h-10: a thumb-sized tap target (to call, or open the chat) that adds no visual height.
+const FIELD_LINK =
+  "-my-2 inline-flex min-h-10 items-center text-accent hover:underline sm:my-0 sm:min-h-0";
+
+function Field({ label, value, mono, href }: { label: string; value: string; mono?: boolean; href?: string }) {
   return (
     <div>
       <p className="text-xs text-foreground-muted">{label}</p>
-      <p className={mono ? "font-mono text-xs" : undefined}>{value}</p>
+      {/* wrap-anywhere: a pasted maps URL or a web: conversation id must not widen the page. */}
+      <p className={cn("wrap-anywhere", mono && "font-mono text-xs")}>
+        {href?.startsWith("/") ? (
+          <Link href={href} className={FIELD_LINK}>
+            {value}
+          </Link>
+        ) : href ? (
+          <a href={href} className={FIELD_LINK}>
+            {value}
+          </a>
+        ) : (
+          value
+        )}
+      </p>
     </div>
   );
 }

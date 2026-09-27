@@ -7,6 +7,13 @@
 // answered (see lib/bot/replyQueue.ts).
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  // Opt-out for an extra server started next to the live one (e.g. a UI-only `next dev` on
+  // another port): without it, every such process boots its own loop that sweeps pending bot
+  // replies and re-runs every Graph sync against the same database.
+  if (process.env.TNLU_DISABLE_SCHEDULER === "1") {
+    console.info("[scheduler] disabled by TNLU_DISABLE_SCHEDULER=1");
+    return;
+  }
   const { startScheduler } = await import("./lib/sync/scheduler");
   startScheduler();
 }

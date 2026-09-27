@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { cn } from "@/lib/utils";
 import type { PurchaseOrderDto } from "@/lib/purchasing/dto";
 import {
   CANCELLABLE_STATUSES,
@@ -13,6 +14,10 @@ import {
 import { BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY } from "./ui";
 
 type Confirming = "receive" | "cancel" | "delete" | null;
+
+// Buttons share each row's width on phones (nowrap, so a label never breaks inside its button);
+// the compact row from sm up.
+const SHARE = "flex-1 whitespace-nowrap sm:flex-none";
 
 /**
  * Lifecycle buttons for one purchase order. Destructive or irreversible steps
@@ -60,7 +65,7 @@ export function PoActions({ order }: { order: PurchaseOrderDto }) {
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         {editable && (
-          <Link href={`/purchasing/${order.id}/edit`} className={BTN_SECONDARY}>
+          <Link href={`/purchasing/${order.id}/edit`} className={cn(BTN_SECONDARY, SHARE)}>
             Edit
           </Link>
         )}
@@ -70,7 +75,7 @@ export function PoActions({ order }: { order: PurchaseOrderDto }) {
             type="button"
             disabled={pending}
             onClick={() => post({ action: "set_status", status })}
-            className={BTN_SECONDARY}
+            className={cn(BTN_SECONDARY, SHARE)}
           >
             Mark {status}
           </button>
@@ -80,53 +85,90 @@ export function PoActions({ order }: { order: PurchaseOrderDto }) {
             type="button"
             disabled={pending || order.items.length === 0}
             onClick={() => setConfirming("receive")}
-            className={BTN_PRIMARY}
+            className={cn(BTN_PRIMARY, SHARE)}
             title={order.items.length === 0 ? "Add at least one line first" : undefined}
           >
             Receive into stock
           </button>
         )}
         {cancellable && (
-          <button type="button" disabled={pending} onClick={() => setConfirming("cancel")} className={BTN_DANGER}>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => setConfirming("cancel")}
+            className={cn(BTN_DANGER, SHARE)}
+          >
             Cancel order
           </button>
         )}
         {order.status === "draft" && (
-          <button type="button" disabled={pending} onClick={() => setConfirming("delete")} className={BTN_DANGER}>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => setConfirming("delete")}
+            className={cn(BTN_DANGER, SHARE)}
+          >
             Delete draft
           </button>
         )}
       </div>
+      {/* The button's title is hover-only; a touch screen needs the reason spelled out. */}
+      {receivable && order.items.length === 0 && (
+        <p className="text-xs text-foreground-muted">
+          Receiving needs at least one line — use Edit to add what was bought.
+        </p>
+      )}
 
+      {/* basis-full on phones keeps the question on its own line, so the two answers share the next. */}
       {confirming === "receive" && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-accent/40 bg-accent/5 px-3 py-2 text-sm">
-          <span>
+          <span className="basis-full sm:basis-auto">
             Add <strong>{units}</strong> unit{units === 1 ? "" : "s"} across{" "}
             <strong>{order.items.length}</strong> product{order.items.length === 1 ? "" : "s"} to stock? This
             cannot be undone; the bot will start offering them.
           </span>
-          <button type="button" disabled={pending} onClick={() => post({ action: "receive" })} className={BTN_PRIMARY}>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => post({ action: "receive" })}
+            className={cn(BTN_PRIMARY, SHARE)}
+          >
             {pending ? "Receiving…" : "Yes, receive"}
           </button>
-          <button type="button" disabled={pending} onClick={() => setConfirming(null)} className={BTN_SECONDARY}>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => setConfirming(null)}
+            className={cn(BTN_SECONDARY, SHARE)}
+          >
             Not yet
           </button>
         </div>
       )}
       {confirming === "cancel" && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-critical/40 bg-critical/5 px-3 py-2 text-sm">
-          <span>Cancel this order? Nothing will be added to stock.</span>
-          <button type="button" disabled={pending} onClick={() => post({ action: "cancel" })} className={BTN_DANGER}>
+          <span className="basis-full sm:basis-auto">Cancel this order? Nothing will be added to stock.</span>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => post({ action: "cancel" })}
+            className={cn(BTN_DANGER, SHARE)}
+          >
             Yes, cancel it
           </button>
-          <button type="button" disabled={pending} onClick={() => setConfirming(null)} className={BTN_SECONDARY}>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => setConfirming(null)}
+            className={cn(BTN_SECONDARY, SHARE)}
+          >
             Keep it
           </button>
         </div>
       )}
       {confirming === "delete" && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-critical/40 bg-critical/5 px-3 py-2 text-sm">
-          <span>Delete this draft permanently?</span>
+          <span className="basis-full sm:basis-auto">Delete this draft permanently?</span>
           <button
             type="button"
             disabled={pending}
@@ -136,11 +178,16 @@ export function PoActions({ order }: { order: PurchaseOrderDto }) {
                 router.refresh();
               })
             }
-            className={BTN_DANGER}
+            className={cn(BTN_DANGER, SHARE)}
           >
             Yes, delete
           </button>
-          <button type="button" disabled={pending} onClick={() => setConfirming(null)} className={BTN_SECONDARY}>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => setConfirming(null)}
+            className={cn(BTN_SECONDARY, SHARE)}
+          >
             Keep it
           </button>
         </div>

@@ -1,12 +1,15 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { prisma } from "@/lib/db";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, Thead, Tbody, Tr, Th, Td, SortableTh } from "@/components/ui/table";
+import { Table, Thead, Tbody, Tr, Th, Td, SortableTh, CellMeta } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { MobileList, MobileListItem, MobileListMeta } from "@/components/ui/mobile-list";
+import { PageHeader } from "@/components/ui/page-header";
 import { DateRangePicker } from "@/components/date-range-picker";
 import { parseRangeOrAllParam } from "@/lib/analytics/dateRange";
 import { cn } from "@/lib/utils";
-import { formatCurrency, formatPercent } from "@/lib/analytics/format";
+import { formatCurrency, formatNumber, formatPercent } from "@/lib/analytics/format";
 import { getCampaignRollup, isCampaignInScope } from "@/lib/analytics/metrics";
 
 const RANGE_OPTIONS = [7, 14, 30, 90];
@@ -18,6 +21,39 @@ function buildHref(params: URLSearchParams, overrides: Record<string, string>): 
   const next = new URLSearchParams(params);
   for (const [key, value] of Object.entries(overrides)) next.set(key, value);
   return `/campaigns?${next.toString()}`;
+}
+
+/** "$120 · 4 leads · $30/lead" — a campaign row's numbers on one phone line. */
+function metricsLine(
+  metrics: { spend: number; leads: number; costPerLead: number | null },
+  currency: string,
+): string {
+  return [
+    formatCurrency(metrics.spend, currency),
+    `${formatNumber(metrics.leads)} ${metrics.leads === 1 ? "lead" : "leads"}`,
+    metrics.costPerLead != null ? `${formatCurrency(metrics.costPerLead, currency)}/lead` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function FilterPill({ href, active, children }: { href: string; active: boolean; children: ReactNode }) {
+  return (
+    <Link
+      href={href}
+      aria-current={active ? "true" : undefined}
+      className={cn(
+        // nowrap: squeezed onto a phone row, "All campaigns" used to fold into a two-line pill. The
+        // hover tint never shows on touch, so on phones the unselected pills are outlined instead.
+        "inline-flex min-h-9 items-center whitespace-nowrap rounded-full px-3 py-1 font-medium sm:min-h-0 sm:px-2",
+        active
+          ? "bg-accent text-accent-foreground"
+          : "text-foreground-muted ring-1 ring-border ring-inset hover:bg-border/40 active:bg-border/40 sm:ring-0",
+      )}
+    >
+      {children}
+    </Link>
+  );
 }
 
 export default async function CampaignsPage(props: PageProps<"/campaigns">) {
@@ -77,56 +113,37 @@ export default async function CampaignsPage(props: PageProps<"/campaigns">) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-semibold">Campaigns</h1>
-          <p className="text-sm text-foreground-muted">
+      <PageHeader
+        title="Campaigns"
+        description={
+          <>
             Across both the dedicated TNLU ad account and TNLU-named campaigns in the shared
             account. Scope (Auto-matched / Manual override) is editable once campaigns are synced.
-          </p>
-        </div>
-        <DateRangePicker options={RANGE_OPTIONS} value={rangeDays} allowAll />
-      </div>
+          </>
+        }
+        toolbar={<DateRangePicker options={RANGE_OPTIONS} value={rangeDays} allowAll />}
+      />
 
-      <div className="flex items-center gap-2 text-xs">
-        <span className="text-foreground-muted">Scope:</span>
-        <Link
-          href={buildHref(baseParams, { scope: "in" })}
-          className={cn(
-            "rounded-full px-2 py-1 font-medium",
-            scopeFilter === "in" ? "bg-accent text-accent-foreground" : "text-foreground-muted hover:bg-border/40",
-          )}
-        >
-          In scope
-        </Link>
-        <Link
-          href={buildHref(baseParams, { scope: "all" })}
-          className={cn(
-            "rounded-full px-2 py-1 font-medium",
-            scopeFilter === "all" ? "bg-accent text-accent-foreground" : "text-foreground-muted hover:bg-border/40",
-          )}
-        >
-          All campaigns
-        </Link>
-        <span className="ml-2 text-foreground-muted">Status:</span>
-        <Link
-          href={buildHref(baseParams, { status: "all" })}
-          className={cn(
-            "rounded-full px-2 py-1 font-medium",
-            statusFilter === "all" ? "bg-accent text-accent-foreground" : "text-foreground-muted hover:bg-border/40",
-          )}
-        >
-          All
-        </Link>
-        <Link
-          href={buildHref(baseParams, { status: "active" })}
-          className={cn(
-            "rounded-full px-2 py-1 font-medium",
-            statusFilter === "active" ? "bg-accent text-accent-foreground" : "text-foreground-muted hover:bg-border/40",
-          )}
-        >
-          Active only
-        </Link>
+      {/* Each label stays with its pills; on a phone the two groups stack. */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm sm:text-xs">
+        <div className="flex items-center gap-2">
+          <span className="text-foreground-muted">Scope:</span>
+          <FilterPill href={buildHref(baseParams, { scope: "in" })} active={scopeFilter === "in"}>
+            In scope
+          </FilterPill>
+          <FilterPill href={buildHref(baseParams, { scope: "all" })} active={scopeFilter === "all"}>
+            All campaigns
+          </FilterPill>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-foreground-muted">Status:</span>
+          <FilterPill href={buildHref(baseParams, { status: "all" })} active={statusFilter === "all"}>
+            All
+          </FilterPill>
+          <FilterPill href={buildHref(baseParams, { status: "active" })} active={statusFilter === "active"}>
+            Active only
+          </FilterPill>
+        </div>
       </div>
 
       <Card>
@@ -142,78 +159,114 @@ export default async function CampaignsPage(props: PageProps<"/campaigns">) {
               sync.
             </p>
           ) : (
-            <Table>
-              <Thead>
-                <Tr>
-                  <SortableTh label="Name" sortKey="name" currentSort={sort} currentDir={dir} hrefBuilder={hrefBuilder} />
-                  <Th>Status</Th>
-                  <Th>Scope</Th>
-                  <SortableTh
-                    label="Spend"
-                    sortKey="spend"
-                    currentSort={sort}
-                    currentDir={dir}
-                    hrefBuilder={hrefBuilder}
-                    className="text-right"
-                  />
-                  <SortableTh
-                    label="Leads"
-                    sortKey="leads"
-                    currentSort={sort}
-                    currentDir={dir}
-                    hrefBuilder={hrefBuilder}
-                    className="text-right"
-                  />
-                  <SortableTh
-                    label="CTR"
-                    sortKey="ctr"
-                    currentSort={sort}
-                    currentDir={dir}
-                    hrefBuilder={hrefBuilder}
-                    className="text-right"
-                  />
-                  <SortableTh
-                    label="Cost / lead"
-                    sortKey="costPerLead"
-                    currentSort={sort}
-                    currentDir={dir}
-                    hrefBuilder={hrefBuilder}
-                    className="text-right"
-                  />
-                </Tr>
-              </Thead>
-              <Tbody>
+            <>
+              {/* No sort headers on phones: the list keeps whatever order the URL asks for
+                  (spend, highest first, by default). */}
+              <MobileList>
                 {rows.map(({ campaign: c, inScope, metrics, lifetimeSpend, showLifetimeHint }) => (
-                  <Tr key={c.id}>
-                    <Td>
-                      <Link href={`/campaigns/${c.campaignId}`} className="font-medium text-accent hover:underline">
-                        {c.name}
-                      </Link>
-                      <p className="text-xs text-foreground-muted">{c.adAccount.name}</p>
-                    </Td>
-                    <Td>
-                      <Badge variant={c.status === "ACTIVE" ? "success" : "neutral"}>{c.status}</Badge>
-                    </Td>
-                    <Td>
-                      <Badge variant={inScope ? "accent" : "neutral"}>{inScope ? "In scope" : "Excluded"}</Badge>
-                    </Td>
-                    <Td numeric mono>
-                      {formatCurrency(metrics.spend, c.adAccount.currency)}
-                      {showLifetimeHint && (
-                        <p className="text-xs font-normal text-foreground-muted">
-                          all-time {formatCurrency(lifetimeSpend, c.adAccount.currency)}
-                        </p>
-                      )}
-                    </Td>
-                    <Td numeric mono>{metrics.leads}</Td>
-                    <Td numeric mono>{metrics.ctr != null ? formatPercent(metrics.ctr) : "—"}</Td>
-                    <Td numeric mono>
-                      {metrics.costPerLead != null ? formatCurrency(metrics.costPerLead, c.adAccount.currency) : "—"}
-                    </Td>
-                  </Tr>
+                  <MobileListItem
+                    key={c.id}
+                    href={`/campaigns/${c.campaignId}`}
+                    title={c.name}
+                    titleClassName="line-clamp-2 [overflow-wrap:anywhere]"
+                    trailing={<Badge variant={c.status === "ACTIVE" ? "success" : "neutral"}>{c.status}</Badge>}
+                  >
+                    <p>{metricsLine(metrics, c.adAccount.currency)}</p>
+                    {(!inScope || showLifetimeHint) && (
+                      <MobileListMeta>
+                        {!inScope && <Badge variant="neutral">Excluded</Badge>}
+                        {showLifetimeHint && (
+                          <span>all-time {formatCurrency(lifetimeSpend, c.adAccount.currency)}</span>
+                        )}
+                      </MobileListMeta>
+                    )}
+                  </MobileListItem>
                 ))}
-              </Tbody>
-            </Table>
+              </MobileList>
+              <Table wrapperClassName="hidden md:block">
+                <Thead>
+                  <Tr>
+                    <SortableTh label="Name" sortKey="name" currentSort={sort} currentDir={dir} hrefBuilder={hrefBuilder} />
+                    <Th>Status</Th>
+                    <Th hideBelow="lg">Scope</Th>
+                    <SortableTh
+                      label="Spend"
+                      sortKey="spend"
+                      currentSort={sort}
+                      currentDir={dir}
+                      hrefBuilder={hrefBuilder}
+                      className="text-right"
+                    />
+                    <SortableTh
+                      label="Leads"
+                      sortKey="leads"
+                      currentSort={sort}
+                      currentDir={dir}
+                      hrefBuilder={hrefBuilder}
+                      className="text-right"
+                    />
+                    <SortableTh
+                      label="CTR"
+                      sortKey="ctr"
+                      currentSort={sort}
+                      currentDir={dir}
+                      hrefBuilder={hrefBuilder}
+                      className="text-right"
+                    />
+                    <SortableTh
+                      label="Cost / lead"
+                      sortKey="costPerLead"
+                      currentSort={sort}
+                      currentDir={dir}
+                      hrefBuilder={hrefBuilder}
+                      className="text-right"
+                    />
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {rows.map(({ campaign: c, inScope, metrics, lifetimeSpend, showLifetimeHint }) => (
+                    <Tr key={c.id}>
+                      <Td>
+                        {/* A 100-char URL name wraps instead of stretching the table; min-w stops
+                            a squeezed column from breaking it one character per line. */}
+                        <div className="min-w-40 [overflow-wrap:anywhere]">
+                          <Link href={`/campaigns/${c.campaignId}`} className="font-medium text-accent hover:underline">
+                            {c.name}
+                          </Link>
+                          <p className="hidden text-xs text-foreground-muted lg:block">{c.adAccount.name}</p>
+                          {/* The Scope column only shows from lg; on a portrait tablet an excluded
+                              campaign still says so here. */}
+                          {!inScope && (
+                            <CellMeta below="lg">
+                              <Badge variant="neutral">Excluded</Badge>
+                            </CellMeta>
+                          )}
+                        </div>
+                      </Td>
+                      <Td>
+                        <Badge variant={c.status === "ACTIVE" ? "success" : "neutral"}>{c.status}</Badge>
+                      </Td>
+                      <Td hideBelow="lg">
+                        <Badge variant={inScope ? "accent" : "neutral"}>{inScope ? "In scope" : "Excluded"}</Badge>
+                      </Td>
+                      <Td numeric mono>
+                        {formatCurrency(metrics.spend, c.adAccount.currency)}
+                        {showLifetimeHint && (
+                          <p className="text-xs font-normal text-foreground-muted">
+                            all-time {formatCurrency(lifetimeSpend, c.adAccount.currency)}
+                          </p>
+                        )}
+                      </Td>
+                      <Td numeric mono>{metrics.leads}</Td>
+                      <Td numeric mono>{metrics.ctr != null ? formatPercent(metrics.ctr) : "—"}</Td>
+                      <Td numeric mono>
+                        {metrics.costPerLead != null ? formatCurrency(metrics.costPerLead, c.adAccount.currency) : "—"}
+                      </Td>
+                    </Tr>
+                  ))}
+                </Tbody>
+              </Table>
+            </>
           )}
         </CardContent>
       </Card>

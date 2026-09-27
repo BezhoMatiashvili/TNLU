@@ -1,8 +1,8 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
+import { Table, Thead, Tbody, Tr, Th, Td, CellMeta } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { PageHeader } from "@/components/ui/page-header";
 import { ProductForm } from "@/components/inventory/product-form";
 import { ProductImagesManager } from "@/components/inventory/product-images-manager";
 import { ProductStatusActions } from "@/components/inventory/product-status-actions";
@@ -28,23 +28,28 @@ export default async function ProductDetailPage(props: PageProps<"/inventory/[pr
 
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <Link href="/inventory" className="text-xs text-accent hover:underline">
-          ← Inventory
-        </Link>
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-lg font-semibold">{product.name}</h1>
-          <Badge className="font-mono">{product.sku}</Badge>
-          <Badge variant={product.isActive ? "success" : "neutral"}>{product.isActive ? "Active" : "Inactive"}</Badge>
-          <Badge variant={stockVariant}>{formatNumber(product.stockQty)} in stock</Badge>
-        </div>
-        <p className="text-sm text-foreground-muted">
-          {product.nameKa ? `${product.nameKa} · ` : ""}
-          {formatNumber(product.salePriceGel)} ₾ · updated {timeAgo(product.updatedAt)}
-        </p>
-      </div>
+      <PageHeader
+        back={{ href: "/inventory", label: "Inventory" }}
+        title={product.name}
+        badges={
+          <>
+            {/* Badges never wrap, so a long SKU truncates inside the row instead of widening the page. */}
+            <Badge className="max-w-full font-mono">
+              <span className="truncate">{product.sku}</span>
+            </Badge>
+            <Badge variant={product.isActive ? "success" : "neutral"}>{product.isActive ? "Active" : "Inactive"}</Badge>
+            <Badge variant={stockVariant}>{formatNumber(product.stockQty)} in stock</Badge>
+          </>
+        }
+        description={
+          <>
+            {product.nameKa ? `${product.nameKa} · ` : ""}
+            {formatNumber(product.salePriceGel)} ₾ · updated {timeAgo(product.updatedAt)}
+          </>
+        }
+      />
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle>Details</CardTitle>
@@ -102,26 +107,48 @@ export default async function ProductDetailPage(props: PageProps<"/inventory/[pr
                   <Thead>
                     <Tr>
                       <Th>When</Th>
-                      <Th>Reason</Th>
+                      <Th hideBelow="sm">Reason</Th>
                       <Th className="text-right">Change</Th>
                       <Th className="text-right">After</Th>
-                      <Th>By</Th>
-                      <Th>Note</Th>
+                      <Th hideBelow="sm">By</Th>
+                      <Th hideBelow="sm">Note</Th>
                     </Tr>
                   </Thead>
                   <Tbody>
-                    {product.stockMovements.map((movement) => (
-                      <Tr key={movement.id}>
-                        <Td className="whitespace-nowrap text-foreground-muted">{movement.createdAt.toLocaleString()}</Td>
-                        <Td>{REASON_LABEL[movement.reason] ?? movement.reason}</Td>
-                        <Td numeric className={movement.delta < 0 ? "text-critical" : "text-success"}>
-                          {movement.delta > 0 ? `+${movement.delta}` : movement.delta}
-                        </Td>
-                        <Td numeric>{movement.balanceAfter}</Td>
-                        <Td mono>{movement.actor}</Td>
-                        <Td className="max-w-xs truncate text-foreground-muted">{movement.note ?? "—"}</Td>
-                      </Tr>
-                    ))}
+                    {product.stockMovements.map((movement) => {
+                      const reason = REASON_LABEL[movement.reason] ?? movement.reason;
+                      return (
+                        <Tr key={movement.id}>
+                          {/* nowrap sits on the time spans, not the cell: it is inherited, and the
+                              phone-only note below must still wrap. */}
+                          <Td className="text-foreground-muted">
+                            <span className="whitespace-nowrap sm:hidden">{timeAgo(movement.createdAt)}</span>
+                            <span className="hidden whitespace-nowrap sm:inline">
+                              {movement.createdAt.toLocaleString()}
+                            </span>
+                            <CellMeta below="sm">
+                              <span>{reason}</span>
+                              {movement.note && <span className="wrap-anywhere">{movement.note}</span>}
+                            </CellMeta>
+                          </Td>
+                          <Td hideBelow="sm">{reason}</Td>
+                          <Td numeric className={movement.delta < 0 ? "text-critical" : "text-success-text"}>
+                            {movement.delta > 0 ? `+${movement.delta}` : movement.delta}
+                          </Td>
+                          <Td numeric>{movement.balanceAfter}</Td>
+                          <Td mono hideBelow="sm">
+                            {movement.actor}
+                          </Td>
+                          {/* Truncated on an inner div: table cells ignore max-width, so a long note
+                              on the cell itself would widen the whole table. */}
+                          <Td hideBelow="sm" className="text-foreground-muted">
+                            <div className="max-w-40 truncate" title={movement.note ?? undefined}>
+                              {movement.note ?? "—"}
+                            </div>
+                          </Td>
+                        </Tr>
+                      );
+                    })}
                   </Tbody>
                 </Table>
               )}

@@ -25,6 +25,7 @@ export function ConversationVolumeChart({ data }: { data: ConversationVolumePoin
           tick={{ fontSize: 12, fill: "var(--foreground-muted)" }}
           tickLine={false}
           axisLine={{ stroke: "var(--border)" }}
+          minTickGap={16}
         />
         <YAxis
           tick={{ fontSize: 12, fill: "var(--foreground-muted)" }}

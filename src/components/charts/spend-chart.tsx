@@ -8,6 +8,17 @@ export type SpendPoint = {
 };
 
 export function SpendChart({ data, currency = "USD" }: { data: SpendPoint[]; currency?: string }) {
+  // Compact ticks ($12, $1.2K) keep the axis narrow, leaving a phone-width card's room to the bars.
+  // narrowSymbol so e.g. GEL reads "₾12", not "GEL 12".
+  const tickFmt = new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+    currencyDisplay: "narrowSymbol",
+    notation: "compact",
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 1,
+  });
+
   return (
     <ResponsiveContainer width="100%" height={220}>
       <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
@@ -17,15 +28,14 @@ export function SpendChart({ data, currency = "USD" }: { data: SpendPoint[]; cur
           tick={{ fontSize: 12, fill: "var(--foreground-muted)" }}
           tickLine={false}
           axisLine={{ stroke: "var(--border)" }}
+          minTickGap={16}
         />
         <YAxis
           tick={{ fontSize: 12, fill: "var(--foreground-muted)" }}
           tickLine={false}
           axisLine={false}
-          width={56}
-          tickFormatter={(value: number) =>
-            new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 0 }).format(value)
-          }
+          width={40}
+          tickFormatter={(value: number) => tickFmt.format(value)}
         />
         <Tooltip
           contentStyle={{

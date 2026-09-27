@@ -18,7 +18,7 @@ export function CardHeader({
   className,
   ...props
 }: HTMLAttributes<HTMLDivElement> & { compact?: boolean }) {
-  return <div className={cn(compact ? "px-4 pt-3 pb-1" : "px-5 pt-4 pb-2", className)} {...props} />;
+  return <div className={cn(compact ? "px-4 pt-3 pb-1" : "px-4 pt-4 pb-2 sm:px-5", className)} {...props} />;
 }
 
 export function CardTitle({ className, ...props }: HTMLAttributes<HTMLHeadingElement>) {
@@ -35,5 +35,5 @@ export function CardContent({
   className,
   ...props
 }: HTMLAttributes<HTMLDivElement> & { compact?: boolean }) {
-  return <div className={cn(compact ? "px-4 pb-4" : "px-5 pb-5", className)} {...props} />;
+  return <div className={cn(compact ? "px-4 pb-4" : "px-4 pb-4 sm:px-5 sm:pb-5", className)} {...props} />;
 }

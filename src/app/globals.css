@@ -9,6 +9,8 @@
   --accent: #2563eb;
   --accent-foreground: #ffffff;
   --success: #16a34a;
+  /* --success is ~3.3:1 on white: fine for icons and tints, too light for small text. */
+  --success-text: #15803d;
   --warning: #d97706;
   --critical: #dc2626;
 
@@ -20,6 +22,13 @@
   --chart-3: #1baf7a; /* aqua    — tertiary series (messages / CPL) */
   --chart-4: #eda100; /* yellow  — 4th series, if ever needed */
   --chart-5: #e87ba4; /* magenta — 5th series, if ever needed */
+
+  /* Edge shadow a horizontally scrollable table shows while more columns are off-screen. */
+  --scroll-shadow: rgb(0 0 0 / 0.14);
+
+  /* Native controls (date pickers, selects, checkboxes, scrollbars) follow the theme too,
+     instead of rendering light-on-dark in dark mode. */
+  color-scheme: light dark;
 }
 
 @theme inline {
@@ -31,6 +40,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-success: var(--success);
+  --color-success-text: var(--success-text);
   --color-warning: var(--warning);
   --color-critical: var(--critical);
   --color-chart-1: var(--chart-1);
@@ -52,6 +62,7 @@
     --accent: #4f8ff7;
     --accent-foreground: #0b0d10;
     --success: #22c55e;
+    --success-text: #22c55e;
     --warning: #f59e0b;
     --critical: #ef4444;
 
@@ -60,6 +71,9 @@
     --chart-3: #199e70;
     --chart-4: #c98500;
     --chart-5: #d55181;
+
+    /* A dark shadow disappears on a dark card; a faint light edge reads as "more this way". */
+    --scroll-shadow: rgb(255 255 255 / 0.14);
   }
 }
 
@@ -71,4 +85,42 @@ body {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+html {
+  /* Anchor jumps (e.g. a conversation's "Jump to latest") land below the sticky phone header. */
+  scroll-padding-top: 4rem;
+  /* Tailwind v4's hover: only applies on devices that can hover, so on a phone this highlight is
+     a tap's only feedback on most controls — keep it, tinted to the theme. */
+  -webkit-tap-highlight-color: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+/* Below lg the fixed tab bar covers the bottom of the screen; keep scrolled-to content above it. */
+@media (max-width: 1023px) {
+  html {
+    scroll-padding-bottom: 5rem;
+  }
+}
+
+/* iOS Safari zooms the page into any focused field whose text is under 16px, and doesn't zoom
+   back out. Every form here uses text-sm/text-xs controls, so pin them at 16px on phone widths.
+   Deliberately unlayered: Tailwind v4 puts utilities in @layer utilities, and unlayered rules
+   beat layered ones regardless of specificity — this covers every current and future field. */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Shadows at the edges of a horizontally scrollable area that only show while there's more
+   content that way: the two surface-coloured "local" layers scroll with the content and cover
+   each shadow once that edge is reached. Assumes the area sits on --surface (i.e. in a Card). */
+@utility scroll-shadow-x {
+  background:
+    linear-gradient(to right, var(--surface) 30%, transparent) left center / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--surface) 30%, transparent) right center / 2.5rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--scroll-shadow), transparent) left center / 0.75rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--scroll-shadow), transparent) right center / 0.75rem 100% no-repeat scroll;
 }

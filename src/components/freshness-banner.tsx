@@ -16,6 +16,9 @@ const LABELS: Record<string, string> = {
   conversations: "Conversations",
   comments: "Comments",
 };
+// Which problem the one-line phone summary names first; 0 = not a problem (a sync still inside
+// RUNNING_TOO_LONG_HOURS is fine).
+const SEVERITY = { error: 3, stale: 2, never: 1, running: 0, fresh: 0 } as const;
 
 export async function FreshnessBanner() {
   const statuses = await getSyncStatusByType();
@@ -34,30 +37,79 @@ export async function FreshnessBanner() {
     return { type, state: "fresh" as const, run: s };
   });
 
-  const hasIssue = rows.some((r) => r.state === "stale" || r.state === "error" || r.state === "never");
+  const issues = rows
+    .filter((r) => SEVERITY[r.state] > 0)
+    .sort((a, b) => SEVERITY[b.state] - SEVERITY[a.state]);
+  const hasIssue = issues.length > 0;
+  const worst = issues[0];
+
+  const statusIcon = (
+    <Icon name={hasIssue ? "alertCircle" : "checkCircle"} className={hasIssue ? "text-warning" : "text-success"} />
+  );
+  const stateBadge = (r: (typeof rows)[number]) => (
+    <>
+      {r.state === "never" && <Badge variant="neutral">never synced</Badge>}
+      {r.state === "running" && <Badge variant="accent">syncing…</Badge>}
+      {r.state === "error" && (
+        <Badge variant="critical">error · {r.run ? timeAgo(r.run.startedAt, now) : ""}</Badge>
+      )}
+      {r.state === "stale" && (
+        <Badge variant="warning">stale · {r.run ? timeAgo(r.run.startedAt, now) : ""}</Badge>
+      )}
+      {r.state === "fresh" && (
+        <Badge variant="success">{r.run ? timeAgo(r.run.startedAt, now) : ""}</Badge>
+      )}
+    </>
+  );
 
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface px-4 py-2 text-xs">
-      <span className="flex items-center gap-1 font-medium text-foreground-muted">
-        <Icon name={hasIssue ? "alertCircle" : "checkCircle"} className={hasIssue ? "text-warning" : "text-success"} />
-        Data freshness
-      </span>
-      {rows.map((r) => (
-        <span key={r.type} className="flex items-center gap-1">
-          <span className="text-foreground-muted">{LABELS[r.type]}:</span>
-          {r.state === "never" && <Badge variant="neutral">never synced</Badge>}
-          {r.state === "running" && <Badge variant="accent">syncing…</Badge>}
-          {r.state === "error" && (
-            <Badge variant="critical">error · {r.run ? timeAgo(r.run.startedAt, now) : ""}</Badge>
-          )}
-          {r.state === "stale" && (
-            <Badge variant="warning">stale · {r.run ? timeAgo(r.run.startedAt, now) : ""}</Badge>
-          )}
-          {r.state === "fresh" && (
-            <Badge variant="success">{r.run ? timeAgo(r.run.startedAt, now) : ""}</Badge>
-          )}
+    <div>
+      {/* On a phone the five sources wrapped into 3-4 ragged lines above the numbers. Instead:
+          one line — the worst source, or all clear — that opens to the full list. */}
+      <details className="group rounded-lg border border-border bg-surface text-xs sm:hidden">
+        <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+          {/* The row is an inner span: older WebKit won't make a <summary> itself a flex container. */}
+          <span className="flex min-h-10 items-center gap-2 px-4">
+            {statusIcon}
+            <span className="sr-only">Data freshness:</span>
+            <span className="min-w-0 flex-1 truncate">
+              {worst ? (
+                <>
+                  <span className="text-foreground-muted">{LABELS[worst.type]}:</span> {stateBadge(worst)}
+                  {issues.length > 1 && <span className="text-foreground-muted"> +{issues.length - 1} more</span>}
+                </>
+              ) : (
+                <span className="font-medium text-foreground-muted">All data fresh</span>
+              )}
+            </span>
+            <Icon
+              name="chevronDown"
+              className="shrink-0 text-foreground-muted transition-transform group-open:rotate-180 motion-reduce:transition-none"
+            />
+          </span>
+        </summary>
+        <ul className="flex flex-col gap-2 border-t border-border px-4 py-3">
+          {rows.map((r) => (
+            <li key={r.type} className="flex items-center justify-between gap-3">
+              <span className="text-foreground-muted">{LABELS[r.type]}</span>
+              {stateBadge(r)}
+            </li>
+          ))}
+        </ul>
+      </details>
+
+      <div className="hidden flex-wrap items-center gap-3 rounded-lg border border-border bg-surface px-4 py-2 text-xs sm:flex">
+        <span className="flex items-center gap-1 font-medium text-foreground-muted">
+          {statusIcon}
+          Data freshness
         </span>
-      ))}
+        {rows.map((r) => (
+          <span key={r.type} className="flex items-center gap-1">
+            <span className="text-foreground-muted">{LABELS[r.type]}:</span>
+            {stateBadge(r)}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }

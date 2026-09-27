@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
+import { Table, Thead, Tbody, Tr, Th, Td, CellMeta } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import type { SupplierDto } from "@/lib/purchasing/dto";
 import { BTN_PRIMARY, BTN_SECONDARY, INPUT, LABEL } from "./ui";
@@ -33,38 +33,108 @@ function toDraft(s: SupplierDto): Draft {
 }
 
 function SupplierFields({ draft, onChange }: { draft: Draft; onChange: (patch: Partial<Draft>) => void }) {
+  // Per instance: the create card and an edit row can be open at the same time.
+  const id = useId();
+  // autoComplete off throughout: these are the supplier's details, and autofill would offer the
+  // admin's own name, phone and email.
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <div className="sm:col-span-2">
-        <label className={LABEL}>Company name *</label>
-        <input className={INPUT} value={draft.name} onChange={(e) => onChange({ name: e.target.value })} />
+        <label htmlFor={`${id}-name`} className={LABEL}>Company name *</label>
+        <input
+          id={`${id}-name`}
+          className={INPUT}
+          autoComplete="off"
+          value={draft.name}
+          onChange={(e) => onChange({ name: e.target.value })}
+        />
       </div>
       <div>
-        <label className={LABEL}>Contact person</label>
-        <input className={INPUT} value={draft.contactName} onChange={(e) => onChange({ contactName: e.target.value })} />
+        <label htmlFor={`${id}-contact`} className={LABEL}>Contact person</label>
+        <input
+          id={`${id}-contact`}
+          className={INPUT}
+          autoComplete="off"
+          value={draft.contactName}
+          onChange={(e) => onChange({ contactName: e.target.value })}
+        />
       </div>
       <div>
-        <label className={LABEL}>WeChat</label>
-        <input className={INPUT} value={draft.wechat} onChange={(e) => onChange({ wechat: e.target.value })} />
+        <label htmlFor={`${id}-wechat`} className={LABEL}>WeChat</label>
+        <input
+          id={`${id}-wechat`}
+          className={INPUT}
+          autoComplete="off"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          value={draft.wechat}
+          onChange={(e) => onChange({ wechat: e.target.value })}
+        />
       </div>
       <div>
-        <label className={LABEL}>Phone</label>
-        <input className={INPUT} value={draft.phone} onChange={(e) => onChange({ phone: e.target.value })} />
+        <label htmlFor={`${id}-phone`} className={LABEL}>Phone</label>
+        <input
+          id={`${id}-phone`}
+          className={INPUT}
+          type="tel"
+          autoComplete="off"
+          value={draft.phone}
+          onChange={(e) => onChange({ phone: e.target.value })}
+        />
       </div>
       <div>
-        <label className={LABEL}>Email</label>
-        <input className={INPUT} type="email" value={draft.email} onChange={(e) => onChange({ email: e.target.value })} />
+        <label htmlFor={`${id}-email`} className={LABEL}>Email</label>
+        <input
+          id={`${id}-email`}
+          className={INPUT}
+          type="email"
+          autoComplete="off"
+          value={draft.email}
+          onChange={(e) => onChange({ email: e.target.value })}
+        />
       </div>
       <div className="sm:col-span-2">
-        <label className={LABEL}>Website / store link (Alibaba, 1688…)</label>
-        <input className={INPUT} value={draft.website} onChange={(e) => onChange({ website: e.target.value })} />
+        <label htmlFor={`${id}-website`} className={LABEL}>Website / store link (Alibaba, 1688…)</label>
+        <input
+          id={`${id}-website`}
+          className={INPUT}
+          type="url"
+          autoComplete="off"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          value={draft.website}
+          onChange={(e) => onChange({ website: e.target.value })}
+        />
       </div>
       <div className="sm:col-span-2">
-        <label className={LABEL}>Notes</label>
-        <textarea className={INPUT} rows={2} value={draft.notes} onChange={(e) => onChange({ notes: e.target.value })} />
+        <label htmlFor={`${id}-notes`} className={LABEL}>Notes</label>
+        <textarea
+          id={`${id}-notes`}
+          className={INPUT}
+          rows={2}
+          autoComplete="off"
+          value={draft.notes}
+          onChange={(e) => onChange({ notes: e.target.value })}
+        />
       </div>
     </div>
   );
+}
+
+/**
+ * A stored website — a full URL or a bare "shop.1688.com/…" — as an absolute http(s) link labelled
+ * with just its hostname (the full URL used to set the Name column's width). Anything that doesn't
+ * parse is shown as typed, unlinked.
+ */
+function websiteLink(raw: string): { href: string | null; label: string } {
+  try {
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    return { href: url.href, label: url.hostname.replace(/^www\./, "") };
+  } catch {
+    return { href: null, label: raw };
+  }
 }
 
 function draftToPayload(d: Draft) {
@@ -171,9 +241,9 @@ export function SupplierManager({ suppliers }: { suppliers: SupplierDto[] }) {
               <Thead>
                 <Tr>
                   <Th>Name</Th>
-                  <Th>Contact</Th>
-                  <Th>Reach</Th>
-                  <Th className="text-right">Orders</Th>
+                  <Th hideBelow="md">Contact</Th>
+                  <Th hideBelow="md">Reach</Th>
+                  <Th hideBelow="md" className="text-right">Orders</Th>
                   <Th>Status</Th>
                   <Th className="text-right">Actions</Th>
                 </Tr>
@@ -247,32 +317,80 @@ function SupplierRow({
     );
   }
   const reach = [s.wechat && `WeChat ${s.wechat}`, s.phone, s.email].filter(Boolean).join(" · ");
+  const site = s.website ? websiteLink(s.website) : null;
+  const orders = s.purchaseOrderCount ?? 0;
   return (
     <Tr className={s.isActive ? undefined : "opacity-60"}>
       <Td>
-        <p className="font-medium">{s.name}</p>
-        {s.website && (
-          <a href={s.website} target="_blank" rel="noreferrer" className="text-xs text-accent hover:underline">
-            {s.website}
-          </a>
+        {/* Phones only: in a squeezed md+ table "anywhere" would split names mid-word. */}
+        <p className="font-medium max-md:wrap-anywhere">{s.name}</p>
+        {site && (
+          // A one-track grid adds no minimum width, so on a phone a long hostname truncates inside
+          // the column instead of widening it.
+          <div className="grid grid-cols-1">
+            {site.href ? (
+              <a
+                href={site.href}
+                target="_blank"
+                rel="noreferrer"
+                title={s.website ?? undefined}
+                className="block max-w-48 truncate text-xs text-accent hover:underline"
+              >
+                {site.label}
+              </a>
+            ) : (
+              <span className="block max-w-48 truncate text-xs text-foreground-muted">{site.label}</span>
+            )}
+          </div>
         )}
+        {/* Contact, Reach and Orders are hidden below md; their facts ride under the name, with the
+            phone and email as tap-to-call / tap-to-mail links. */}
+        <CellMeta className="wrap-anywhere">
+          {s.contactName && <span>{s.contactName}</span>}
+          {s.wechat && <span>WeChat {s.wechat}</span>}
+          {s.phone && (
+            <a href={`tel:${s.phone.replace(/\s+/g, "")}`} className="text-accent hover:underline">
+              {s.phone}
+            </a>
+          )}
+          {s.email && (
+            <a href={`mailto:${s.email}`} className="text-accent hover:underline">
+              {s.email}
+            </a>
+          )}
+          <span>{orders} order{orders === 1 ? "" : "s"}</span>
+        </CellMeta>
       </Td>
-      <Td>{s.contactName ?? "—"}</Td>
-      <Td className="text-xs">{reach || "—"}</Td>
-      <Td numeric mono>
-        {s.purchaseOrderCount ?? 0}
+      <Td hideBelow="md">{s.contactName ?? "—"}</Td>
+      <Td hideBelow="md" className="text-xs">{reach || "—"}</Td>
+      <Td numeric mono hideBelow="md">
+        {orders}
       </Td>
       <Td>
         <Badge variant={s.isActive ? "success" : "neutral"}>{s.isActive ? "Active" : "Inactive"}</Badge>
       </Td>
       <Td className="text-right text-xs">
-        <button type="button" disabled={pending} onClick={onStartEdit} className="text-accent hover:underline">
-          Edit
-        </button>
-        <span className="mx-1 text-foreground-muted">·</span>
-        <button type="button" disabled={pending} onClick={onToggleActive} className="text-foreground-muted hover:text-foreground">
-          {s.isActive ? "Deactivate" : "Activate"}
-        </button>
+        {/* Stacked and thumb-sized on phones, where the name column needs the width; the inline
+            "Edit · Deactivate" from sm up. */}
+        <div className="flex flex-col items-end sm:block">
+          <button
+            type="button"
+            disabled={pending}
+            onClick={onStartEdit}
+            className="inline-flex min-h-9 items-center text-accent hover:underline sm:min-h-0"
+          >
+            Edit
+          </button>
+          <span className="mx-1 hidden text-foreground-muted sm:inline">·</span>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={onToggleActive}
+            className="inline-flex min-h-9 items-center text-foreground-muted hover:text-foreground sm:min-h-0"
+          >
+            {s.isActive ? "Deactivate" : "Activate"}
+          </button>
+        </div>
       </Td>
     </Tr>
   );

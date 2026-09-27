@@ -1,8 +1,8 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
+import { Table, Thead, Tbody, Tr, Th, Td, CellMeta } from "@/components/ui/table";
+import { PageHeader } from "@/components/ui/page-header";
 import { PoStatusBadge } from "@/components/purchasing/po-status-badge";
 import { PoActions } from "@/components/purchasing/po-actions";
 import { PoNotesForm } from "@/components/purchasing/po-notes-form";
@@ -25,23 +25,21 @@ export default async function PurchaseOrderDetailPage(props: PageProps<"/purchas
 
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <Link href="/purchasing" className="text-sm text-accent hover:underline">
-          ← All purchase orders
-        </Link>
-        <div className="mt-1 flex flex-wrap items-center gap-2">
-          <h1 className="text-lg font-semibold">Purchase order #{order.poNumber}</h1>
-          <PoStatusBadge status={order.status} />
-        </div>
-        <p className="text-sm text-foreground-muted">
-          {order.supplierName ?? "No supplier"} · {units} unit{units === 1 ? "" : "s"} across {order.items.length}{" "}
-          product{order.items.length === 1 ? "" : "s"}
-        </p>
-      </div>
+      <PageHeader
+        back={{ href: "/purchasing", label: "All purchase orders" }}
+        title={`Purchase order #${order.poNumber}`}
+        badges={<PoStatusBadge status={order.status} />}
+        description={
+          <>
+            {order.supplierName ?? "No supplier"} · {units} unit{units === 1 ? "" : "s"} across {order.items.length}{" "}
+            product{order.items.length === 1 ? "" : "s"}
+          </>
+        }
+      />
 
       <PoActions order={order} />
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle>Details</CardTitle>
@@ -94,26 +92,46 @@ export default async function PurchaseOrderDetailPage(props: PageProps<"/purchas
             <Table>
               <Thead>
                 <Tr>
-                  <Th>SKU</Th>
+                  <Th hideBelow="md">SKU</Th>
                   <Th>Product</Th>
-                  <Th>Type</Th>
-                  <Th className="text-right">Qty</Th>
-                  <Th className="text-right">Unit cost</Th>
+                  <Th hideBelow="md">Type</Th>
+                  <Th hideBelow="md" className="text-right">Qty</Th>
+                  <Th hideBelow="md" className="text-right">Unit cost</Th>
                   <Th className="text-right">Line total</Th>
-                  <Th className="text-right">Allocated</Th>
+                  <Th hideBelow="md" className="text-right">Allocated</Th>
                   <Th className="text-right">Landed / unit</Th>
                 </Tr>
               </Thead>
               <Tbody>
                 {order.items.map((item) => (
                   <Tr key={item.id}>
-                    <Td mono>{item.sku}</Td>
-                    <Td>{item.name}</Td>
-                    <Td>{item.category ?? "—"}</Td>
-                    <Td numeric mono>{item.quantity}</Td>
-                    <Td numeric mono>{formatGel(item.unitCostGel)}</Td>
+                    <Td mono hideBelow="md">
+                      {item.sku}
+                    </Td>
+                    <Td>
+                      {/* Phones only: in a squeezed md+ table "anywhere" would split names mid-word. */}
+                      <div className="max-md:wrap-anywhere">{item.name}</div>
+                      {/* Qty rides along with the unit cost here: a fourth column leaves a phone's
+                          product column too narrow for its own name. */}
+                      <CellMeta>
+                        <span className="font-mono wrap-anywhere">{item.sku}</span>
+                        {item.category && <span>· {item.category}</span>}
+                      </CellMeta>
+                      <CellMeta>
+                        {item.quantity} × {formatGel(item.unitCostGel)}
+                      </CellMeta>
+                    </Td>
+                    <Td hideBelow="md">{item.category ?? "—"}</Td>
+                    <Td numeric mono hideBelow="md">
+                      {item.quantity}
+                    </Td>
+                    <Td numeric mono hideBelow="md">
+                      {formatGel(item.unitCostGel)}
+                    </Td>
                     <Td numeric mono>{formatGel(item.lineTotalGel)}</Td>
-                    <Td numeric mono>{formatGel(item.allocatedCostGel)}</Td>
+                    <Td numeric mono hideBelow="md">
+                      {formatGel(item.allocatedCostGel)}
+                    </Td>
                     <Td numeric mono>{formatGel4(item.landedUnitCostGel)}</Td>
                   </Tr>
                 ))}
@@ -123,7 +141,7 @@ export default async function PurchaseOrderDetailPage(props: PageProps<"/purchas
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle>Stock ledger for this order</CardTitle>
@@ -137,7 +155,7 @@ export default async function PurchaseOrderDetailPage(props: PageProps<"/purchas
               <Table>
                 <Thead>
                   <Tr>
-                    <Th>When</Th>
+                    <Th hideBelow="sm">When</Th>
                     <Th>Product</Th>
                     <Th className="text-right">Δ</Th>
                     <Th className="text-right">Stock after</Th>
@@ -146,9 +164,12 @@ export default async function PurchaseOrderDetailPage(props: PageProps<"/purchas
                 <Tbody>
                   {movements.map((m) => (
                     <Tr key={m.id}>
-                      <Td className="text-xs">{m.createdAt.toLocaleString()}</Td>
+                      <Td hideBelow="sm" className="text-xs">
+                        {m.createdAt.toLocaleString()}
+                      </Td>
                       <Td>
                         <span className="font-mono text-xs">{m.product.sku}</span> {m.product.name}
+                        <CellMeta below="sm">{m.createdAt.toLocaleString()}</CellMeta>
                       </Td>
                       <Td numeric mono className="text-success">
                         +{m.delta}
@@ -177,9 +198,11 @@ export default async function PurchaseOrderDetailPage(props: PageProps<"/purchas
 
 function Field({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div>
+    <div className="min-w-0">
       <p className="text-xs text-foreground-muted">{label}</p>
-      <p className={mono ? "font-mono text-xs" : undefined}>{value}</p>
+      {/* break-all: a tracking or invoice number is one long unbreakable string and must wrap
+          inside its half of the card rather than widen the page. */}
+      <p className={mono ? "font-mono text-xs break-all" : undefined}>{value}</p>
     </div>
   );
 }

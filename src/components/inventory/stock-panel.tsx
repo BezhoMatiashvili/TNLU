@@ -1,12 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
+import { cn } from "@/lib/utils";
+import { BTN_SECONDARY, INPUT, LABEL } from "@/components/ui/styles";
 
-const INPUT_CLASS =
-  "rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-accent";
-const BUTTON_CLASS =
-  "w-fit rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium hover:bg-border/40 disabled:opacity-60";
+const BUTTON_CLASS = cn(BTN_SECONDARY, "hover:bg-border/40");
 
 /**
  * Both actions go through /api/sales/stock, so every change lands in the StockMovement
@@ -49,55 +48,74 @@ export function StockPanel({ sku, stockQty }: { sku: string; stockQty: number })
     }
   }
 
+  const countUnchanged = counted.trim() === "" || Number(counted) === stockQty;
+  const deltaEmpty = delta.trim() === "" || Number(delta) === 0;
+
+  // Forms, so the phone keyboard's Go/Enter key applies the field just typed in. The guards
+  // mirror the buttons' disabled rules, so no way of submitting can get past them.
+  function setCount(event: FormEvent) {
+    event.preventDefault();
+    if (busy || countUnchanged) return;
+    void post({ setTo: Number(counted), reason: "initial_count" });
+  }
+
+  function applyAdjustment(event: FormEvent) {
+    event.preventDefault();
+    if (busy || deltaEmpty) return;
+    void post({ delta: Number(delta), reason: "adjustment" });
+  }
+
   return (
     <div className="flex flex-col gap-3">
+      {/* Each field wraps together with its own button, never apart from it. */}
       <div className="flex flex-wrap items-end gap-2">
-        <div>
-          <label className="mb-1 block text-xs font-medium text-foreground-muted" htmlFor="stock-counted">
-            Counted on the shelf
-          </label>
-          <input
-            id="stock-counted"
-            type="number"
-            min={0}
-            step={1}
-            className={`${INPUT_CLASS} w-28 text-right tabular-nums`}
-            value={counted}
-            onChange={(e) => setCounted(e.target.value)}
-          />
-        </div>
-        <button
-          className={BUTTON_CLASS}
-          disabled={busy || counted.trim() === "" || Number(counted) === stockQty}
-          onClick={() => post({ setTo: Number(counted), reason: "initial_count" })}
-        >
-          Set count
-        </button>
-        <div className="ml-4">
-          <label className="mb-1 block text-xs font-medium text-foreground-muted" htmlFor="stock-delta">
-            Adjust by (± units)
-          </label>
-          <input
-            id="stock-delta"
-            type="number"
-            step={1}
-            className={`${INPUT_CLASS} w-28 text-right tabular-nums`}
-            value={delta}
-            onChange={(e) => setDelta(e.target.value)}
-            placeholder="-1"
-          />
-        </div>
-        <button
-          className={BUTTON_CLASS}
-          disabled={busy || delta.trim() === "" || Number(delta) === 0}
-          onClick={() => post({ delta: Number(delta), reason: "adjustment" })}
-        >
-          Apply adjustment
-        </button>
+        <form onSubmit={setCount} className="flex items-end gap-2">
+          <div>
+            <label className={LABEL} htmlFor="stock-counted">
+              Counted on the shelf
+            </label>
+            <input
+              id="stock-counted"
+              type="number"
+              inputMode="numeric"
+              enterKeyHint="done"
+              min={0}
+              step={1}
+              className={cn(INPUT, "w-28 text-right tabular-nums")}
+              value={counted}
+              onChange={(e) => setCounted(e.target.value)}
+            />
+          </div>
+          <button type="submit" className={BUTTON_CLASS} disabled={busy || countUnchanged}>
+            Set count
+          </button>
+        </form>
+        <form onSubmit={applyAdjustment} className="flex items-end gap-2 sm:ml-4">
+          <div>
+            <label className={LABEL} htmlFor="stock-delta">
+              Adjust by (± units)
+            </label>
+            {/* No numeric inputMode: the iOS number pad has no minus key, and this takes -1. */}
+            <input
+              id="stock-delta"
+              type="number"
+              enterKeyHint="done"
+              step={1}
+              className={cn(INPUT, "w-28 text-right tabular-nums")}
+              value={delta}
+              onChange={(e) => setDelta(e.target.value)}
+              placeholder="-1"
+            />
+          </div>
+          <button type="submit" className={BUTTON_CLASS} disabled={busy || deltaEmpty}>
+            Apply adjustment
+          </button>
+        </form>
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <input
-          className={`${INPUT_CLASS} w-full max-w-md`}
+          className={cn(INPUT, "max-w-md")}
+          aria-label="Note for the ledger"
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder="Note for the ledger (optional) — e.g. two units damaged in transit"

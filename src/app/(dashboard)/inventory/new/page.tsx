@@ -1,21 +1,21 @@
-import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/ui/page-header";
 import { ProductForm } from "@/components/inventory/product-form";
 
 export default function NewProductPage() {
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <Link href="/inventory" className="text-xs text-accent hover:underline">
-          ← Inventory
-        </Link>
-        <h1 className="text-lg font-semibold">Add product</h1>
-        <p className="text-sm text-foreground-muted">
-          Everything here is what the bot will tell customers, so write the name and
-          description the way you would say them in chat. Stock entered now is recorded as
-          the first count in the ledger.
-        </p>
-      </div>
+      <PageHeader
+        back={{ href: "/inventory", label: "Inventory" }}
+        title="Add product"
+        description={
+          <>
+            Everything here is what the bot will tell customers, so write the name and
+            description the way you would say them in chat. Stock entered now is recorded as
+            the first count in the ledger.
+          </>
+        }
+      />
       <Card>
         <CardHeader>
           <CardTitle>Product details</CardTitle>

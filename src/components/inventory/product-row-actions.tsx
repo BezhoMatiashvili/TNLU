@@ -2,10 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-
-const DETAIL_BUTTON =
-  "w-fit rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium hover:bg-border/40 disabled:opacity-60";
+import { useEffect, useState } from "react";
+import { cn } from "@/lib/utils";
+import { BTN_DANGER, BTN_SECONDARY } from "@/components/ui/styles";
 
 /**
  * Activate / deactivate / delete against POST /api/products/:id. List and detail
@@ -26,6 +25,14 @@ export function ProductRowActions({
   const [busy, setBusy] = useState(false);
   const [armed, setArmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Disarm on a timer as well as on blur: iPhone browsers never focus a tapped button, so blur
+  // never fires there and the button would stay armed for any later stray tap.
+  useEffect(() => {
+    if (!armed) return;
+    const timer = setTimeout(() => setArmed(false), 4000);
+    return () => clearTimeout(timer);
+  }, [armed]);
 
   async function post(payload: Record<string, unknown>): Promise<boolean> {
     setBusy(true);
@@ -89,9 +96,9 @@ export function ProductRowActions({
                 disabled={busy}
                 onClick={remove}
                 onBlur={() => setArmed(false)}
-                className="text-critical hover:underline disabled:opacity-50"
+                className={cn("text-critical hover:underline disabled:opacity-50", armed && "font-semibold")}
               >
-                {armed ? "Click again to delete" : "Delete"}
+                {armed ? "Press again to delete" : "Delete"}
               </button>
             </>
           )}
@@ -101,19 +108,26 @@ export function ProductRowActions({
     );
   }
 
+  // Full-width, thumb-sized buttons stacked on phones; the compact row from sm up.
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <button className={DETAIL_BUTTON} disabled={busy} onClick={toggleActive}>
+      <button
+        type="button"
+        className={cn(BTN_SECONDARY, "w-full hover:bg-border/40 sm:w-auto")}
+        disabled={busy}
+        onClick={toggleActive}
+      >
         {isActive ? "Deactivate — hide from the bot" : "Activate — let the bot offer it"}
       </button>
       {canDelete ? (
         <button
-          className={`${DETAIL_BUTTON} text-critical`}
+          type="button"
+          className={cn(BTN_DANGER, "w-full sm:w-auto", armed && "border-critical bg-critical/10")}
           disabled={busy}
           onClick={remove}
           onBlur={() => setArmed(false)}
         >
-          {armed ? "Click again to delete permanently" : "Delete product"}
+          {armed ? "Press again to delete permanently" : "Delete product"}
         </button>
       ) : (
         <span className="text-xs text-foreground-muted">

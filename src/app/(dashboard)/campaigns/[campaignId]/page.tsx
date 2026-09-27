@@ -1,17 +1,24 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { MobileList, MobileListItem } from "@/components/ui/mobile-list";
+import { PageHeader } from "@/components/ui/page-header";
 import { DateRangePicker } from "@/components/date-range-picker";
 import { SpendChart, type SpendPoint } from "@/components/charts/spend-chart";
 import { daysAgo, lastNDayStrings, parseRangeParam, utcMidnight } from "@/lib/analytics/dateRange";
-import { formatCurrency, formatPercent } from "@/lib/analytics/format";
+import { formatCurrency, formatNumber, formatPercent } from "@/lib/analytics/format";
 import { isCampaignInScope } from "@/lib/analytics/metrics";
 
 const RANGE_OPTIONS = [7, 14, 30, 90];
 const DEFAULT_RANGE_DAYS = 30;
+
+/** Meta's objective enum as words — "OUTCOME_ENGAGEMENT" → "Engagement". Display only. */
+function formatObjective(objective: string): string {
+  const words = objective.replace(/^OUTCOME_/, "").replace(/_/g, " ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 
 export default async function CampaignDetailPage(props: PageProps<"/campaigns/[campaignId]">) {
   const { campaignId } = await props.params;
@@ -55,27 +62,28 @@ export default async function CampaignDetailPage(props: PageProps<"/campaigns/[c
 
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <Link href="/campaigns" className="text-sm text-accent hover:underline">
-          ← All campaigns
-        </Link>
-        <div className="mt-1 flex items-center gap-2">
-          <h1 className="text-lg font-semibold">{campaign.name}</h1>
-          <Badge variant={campaign.status === "ACTIVE" ? "success" : "neutral"}>{campaign.status}</Badge>
-          <Badge variant={inScope ? "accent" : "neutral"}>{inScope ? "In scope" : "Excluded"}</Badge>
-        </div>
-        <p className="text-sm text-foreground-muted">{campaign.adAccount.name}</p>
-      </div>
+      <PageHeader
+        back={{ href: "/campaigns", label: "All campaigns" }}
+        title={campaign.name}
+        badges={
+          <>
+            <Badge variant={campaign.status === "ACTIVE" ? "success" : "neutral"}>{campaign.status}</Badge>
+            <Badge variant={inScope ? "accent" : "neutral"}>{inScope ? "In scope" : "Excluded"}</Badge>
+          </>
+        }
+        description={campaign.adAccount.name}
+      />
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle>Campaign details</CardTitle>
           </CardHeader>
-          <CardContent className="grid grid-cols-2 gap-3 text-sm">
+          {/* wrap-anywhere: in a two-column grid an unbreakable value ran over its neighbour. */}
+          <CardContent className="grid grid-cols-1 gap-3 text-sm [overflow-wrap:anywhere] min-[400px]:grid-cols-2">
             <div>
               <p className="text-xs text-foreground-muted">Objective</p>
-              <p>{campaign.objective ?? "—"}</p>
+              <p>{campaign.objective ? formatObjective(campaign.objective) : "—"}</p>
             </div>
             <div>
               <p className="text-xs text-foreground-muted">Daily budget</p>
@@ -99,7 +107,8 @@ export default async function CampaignDetailPage(props: PageProps<"/campaigns/[c
           </CardContent>
         </Card>
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
+          {/* flex-wrap: the picker is full-width on phones, so it takes its own line under the title. */}
+          <CardHeader className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <CardTitle>Spend (last {rangeDays} days)</CardTitle>
             <DateRangePicker options={RANGE_OPTIONS} value={rangeDays} />
           </CardHeader>
@@ -118,29 +127,57 @@ export default async function CampaignDetailPage(props: PageProps<"/campaigns/[c
             <p className="text-sm text-foreground-muted">No ad sets synced for this campaign yet.</p>
           ) : (
             <div className="flex flex-col gap-5">
-              {campaign.adSets.map((adSet) => (
-                <div key={adSet.id}>
-                  <div className="mb-1 flex items-center gap-2">
-                    <p className="text-sm font-medium">{adSet.name}</p>
-                    <Badge variant={adSet.status === "ACTIVE" ? "success" : "neutral"}>{adSet.status}</Badge>
-                  </div>
-                  <Table>
-                    <Thead>
-                      <Tr>
-                        <Th>Ad</Th>
-                        <Th>Status</Th>
-                        <Th className="text-right">Spend</Th>
-                        <Th className="text-right">Leads</Th>
-                        <Th className="text-right">CTR</Th>
-                      </Tr>
-                    </Thead>
-                    <Tbody>
-                      {adSet.ads.map((ad) => {
-                        const totals = perAd.get(ad.adId) ?? { spend: 0, impressions: 0, clicks: 0, leads: 0 };
-                        const ctr = totals.impressions > 0 ? totals.clicks / totals.impressions : null;
-                        return (
+              {campaign.adSets.map((adSet) => {
+                const ads = adSet.ads.map((ad) => {
+                  const totals = perAd.get(ad.adId) ?? { spend: 0, impressions: 0, clicks: 0, leads: 0 };
+                  const ctr = totals.impressions > 0 ? totals.clicks / totals.impressions : null;
+                  return { ad, totals, ctr };
+                });
+                return (
+                  <div key={adSet.id}>
+                    <div className="mb-1 flex items-start gap-2">
+                      <p className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{adSet.name}</p>
+                      <Badge variant={adSet.status === "ACTIVE" ? "success" : "neutral"}>{adSet.status}</Badge>
+                    </div>
+                    {/* Plain rows, not links: there is no page per ad. */}
+                    <MobileList>
+                      {ads.map(({ ad, totals, ctr }) => (
+                        <MobileListItem
+                          key={ad.id}
+                          title={ad.name}
+                          titleClassName="line-clamp-2 [overflow-wrap:anywhere]"
+                          trailing={<Badge variant={ad.status === "ACTIVE" ? "success" : "neutral"}>{ad.status}</Badge>}
+                        >
+                          <p>
+                            {[
+                              formatCurrency(totals.spend, currency),
+                              `${formatNumber(totals.leads)} ${totals.leads === 1 ? "lead" : "leads"}`,
+                              ctr != null ? `CTR ${formatPercent(ctr)}` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
+                        </MobileListItem>
+                      ))}
+                    </MobileList>
+                    <Table wrapperClassName="hidden md:block">
+                      <Thead>
+                        <Tr>
+                          <Th>Ad</Th>
+                          <Th>Status</Th>
+                          <Th className="text-right">Spend</Th>
+                          <Th className="text-right">Leads</Th>
+                          <Th className="text-right">CTR</Th>
+                        </Tr>
+                      </Thead>
+                      <Tbody>
+                        {ads.map(({ ad, totals, ctr }) => (
                           <Tr key={ad.id}>
-                            <Td>{ad.name}</Td>
+                            <Td>
+                              {/* A 100-char URL name wraps instead of stretching the table; min-w
+                                  stops a squeezed column from breaking it one character per line. */}
+                              <div className="min-w-40 [overflow-wrap:anywhere]">{ad.name}</div>
+                            </Td>
                             <Td>
                               <Badge variant={ad.status === "ACTIVE" ? "success" : "neutral"}>{ad.status}</Badge>
                             </Td>
@@ -148,12 +185,12 @@ export default async function CampaignDetailPage(props: PageProps<"/campaigns/[c
                             <Td numeric mono>{totals.leads}</Td>
                             <Td numeric mono>{ctr != null ? formatPercent(ctr) : "—"}</Td>
                           </Tr>
-                        );
-                      })}
-                    </Tbody>
-                  </Table>
-                </div>
-              ))}
+                        ))}
+                      </Tbody>
+                    </Table>
+                  </div>
+                );
+              })}
             </div>
           )}
         </CardContent>

@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
+import { BTN_SECONDARY } from "@/components/ui/styles";
 
 type SyncJobResult = {
   type: string;
@@ -32,18 +34,21 @@ export function SyncNowButton() {
   return (
     <div className="flex flex-col gap-3">
       <button
+        type="button"
         onClick={handleSync}
         disabled={loading}
-        className="w-fit rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium disabled:opacity-60"
+        className={cn(BTN_SECONDARY, "w-fit")}
       >
         {loading ? "Syncing…" : "Sync now"}
       </button>
       {results && (
         <ul className="flex flex-col gap-1 text-xs">
           {results.map((r) => (
-            <li key={r.type} className="flex items-center gap-2">
+            <li key={r.type} className="flex items-start gap-2">
               <Badge variant={r.status === "success" ? "success" : "critical"}>{r.type}</Badge>
-              <span className="text-foreground-muted">
+              {/* Graph errors can carry long URLs and trace ids: wrap them rather than widen the page.
+                  mt-0.5 centres the first line on the badge. */}
+              <span className="mt-0.5 min-w-0 text-foreground-muted wrap-anywhere">
                 {r.status === "success" ? `${r.recordsSynced} records synced` : r.errorMessage}
               </span>
             </li>

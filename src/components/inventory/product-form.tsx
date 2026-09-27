@@ -2,10 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-
-const INPUT_CLASS =
-  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-accent";
-const LABEL_CLASS = "mb-1 block text-xs font-medium text-foreground-muted";
+import { cn, normalizeDecimalInput } from "@/lib/utils";
+import { BTN_PRIMARY, INPUT, LABEL } from "@/components/ui/styles";
 
 export type ProductFormValues = {
   id?: string;
@@ -154,14 +152,16 @@ export function ProductForm(props: Props) {
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {/* autoComplete off on both names: this is a product, and autofill would offer the admin's own name. */}
         <div>
-          <label className={LABEL_CLASS} htmlFor="product-name">
+          <label className={LABEL} htmlFor="product-name">
             Name (as the bot will call it)
           </label>
           <input
             id="product-name"
-            className={INPUT_CLASS}
+            className={INPUT}
+            autoComplete="off"
             value={values.name}
             onChange={(e) => update("name", e.target.value)}
             required
@@ -170,12 +170,13 @@ export function ProductForm(props: Props) {
           />
         </div>
         <div>
-          <label className={LABEL_CLASS} htmlFor="product-name-ka">
+          <label className={LABEL} htmlFor="product-name-ka">
             Georgian name (optional)
           </label>
           <input
             id="product-name-ka"
-            className={INPUT_CLASS}
+            className={INPUT}
+            autoComplete="off"
             value={values.nameKa}
             onChange={(e) => update("nameKa", e.target.value)}
             maxLength={200}
@@ -183,12 +184,16 @@ export function ProductForm(props: Props) {
           />
         </div>
         <div>
-          <label className={LABEL_CLASS} htmlFor="product-sku">
+          <label className={LABEL} htmlFor="product-sku">
             SKU — short stable handle the bot uses (lowercase, digits, hyphens)
           </label>
+          {/* iOS would capitalise the first letter, which the lowercase-only pattern then rejects. */}
           <input
             id="product-sku"
-            className={`${INPUT_CLASS} font-mono`}
+            className={cn(INPUT, "font-mono")}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             value={values.sku}
             onChange={(e) => {
               setSkuTouched(true);
@@ -201,12 +206,15 @@ export function ProductForm(props: Props) {
           />
         </div>
         <div>
-          <label className={LABEL_CLASS} htmlFor="product-category">
+          <label className={LABEL} htmlFor="product-category">
             Category (optional)
           </label>
           <input
             id="product-category"
-            className={INPUT_CLASS}
+            className={INPUT}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             value={values.category}
             onChange={(e) => update("category", e.target.value)}
             maxLength={80}
@@ -214,39 +222,43 @@ export function ProductForm(props: Props) {
           />
         </div>
         <div>
-          <label className={LABEL_CLASS} htmlFor="product-price">
+          <label className={LABEL} htmlFor="product-price">
             Price in GEL — what the bot quotes
           </label>
           <input
             id="product-price"
-            className={`${INPUT_CLASS} tabular-nums`}
-            type="number"
+            className={cn(INPUT, "tabular-nums")}
+            type="text"
             inputMode="decimal"
-            min={0}
-            step="0.01"
             value={values.salePriceGel}
-            onChange={(e) => update("salePriceGel", e.target.value)}
+            onChange={(e) => update("salePriceGel", normalizeDecimalInput(e.target.value))}
             required
+            pattern="[0-9]+(\.[0-9]{1,2})?"
+            title="An amount like 220 or 219.50"
             placeholder="220"
           />
         </div>
         {props.mode === "create" && (
           <div>
-            <label className={LABEL_CLASS} htmlFor="product-stock">
+            <label className={LABEL} htmlFor="product-stock">
               Units in stock right now
             </label>
-            <div className="flex gap-2">
+            {/* Stacked on phones. From sm the count keeps a fixed width (shrink-0) and the note
+                takes the rest — the class constant's w-full used to beat a plain w-28. */}
+            <div className="flex flex-col gap-2 sm:flex-row">
               <input
                 id="product-stock"
-                className={`${INPUT_CLASS} w-28 tabular-nums`}
+                className={cn(INPUT, "tabular-nums sm:w-28 sm:shrink-0")}
                 type="number"
+                inputMode="numeric"
                 min={0}
                 step={1}
                 value={initialStock}
                 onChange={(e) => setInitialStock(e.target.value)}
               />
               <input
-                className={INPUT_CLASS}
+                className={INPUT}
+                aria-label="Note for the stock ledger"
                 value={stockNote}
                 onChange={(e) => setStockNote(e.target.value)}
                 placeholder="Note for the stock ledger (optional)"
@@ -258,12 +270,12 @@ export function ProductForm(props: Props) {
       </div>
 
       <div>
-        <label className={LABEL_CLASS} htmlFor="product-description">
+        <label className={LABEL} htmlFor="product-description">
           Description — shown to the bot, keep it to what a customer needs to hear
         </label>
         <textarea
           id="product-description"
-          className={`${INPUT_CLASS} min-h-20`}
+          className={cn(INPUT, "min-h-20")}
           value={values.description}
           onChange={(e) => update("description", e.target.value)}
           maxLength={2000}
@@ -272,13 +284,18 @@ export function ProductForm(props: Props) {
       </div>
 
       <div>
-        <label className={LABEL_CLASS} htmlFor="product-aliases">
+        <label className={LABEL} htmlFor="product-aliases">
           Aliases — one per line: how customers actually write it (Georgian, Latin-letter
           Georgian, English). The bot matches messages against these.
         </label>
+        {/* Latin-letter Georgian ("mzis panelian kamera") must be saved as typed; autocorrect
+            would turn it into English words. */}
         <textarea
           id="product-aliases"
-          className={`${INPUT_CLASS} min-h-24`}
+          className={cn(INPUT, "min-h-24")}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           value={values.aliases}
           onChange={(e) => update("aliases", e.target.value)}
           placeholder={"mzis panelian kamera\nმზის კამერა\nsolar camera"}
@@ -287,7 +304,7 @@ export function ProductForm(props: Props) {
 
       {props.mode === "create" && (
         <div>
-          <label className={LABEL_CLASS} htmlFor="product-photos">
+          <label className={LABEL} htmlFor="product-photos">
             Photos (JPEG, PNG or WebP, up to 8) — the bot sends the first one when a
             customer asks to see the product
           </label>
@@ -315,25 +332,23 @@ export function ProductForm(props: Props) {
         </div>
       )}
 
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex min-h-10 items-center gap-2 text-sm sm:min-h-0">
         <input
           type="checkbox"
+          className="size-4 shrink-0"
           checked={values.isActive}
           onChange={(e) => update("isActive", e.target.checked)}
         />
         Active — the bot may offer this product
       </label>
 
-      <div className="flex items-center gap-3">
-        <button
-          type="submit"
-          disabled={saving}
-          className="w-fit rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground disabled:opacity-60"
-        >
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="submit" disabled={saving} className={cn(BTN_PRIMARY, "w-full sm:w-auto")}>
           {saving ? "Saving…" : props.mode === "create" ? "Create product" : "Save changes"}
         </button>
         {status && <span className="text-xs text-foreground-muted">{status}</span>}
-        {error && <span className="text-xs text-critical">{error}</span>}
+        {/* wrap-anywhere: a failed upload names the file, often one long unbroken name. */}
+        {error && <span className="text-xs text-critical wrap-anywhere">{error}</span>}
       </div>
     </form>
   );

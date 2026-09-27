@@ -23,6 +23,11 @@ const PATHS = {
   box: "M21 8 12 3 3 8v8l9 5 9-5V8ZM3 8l9 5 9-5M12 13v8",
   menu: "M4 6h16M4 12h16M4 18h16",
   close: "M6 6l12 12M18 6 6 18",
+  more: "M3.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0ZM10.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0ZM17.5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0Z",
+  chevronRight: "M9 6l6 6-6 6",
+  chevronLeft: "M15 6l-6 6 6 6",
+  plus: "M12 5v14M5 12h14",
+  logOut: "M9 20H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3M16 17l5-5-5-5M21 12H9",
 } as const;
 
 export type IconName = keyof typeof PATHS;

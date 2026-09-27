@@ -1,10 +1,11 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { PageHeader } from "@/components/ui/page-header";
 import { cn } from "@/lib/utils";
 import { ConversationBotToggle } from "@/components/conversation-bot-toggle";
+import { ScrollToButton } from "@/components/scroll-to-button";
 
 const SENDER_LABEL: Record<string, string> = {
   customer: "Customer",
@@ -25,27 +26,36 @@ export default async function ConversationDetailPage(props: PageProps<"/conversa
 
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <Link href="/conversations" className="text-sm text-accent hover:underline">
-          ← All conversations
-        </Link>
-        <div className="mt-1 flex items-center gap-2">
-          <h1 className="text-lg font-semibold">{conversation.participantName ?? "Unknown participant"}</h1>
-          {conversation.unreadCount > 0 && (
+      <PageHeader
+        back={{ href: "/conversations", label: "All conversations" }}
+        title={conversation.participantName ?? "Unknown participant"}
+        badges={
+          conversation.unreadCount > 0 ? (
             <Badge variant="accent">{conversation.unreadCount} unread</Badge>
-          )}
-        </div>
-        <p className="text-sm text-foreground-muted">
-          {conversation.platform} · last updated {conversation.updatedTime.toLocaleString()}
-        </p>
-        <div className="mt-2">
-          <ConversationBotToggle conversationId={conversation.conversationId} initialEnabled={conversation.botEnabled} />
-        </div>
-      </div>
+          ) : undefined
+        }
+        description={
+          <>
+            {conversation.platform} · last updated {conversation.updatedTime.toLocaleString()}
+          </>
+        }
+      />
+
+      <ConversationBotToggle conversationId={conversation.conversationId} initialEnabled={conversation.botEnabled} />
 
       <Card>
-        <CardHeader>
+        <CardHeader className="flex items-center justify-between gap-3">
           <CardTitle>Message thread ({messages.length})</CardTitle>
+          {messages.length > 0 && (
+            // A long thread runs to tens of thousands of pixels, and the newest message is at the bottom.
+            <ScrollToButton
+              targetId="latest"
+              block="end"
+              className="-my-2 inline-flex min-h-10 shrink-0 items-center text-sm text-accent hover:underline sm:my-0 sm:min-h-0"
+            >
+              Jump to latest ↓
+            </ScrollToButton>
+          )}
         </CardHeader>
         <CardContent>
           {messages.length === 0 ? (
@@ -59,9 +69,12 @@ export default async function ConversationDetailPage(props: PageProps<"/conversa
                     key={m.id}
                     className={cn("flex flex-col gap-0.5", fromCustomer ? "items-start" : "items-end")}
                   >
+                    {/* 85% on phones so the side a bubble hugs still says who's speaking; pre-wrap keeps a
+                        message's line breaks (the bot's bullets); a pasted URL wraps rather than widening
+                        the page. */}
                     <div
                       className={cn(
-                        "max-w-lg rounded-lg px-3 py-2 text-sm",
+                        "max-w-[85%] whitespace-pre-wrap rounded-lg px-3 py-2 text-sm wrap-anywhere sm:max-w-lg",
                         fromCustomer ? "bg-border/40 text-foreground" : "bg-accent/10 text-foreground",
                       )}
                     >
@@ -75,6 +88,7 @@ export default async function ConversationDetailPage(props: PageProps<"/conversa
               })}
             </ul>
           )}
+          {messages.length > 0 && <div id="latest" />}
         </CardContent>
       </Card>
     </div>

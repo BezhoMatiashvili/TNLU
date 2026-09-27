@@ -17,15 +17,17 @@ export function FunnelChart({ stages }: { stages: FunnelStage[] }) {
         const prev = i > 0 ? stages[i - 1] : null;
         const conversionFromPrev = prev && prev.value > 0 ? stage.value / prev.value : null;
         return (
-          <div key={stage.label} className="flex items-center gap-3">
-            <span className="w-24 shrink-0 text-xs text-foreground-muted">{stage.label}</span>
-            <div className="h-6 flex-1 rounded bg-border/40">
+          // Phones: label and numbers share a line above a full-width bar — squeezed between them
+          // the bar was ~50px wide and small stages became 2px stubs. From sm, one row as before.
+          <div key={stage.label} className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:flex-nowrap">
+            <span className="min-w-0 flex-1 text-xs text-foreground-muted sm:w-24 sm:flex-none">{stage.label}</span>
+            <div className="order-last h-6 basis-full rounded bg-border/40 sm:order-none sm:flex-1">
               <div
                 className="h-6 rounded"
                 style={{ width: `${widthPct}%`, backgroundColor: "var(--chart-1)", opacity: 1 - i * 0.25 }}
               />
             </div>
-            <span className="w-16 shrink-0 text-right text-xs font-medium tabular-nums">
+            <span className="shrink-0 text-right text-xs font-medium tabular-nums sm:w-16">
               {formatNumber(stage.value)}
             </span>
             <span className="w-12 shrink-0 text-right text-xs text-foreground-muted tabular-nums">

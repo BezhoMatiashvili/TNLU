@@ -4,6 +4,8 @@ import { StatTile } from "@/components/ui/stat-tile";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { MobileList, MobileListItem } from "@/components/ui/mobile-list";
+import { PageHeader } from "@/components/ui/page-header";
 import { SpendChart, type SpendPoint } from "@/components/charts/spend-chart";
 import { LeadsCplChart, type LeadsCplPoint } from "@/components/charts/leads-cpl-chart";
 import {
@@ -31,6 +33,20 @@ const RANGE_OPTIONS = [7, 14, 30, 90];
 const DEFAULT_RANGE_DAYS = 30;
 const LEADERBOARD_SIZE = 5;
 const RESPONSE_TIME_SAMPLE_SIZE = 150;
+
+/** "$120 · 4 leads · $30/lead" — a leaderboard row's numbers on one phone line. */
+function metricsLine(
+  metrics: { spend: number; leads: number; costPerLead: number | null },
+  currency: string,
+): string {
+  return [
+    formatCurrency(metrics.spend, currency),
+    `${formatNumber(metrics.leads)} ${metrics.leads === 1 ? "lead" : "leads"}`,
+    metrics.costPerLead != null ? `${formatCurrency(metrics.costPerLead, currency)}/lead` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 function countByDay(timestamps: Date[]): Map<string, number> {
   const counts = new Map<string, number>();
@@ -183,14 +199,12 @@ export default async function OverviewPage(props: PageProps<"/">) {
   const medianResponseMinutes = median(responseTimes);
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-semibold">Overview</h1>
-          <p className="text-sm text-foreground-muted">How the business is doing, at a glance.</p>
-        </div>
-        <DateRangePicker options={RANGE_OPTIONS} value={rangeDays} />
-      </div>
+    <div className="flex flex-col gap-4 md:gap-6">
+      <PageHeader
+        title="Overview"
+        description="How the business is doing, at a glance."
+        toolbar={<DateRangePicker options={RANGE_OPTIONS} value={rangeDays} />}
+      />
 
       <FreshnessBanner />
 
@@ -200,9 +214,9 @@ export default async function OverviewPage(props: PageProps<"/">) {
             <p className="text-sm font-medium">No data has been synced yet</p>
             <p className="text-sm text-foreground-muted">
               Complete the Meta API setup steps in{" "}
-              <a href="/settings" className="text-accent underline">
+              <Link href="/settings" className="text-accent underline">
                 Settings
-              </a>
+              </Link>
               , then run a sync. Every panel below will show real numbers once that
               connects — nothing here is faked in the meantime.
             </p>
@@ -247,7 +261,7 @@ export default async function OverviewPage(props: PageProps<"/">) {
         />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle>Ad spend (last {rangeDays} days)</CardTitle>
@@ -297,46 +311,69 @@ export default async function OverviewPage(props: PageProps<"/">) {
                 : "No ad spend recorded for in-scope campaigns in this window."}
             </p>
           ) : (
-            <Table>
-              <Thead>
-                <Tr>
-                  <Th>Campaign</Th>
-                  <Th>Status</Th>
-                  <Th className="text-right">Spend</Th>
-                  <Th className="text-right">Leads</Th>
-                  <Th className="text-right">Cost / lead</Th>
-                </Tr>
-              </Thead>
-              <Tbody>
+            <>
+              <MobileList>
                 {leaderboard.map(({ campaign: c, metrics }) => (
-                  <Tr key={c.id}>
-                    <Td>
-                      <Link href={`/campaigns/${c.campaignId}`} className="font-medium text-accent hover:underline">
-                        {c.name}
-                      </Link>
-                    </Td>
-                    <Td>
-                      <Badge variant={c.status === "ACTIVE" ? "success" : "neutral"}>{c.status}</Badge>
-                    </Td>
-                    <Td numeric mono>{formatCurrency(metrics.spend, c.adAccount.currency)}</Td>
-                    <Td numeric mono>{metrics.leads}</Td>
-                    <Td numeric mono>
-                      {metrics.costPerLead != null ? formatCurrency(metrics.costPerLead, c.adAccount.currency) : "—"}
-                    </Td>
-                  </Tr>
+                  <MobileListItem
+                    key={c.id}
+                    href={`/campaigns/${c.campaignId}`}
+                    title={c.name}
+                    titleClassName="line-clamp-2 [overflow-wrap:anywhere]"
+                    trailing={<Badge variant={c.status === "ACTIVE" ? "success" : "neutral"}>{c.status}</Badge>}
+                  >
+                    <p>{metricsLine(metrics, c.adAccount.currency)}</p>
+                  </MobileListItem>
                 ))}
-              </Tbody>
-            </Table>
+              </MobileList>
+              <Table wrapperClassName="hidden md:block">
+                <Thead>
+                  <Tr>
+                    <Th>Campaign</Th>
+                    <Th>Status</Th>
+                    <Th className="text-right">Spend</Th>
+                    <Th className="text-right">Leads</Th>
+                    <Th className="text-right">Cost / lead</Th>
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {leaderboard.map(({ campaign: c, metrics }) => (
+                    <Tr key={c.id}>
+                      <Td>
+                        {/* A 100-char URL name wraps instead of stretching the table; min-w stops
+                            a squeezed column from breaking it one character per line. */}
+                        <div className="min-w-40 [overflow-wrap:anywhere]">
+                          <Link href={`/campaigns/${c.campaignId}`} className="font-medium text-accent hover:underline">
+                            {c.name}
+                          </Link>
+                        </div>
+                      </Td>
+                      <Td>
+                        <Badge variant={c.status === "ACTIVE" ? "success" : "neutral"}>{c.status}</Badge>
+                      </Td>
+                      <Td numeric mono>{formatCurrency(metrics.spend, c.adAccount.currency)}</Td>
+                      <Td numeric mono>{metrics.leads}</Td>
+                      <Td numeric mono>
+                        {metrics.costPerLead != null ? formatCurrency(metrics.costPerLead, c.adAccount.currency) : "—"}
+                      </Td>
+                    </Tr>
+                  ))}
+                </Tbody>
+              </Table>
+            </>
           )}
           <p className="mt-3 text-xs text-foreground-muted">
-            <Link href="/campaigns" className="text-accent hover:underline">
+            {/* -my-3 + min-h-10: a thumb-sized target on phones without adding visual height. */}
+            <Link
+              href="/campaigns"
+              className="-my-3 inline-flex min-h-10 items-center text-accent hover:underline sm:my-0 sm:min-h-0"
+            >
               See all campaigns →
             </Link>
           </p>
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle>Conversation activity (last {rangeDays} days)</CardTitle>

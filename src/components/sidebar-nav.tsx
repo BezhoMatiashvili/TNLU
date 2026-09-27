@@ -17,19 +17,25 @@ const LINKS: { href: string; label: string; icon: IconName }[] = [
   { href: "/settings", label: "Settings", icon: "settings" },
 ];
 
+/** Shared with the phone tab bar in DashboardShell, so both highlight the same section. */
+export function isNavLinkActive(pathname: string, href: string) {
+  return href === "/" ? pathname === "/" : pathname.startsWith(href);
+}
+
 export function SidebarNav() {
   const pathname = usePathname();
 
   return (
     <nav className="flex flex-col gap-1">
       {LINKS.map((link) => {
-        const active = link.href === "/" ? pathname === "/" : pathname.startsWith(link.href);
+        const active = isNavLinkActive(pathname, link.href);
         return (
           <Link
             key={link.href}
             href={link.href}
+            aria-current={active ? "page" : undefined}
             className={cn(
-              "flex items-center gap-2 rounded-md border-l-2 px-3 py-2 text-sm font-medium",
+              "flex items-center gap-2 rounded-md border-l-2 px-3 py-2.5 text-sm font-medium lg:py-2",
               active
                 ? "border-accent bg-accent/10 text-accent"
                 : "border-transparent text-foreground-muted hover:bg-border/40 hover:text-foreground",

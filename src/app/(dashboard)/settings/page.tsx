@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { PageHeader } from "@/components/ui/page-header";
 import { CampaignScopeForm } from "@/components/campaign-scope-form";
 import { ConnectionTest } from "@/components/connection-test";
 import { SyncNowButton } from "@/components/sync-now-button";
@@ -15,12 +16,7 @@ export default async function SettingsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <h1 className="text-lg font-semibold">Settings</h1>
-        <p className="text-sm text-foreground-muted">
-          Sync status, campaign scope, and connection health.
-        </p>
-      </div>
+      <PageHeader title="Settings" description="Sync status, campaign scope, and connection health." />
 
       <Card>
         <CardHeader>
@@ -38,7 +34,12 @@ export default async function SettingsPage() {
               {statuses.map((s, i) => {
                 const type = ["page", "ads", "leads", "conversations", "comments"][i];
                 return (
-                  <li key={type} className="flex items-center justify-between py-2">
+                  // Below sm the timestamp takes its own line: name, badge and time don't fit one
+                  // row on a 360px phone, and with justify-between alone they ran into each other.
+                  <li
+                    key={type}
+                    className="grid grid-cols-[1fr_auto] items-center gap-x-3 py-2 sm:flex sm:justify-between"
+                  >
                     <span className="capitalize">{type}</span>
                     {s ? (
                       <>
@@ -53,7 +54,7 @@ export default async function SettingsPage() {
                         >
                           {s.status}
                         </Badge>
-                        <span className="text-xs text-foreground-muted">
+                        <span className="col-span-2 text-xs text-foreground-muted">
                           {s.startedAt.toLocaleString()}
                         </span>
                       </>
@@ -67,13 +68,20 @@ export default async function SettingsPage() {
           )}
           {recentRuns.length > 0 && (
             <details className="text-xs text-foreground-muted">
-              <summary className="cursor-pointer select-none">Recent sync history</summary>
-              <ul className="mt-2 flex flex-col gap-1">
+              {/* py-3 cancelled by -my-3: a 40px target on phones at the same visual height. Never
+                  flex — that drops the disclosure triangle in Chrome and Firefox. */}
+              <summary className="-my-3 cursor-pointer select-none py-3 sm:my-0 sm:py-0">
+                Recent sync history
+              </summary>
+              <ul className="mt-2 flex flex-col gap-2 sm:gap-1">
                 {recentRuns.map((run) => (
-                  <li key={run.id} className="flex items-center justify-between">
+                  <li
+                    key={run.id}
+                    className="grid grid-cols-[1fr_auto] gap-x-3 sm:flex sm:items-center sm:justify-between"
+                  >
                     <span>{run.syncType}</span>
                     <span>{run.status}</span>
-                    <span>{run.startedAt.toLocaleString()}</span>
+                    <span className="col-span-2">{run.startedAt.toLocaleString()}</span>
                   </li>
                 ))}
               </ul>

@@ -25,9 +25,11 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           <Suspense fallback={null}>
             <SyncStatusBadge />
           </Suspense>
-          <LogoutButton />
+          {/* On phones Sign out lives in the drawer footer instead, leaving the header to the brand. */}
+          <LogoutButton className="hidden lg:inline-flex" />
         </>
       }
+      drawerFooter={<LogoutButton className="w-full" />}
     >
       {children}
     </DashboardShell>

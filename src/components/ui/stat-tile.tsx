@@ -7,11 +7,13 @@ type StatTileProps = {
   delta?: { value: string; direction: "up" | "down" | "flat" } | null;
   caption?: string;
   emptyState?: string;
+  /** Grid placement, e.g. letting an odd last tile span a two-column phone row. */
+  className?: string;
 };
 
-export function StatTile({ label, value, delta, caption, emptyState }: StatTileProps) {
+export function StatTile({ label, value, delta, caption, emptyState, className }: StatTileProps) {
   return (
-    <Card>
+    <Card className={className}>
       <CardHeader>
         <CardTitle>{label}</CardTitle>
       </CardHeader>
@@ -19,12 +21,12 @@ export function StatTile({ label, value, delta, caption, emptyState }: StatTileP
         {emptyState ? (
           <p className="text-sm text-foreground-muted">{emptyState}</p>
         ) : (
-          <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-semibold tabular-nums">{value}</span>
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-xl font-semibold tabular-nums sm:text-2xl">{value}</span>
             {delta && (
               <span
                 className={cn(
-                  "text-xs font-medium tabular-nums",
+                  "text-xs font-medium whitespace-nowrap tabular-nums",
                   delta.direction === "up" && "text-success",
                   delta.direction === "down" && "text-critical",
                   delta.direction === "flat" && "text-foreground-muted",

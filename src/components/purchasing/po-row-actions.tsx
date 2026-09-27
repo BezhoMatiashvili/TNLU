@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { cn } from "@/lib/utils";
 import { EDITABLE_STATUSES, RECEIVABLE_STATUSES, type PoStatus } from "@/lib/purchasing/status";
 
 /**
@@ -27,6 +28,14 @@ export function PoRowActions({
   const editable = EDITABLE_STATUSES.has(status);
   const receivable = RECEIVABLE_STATUSES.has(status);
   const deletable = status === "draft";
+
+  // Disarm on a timer as well as on blur: iPad and iPhone browsers never focus a tapped button, so
+  // blur never fires there and Receive would stay armed for any later stray tap — which moves stock.
+  useEffect(() => {
+    if (!armed) return;
+    const timer = setTimeout(() => setArmed(null), 4000);
+    return () => clearTimeout(timer);
+  }, [armed]);
 
   async function post(body: Record<string, unknown>): Promise<boolean> {
     setBusy(true);
@@ -95,10 +104,13 @@ export function PoRowActions({
               disabled={busy || lineCount === 0}
               onClick={receive}
               onBlur={() => armed === "receive" && setArmed(null)}
-              className="text-foreground-muted hover:text-foreground disabled:opacity-40"
+              className={cn(
+                "text-foreground-muted hover:text-foreground disabled:opacity-40",
+                armed === "receive" && "font-semibold text-critical hover:text-critical",
+              )}
               title={lineCount === 0 ? "Add at least one line first" : undefined}
             >
-              {armed === "receive" ? "Click again to receive" : "Receive"}
+              {armed === "receive" ? "Press again to receive" : "Receive"}
             </button>
           </>
         )}
@@ -110,13 +122,20 @@ export function PoRowActions({
               disabled={busy}
               onClick={removeDraft}
               onBlur={() => armed === "delete" && setArmed(null)}
-              className="text-critical hover:underline disabled:opacity-50"
+              className={cn(
+                "text-critical hover:underline disabled:opacity-50",
+                armed === "delete" && "font-semibold",
+              )}
             >
-              {armed === "delete" ? "Click again to delete" : "Delete draft"}
+              {armed === "delete" ? "Press again to delete" : "Delete draft"}
             </button>
           </>
         )}
       </div>
+      {/* The title above is hover-only; say why Receive is disabled where a touch screen shows it. */}
+      {receivable && lineCount === 0 && (
+        <span className="text-xs text-foreground-muted">Add a line before receiving</span>
+      )}
       {error && <span className="text-xs text-critical">{error}</span>}
     </div>
   );

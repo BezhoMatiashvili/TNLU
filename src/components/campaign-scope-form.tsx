@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { BTN_PRIMARY, INPUT, LABEL } from "@/components/ui/styles";
 
 export function CampaignScopeForm() {
+  const formId = useId();
   const [keywordsText, setKeywordsText] = useState("");
   const [prefix, setPrefix] = useState("");
   const [status, setStatus] = useState<string | null>(null);
@@ -40,31 +42,35 @@ export function CampaignScopeForm() {
   return (
     <div className="flex flex-col gap-3">
       <div>
-        <label className="mb-1 block text-xs font-medium text-foreground-muted">
+        <label htmlFor={`${formId}-keywords`} className={LABEL}>
           Name keywords (comma-separated) — a campaign in the shared ad account is auto-matched
           as TNLU if its name contains any of these, case-insensitive
         </label>
+        {/* Autocorrect off on both: phone keyboards "fix" brand tokens like TNLU as they're typed. */}
         <input
-          className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-accent"
+          id={`${formId}-keywords`}
+          className={INPUT}
+          autoCorrect="off"
+          spellCheck={false}
           value={keywordsText}
           onChange={(e) => setKeywordsText(e.target.value)}
         />
       </div>
       <div>
-        <label className="mb-1 block text-xs font-medium text-foreground-muted">
+        <label htmlFor={`${formId}-prefix`} className={LABEL}>
           Required prefix for new campaigns created in the shared account
         </label>
         <input
-          className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-accent"
+          id={`${formId}-prefix`}
+          className={INPUT}
+          autoCorrect="off"
+          spellCheck={false}
           value={prefix}
           onChange={(e) => setPrefix(e.target.value)}
         />
       </div>
       <div className="flex items-center gap-3">
-        <button
-          onClick={handleSave}
-          className="w-fit rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground"
-        >
+        <button type="button" onClick={handleSave} className={BTN_PRIMARY}>
           Save
         </button>
         {status && <span className="text-xs text-foreground-muted">{status}</span>}

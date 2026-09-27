@@ -3,6 +3,8 @@ import { prisma } from "@/lib/db";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { MobileList, MobileListItem, MobileListMeta } from "@/components/ui/mobile-list";
+import { PageHeader } from "@/components/ui/page-header";
 import { DateRangePicker } from "@/components/date-range-picker";
 import { daysAgo, parseRangeOrAllParam } from "@/lib/analytics/dateRange";
 import { firstResponseMinutes } from "@/lib/analytics/metrics";
@@ -74,6 +76,12 @@ export default async function ConversationsPage(props: PageProps<"/conversations
     .filter((v): v is number => v != null);
   const medianResponseMinutes = median(responseTimes);
 
+  // Computed once per row and shared by the phone list and the desktop table.
+  const rows = conversations.map((conv) => ({
+    conv,
+    responseMinutes: firstResponseMinutes(messagesByConversation.get(conv.conversationId) ?? []),
+  }));
+
   const rangeLabel = range === "all" ? "all time" : `the last ${range} days`;
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
   const baseParams = new URLSearchParams({ range: String(range) });
@@ -82,22 +90,24 @@ export default async function ConversationsPage(props: PageProps<"/conversations
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-semibold">Conversations</h1>
-          <p className="text-sm text-foreground-muted">
+      <PageHeader
+        title="Conversations"
+        description={
+          <>
             Mirrors Messenger conversations for the TNLU Security page. This view is read-only —
             reply from Meta Business Suite for now; automated replies come later.
-          </p>
-        </div>
-        <DateRangePicker options={RANGE_OPTIONS} value={range} allowAll />
-      </div>
+          </>
+        }
+        toolbar={<DateRangePicker options={RANGE_OPTIONS} value={range} allowAll />}
+      />
 
       {medianResponseMinutes != null && (
         <Card>
-          <CardContent className="flex items-baseline gap-2 pt-5">
-            <span className="text-sm text-foreground-muted">Median first response time</span>
-            <span className="text-lg font-semibold tabular-nums">
+          {/* Stacked on phones: squeezed into one row, the label broke over four lines and the
+              value split mid-number. From sm the label keeps its line and the caption wraps. */}
+          <CardContent className="flex flex-col gap-1 pt-5 sm:flex-row sm:items-baseline sm:gap-2">
+            <span className="text-sm text-foreground-muted sm:shrink-0">Median first response time</span>
+            <span className="whitespace-nowrap text-lg font-semibold tabular-nums">
               {formatDuration(medianResponseMinutes)}
             </span>
             <span className="text-xs text-foreground-muted">
@@ -120,7 +130,38 @@ export default async function ConversationsPage(props: PageProps<"/conversations
             </p>
           ) : (
             <>
-              <Table>
+              <MobileList>
+                {rows.map(({ conv, responseMinutes }) => {
+                  // Inbox-style: an unread thread's name, preview and time stand out.
+                  const unread = conv.unreadCount > 0;
+                  return (
+                    <MobileListItem
+                      key={conv.id}
+                      href={`/conversations/${conv.conversationId}`}
+                      title={conv.participantName ?? "Unknown participant"}
+                      titleClassName={unread ? "truncate font-semibold" : undefined}
+                      trailing={
+                        <span className={cn("text-xs", unread ? "font-medium text-accent" : "text-foreground-muted")}>
+                          {conv.updatedTime.toLocaleDateString()}
+                        </span>
+                      }
+                    >
+                      <p className={cn("truncate", unread && "text-foreground")}>
+                        {conv.snippet ?? "No preview available"}
+                      </p>
+                      <MobileListMeta>
+                        {unread && <Badge variant="accent">{conv.unreadCount} unread</Badge>}
+                        <span>
+                          {responseMinutes != null
+                            ? `First response ${formatDuration(responseMinutes)}`
+                            : "No reply yet"}
+                        </span>
+                      </MobileListMeta>
+                    </MobileListItem>
+                  );
+                })}
+              </MobileList>
+              <Table wrapperClassName="hidden md:block">
                 <Thead>
                   <Tr>
                     <Th>Participant</Th>
@@ -130,10 +171,8 @@ export default async function ConversationsPage(props: PageProps<"/conversations
                   </Tr>
                 </Thead>
                 <Tbody>
-                  {conversations.map((conv) => {
-                    const responseMinutes = firstResponseMinutes(
-                      messagesByConversation.get(conv.conversationId) ?? [],
-                    );
+                  {rows.map((row) => {
+                    const { conv, responseMinutes } = row;
                     return (
                       <Tr key={conv.id}>
                         <Td>
@@ -165,19 +204,20 @@ export default async function ConversationsPage(props: PageProps<"/conversations
                   })}
                 </Tbody>
               </Table>
-              <div className="mt-3 flex items-center justify-between text-xs text-foreground-muted">
+              {/* On phones the count sits above a full-width Prev · Page · Next row of thumb-sized links. */}
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-foreground-muted">
                 <span>
                   Showing {formatNumber(rangeStart)}–{formatNumber(rangeEnd)} of {formatNumber(totalCount)}
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end">
                   <Link
                     href={buildHref(baseParams, { page: String(Math.max(1, page - 1)) })}
                     aria-disabled={page <= 1}
                     className={cn(
-                      "rounded px-2 py-1 font-medium",
+                      "inline-flex min-h-10 items-center rounded px-2 py-1 font-medium sm:min-h-0",
                       page <= 1
                         ? "pointer-events-none opacity-40"
-                        : "text-accent hover:bg-border/40 hover:text-foreground",
+                        : "text-accent hover:bg-border/40 hover:text-foreground active:bg-border/40",
                     )}
                   >
                     ← Prev
@@ -189,10 +229,10 @@ export default async function ConversationsPage(props: PageProps<"/conversations
                     href={buildHref(baseParams, { page: String(Math.min(totalPages, page + 1)) })}
                     aria-disabled={page >= totalPages}
                     className={cn(
-                      "rounded px-2 py-1 font-medium",
+                      "inline-flex min-h-10 items-center rounded px-2 py-1 font-medium sm:min-h-0",
                       page >= totalPages
                         ? "pointer-events-none opacity-40"
-                        : "text-accent hover:bg-border/40 hover:text-foreground",
+                        : "text-accent hover:bg-border/40 hover:text-foreground active:bg-border/40",
                     )}
                   >
                     Next →

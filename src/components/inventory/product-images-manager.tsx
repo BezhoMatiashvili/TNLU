@@ -2,13 +2,12 @@
 
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
+import { BTN_SECONDARY, BTN_XS } from "@/components/ui/styles";
 
 export type ProductImageItem = { id: string; width: number; height: number; sizeBytes: number; sortOrder: number };
-
-const BUTTON_CLASS =
-  "rounded border border-border bg-background px-2 py-1 text-xs font-medium hover:bg-border/40 disabled:opacity-40";
 
 /**
  * Gallery for one product. The first image is the one the bot sends by default, so
@@ -25,10 +24,21 @@ export function ProductImagesManager({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
+  // The photo whose Delete has been pressed once; a second press deletes it.
+  const [armedId, setArmedId] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Disarm on a timer as well as on blur: iPhone browsers never focus a tapped button, so blur
+  // never fires there and the button would stay armed for any later stray tap.
+  useEffect(() => {
+    if (!armedId) return;
+    const timer = setTimeout(() => setArmedId(null), 4000);
+    return () => clearTimeout(timer);
+  }, [armedId]);
+
   async function act(imageId: string, action: "delete" | "move_up" | "move_down" | "make_primary") {
+    setArmedId(null);
     setBusy(imageId);
     setError(null);
     setStatus(null);
@@ -51,9 +61,18 @@ export function ProductImagesManager({
     }
   }
 
+  function remove(imageId: string) {
+    if (armedId !== imageId) {
+      setArmedId(imageId);
+      return;
+    }
+    void act(imageId, "delete");
+  }
+
   async function upload(fileList: FileList | null) {
     const files = Array.from(fileList ?? []);
     if (files.length === 0) return;
+    setArmedId(null);
     setBusy("upload");
     setError(null);
     const failures: string[] = [];
@@ -77,6 +96,8 @@ export function ProductImagesManager({
     router.refresh();
   }
 
+  const uploadDisabled = busy !== null || images.length >= maxImages;
+
   return (
     <div className="flex flex-col gap-3">
       {images.length === 0 ? (
@@ -84,9 +105,9 @@ export function ProductImagesManager({
           No photos yet. Without a photo the bot can describe this product but cannot show it.
         </p>
       ) : (
-        <ul className="flex flex-wrap gap-3">
+        <ul className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap">
           {images.map((image, index) => (
-            <li key={image.id} className="flex w-40 flex-col gap-1.5">
+            <li key={image.id} className="flex w-full min-w-0 flex-col gap-1.5 sm:w-40">
               <div className="relative overflow-hidden rounded-md border border-border bg-background">
                 <Image
                   src={`/api/product-images/${image.id}?v=thumb`}
@@ -105,9 +126,12 @@ export function ProductImagesManager({
               <p className="text-xs text-foreground-muted tabular-nums">
                 {image.width}×{image.height} · {Math.max(1, Math.round(image.sizeBytes / 1024))} KB
               </p>
-              <div className="flex flex-wrap gap-1">
+              {/* On phones a fixed grid: the arrows share a row, then Make primary and Delete get
+                  a full row each, so Delete never sits beside Make primary. */}
+              <div className="grid grid-cols-2 gap-1 sm:flex sm:flex-wrap">
                 <button
-                  className={BUTTON_CLASS}
+                  type="button"
+                  className={BTN_XS}
                   disabled={index === 0 || busy !== null}
                   onClick={() => act(image.id, "move_up")}
                   aria-label="Move earlier"
@@ -115,7 +139,8 @@ export function ProductImagesManager({
                   ←
                 </button>
                 <button
-                  className={BUTTON_CLASS}
+                  type="button"
+                  className={BTN_XS}
                   disabled={index === images.length - 1 || busy !== null}
                   onClick={() => act(image.id, "move_down")}
                   aria-label="Move later"
@@ -123,18 +148,25 @@ export function ProductImagesManager({
                   →
                 </button>
                 <button
-                  className={BUTTON_CLASS}
+                  type="button"
+                  className={cn(BTN_XS, "col-span-2")}
                   disabled={index === 0 || busy !== null}
                   onClick={() => act(image.id, "make_primary")}
                 >
                   Make primary
                 </button>
                 <button
-                  className={`${BUTTON_CLASS} text-critical`}
+                  type="button"
+                  className={cn(
+                    BTN_XS,
+                    "col-span-2 text-critical",
+                    armedId === image.id && "border-critical bg-critical/10 hover:bg-critical/10",
+                  )}
                   disabled={busy !== null}
-                  onClick={() => act(image.id, "delete")}
+                  onClick={() => remove(image.id)}
+                  onBlur={() => setArmedId(null)}
                 >
-                  Delete
+                  {armedId === image.id ? "Press again to delete" : "Delete"}
                 </button>
               </div>
             </li>
@@ -144,7 +176,14 @@ export function ProductImagesManager({
 
       <div className="flex flex-wrap items-center gap-3">
         <label className="text-sm">
-          <span className="mr-2 rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium">
+          {/* The real input is visually hidden, so its disabled state has to show on this stand-in. */}
+          <span
+            className={cn(
+              BTN_SECONDARY,
+              "mr-2",
+              uploadDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+            )}
+          >
             {busy === "upload" ? "Uploading…" : "Add photos"}
           </span>
           <input
@@ -152,7 +191,7 @@ export function ProductImagesManager({
             accept="image/jpeg,image/png,image/webp"
             multiple
             className="sr-only"
-            disabled={busy !== null || images.length >= maxImages}
+            disabled={uploadDisabled}
             onChange={(e) => {
               void upload(e.target.files);
               e.target.value = "";
@@ -163,7 +202,8 @@ export function ProductImagesManager({
           {images.length} of {maxImages} · JPEG, PNG or WebP · resized to 1600px on upload
         </span>
         {status && <span className="text-xs text-foreground-muted">{status}</span>}
-        {error && <span className="text-xs text-critical">{error}</span>}
+        {/* wrap-anywhere: failures name the file, often one long unbroken name. */}
+        {error && <span className="text-xs text-critical wrap-anywhere">{error}</span>}
       </div>
     </div>
   );

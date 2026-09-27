@@ -5,8 +5,8 @@ export default function ProductDetailLoading() {
   return (
     <div className="flex flex-col gap-4">
       <Skeleton className="h-4 w-20" />
-      <Skeleton className="h-6 w-72" />
-      <div className="grid gap-4 lg:grid-cols-2">
+      <Skeleton className="h-6 w-full max-w-72" />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <Skeleton className="h-4 w-24" />
