@@ -4,6 +4,9 @@ import { z } from "zod";
 import * as reads from "./reads.js";
 import * as writes from "./writes.js";
 import * as delivery from "./delivery.js";
+import * as competitors from "./competitors.js";
+import { TOOL_ARGS, type ToolName } from "../../src/lib/competitors/advisor/toolSchemas";
+import { TOOL_DEFINITIONS } from "../../src/lib/competitors/advisor/tools";
 
 const server = new McpServer(
   { name: "tnlu-ads-mcp", version: "0.1.0" },
@@ -864,6 +867,71 @@ server.registerTool(
   async ({ orderId, status }) => {
     try {
       return textResult(await writes.setOrderStatusTool(orderId, status));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+// --- Competitor ad intelligence: the in-app advisor's own read tools, one MCP tool each, so both
+// answer from the same data the same way. check_copy is the only one that calls a model (Jev, a
+// fraction of a cent). ---
+
+for (const definition of TOOL_DEFINITIONS) {
+  const name = definition.name as ToolName;
+  server.registerTool(
+    `competitor_${name.replace(/^competitor_/, "")}`,
+    {
+      description: `${definition.description} (Competitor ad intelligence, /competitors in the dashboard.)`,
+      inputSchema: TOOL_ARGS[name].shape,
+    },
+    async (args: Record<string, unknown>) => {
+      try {
+        return textResult(await competitors.competitorTool(name, args));
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+}
+
+server.registerTool(
+  "ask_ad_advisor",
+  {
+    description:
+      "Ask TNLU's ad advisor (the /competitors/advisor strategist) a question about competitors, the market or what ad " +
+      "to make — e.g. 'what ad should I make for the solar 4G camera to beat competitors?'. It researches with the " +
+      "competitor_* tools, answers with evidence (ads cited as [[ad:<uuid>]], every number with its sample size), and " +
+      "for ad questions returns a playbook (hooks and scripts in Georgian, offer, test plan) that Jev has truth-checked " +
+      "against our product facts. Takes 30-120 s and costs ≈ $0.02-0.20. The thread is saved so the owner can open it " +
+      "in the dashboard; pass threadId to ask a follow-up.",
+    inputSchema: {
+      question: z.string().min(3).max(2_000),
+      productSku: z.string().optional(),
+      threadId: z.string().uuid().optional(),
+    },
+  },
+  async ({ question, productSku, threadId }) => {
+    try {
+      return textResult(await competitors.askAdvisorTool({ question, productSku, threadId }));
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
+);
+
+server.registerTool(
+  "get_competitor_coverage",
+  {
+    description:
+      "How completely the competitor collector reads Meta's Ad Library: per competitor page, live ads the library " +
+      "reports vs ads actually read and whether the last walk was complete; per search term, the same plus how many " +
+      "advertisers it lists; and totals (competitors, fully-read competitors, live competitor ads, advertisers discovered).",
+    inputSchema: {},
+  },
+  async () => {
+    try {
+      return textResult(await competitors.coverageTool());
     } catch (err) {
       return errorResult(err);
     }

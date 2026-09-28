@@ -30,6 +30,7 @@ const PATHS = {
   chevronLeft: "M15 6l-6 6 6 6",
   plus: "M12 5v14M5 12h14",
   logOut: "M9 20H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3M16 17l5-5-5-5M21 12H9",
+  sparkles: "M12 3l1.8 4.9L19 9.7l-5.2 1.8L12 16.5l-1.8-5L5 9.7l5.2-1.8L12 3ZM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15ZM5 16l.6 1.4L7 18l-1.4.6L5 20l-.6-1.4L3 18l1.4-.6L5 16Z",
 } as const;
 
 export type IconName = keyof typeof PATHS;

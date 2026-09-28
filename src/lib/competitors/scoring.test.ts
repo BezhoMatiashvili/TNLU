@@ -28,6 +28,9 @@ function ad(p: Partial<ScoringInput> & { age: number; stoppedAfter?: number }): 
     isActive: !stopped,
     collationCount: p.collationCount ?? 1,
     platformCount: p.platformCount ?? 2,
+    conceptSpanDays: p.conceptSpanDays,
+    conceptLaunches: p.conceptLaunches,
+    conceptActive: p.conceptActive,
   };
 }
 
@@ -99,4 +102,41 @@ test("own ads: cheapest cost per conversation wins, zero-conversation spenders l
   assert.equal(tier("cheap"), "winner");
   assert.equal(tier("none"), "loser");
   assert.equal(results.find((r) => r.id === "cheap")!.costPerResult, 2);
+});
+
+test("concepts: a creative relaunched on several days and still running past 2× judge-after is a winner", () => {
+  // Two copies of one creative (launched 75 and 10 days ago) among an advertiser's single-launch ads.
+  const concept = { conceptSpanDays: 75, conceptLaunches: 2, conceptActive: true };
+  const ads = [
+    ad({ age: 10, pageId: "sak", ...concept }),
+    ad({ age: 75, pageId: "sak", ...concept }),
+    ad({ age: 20, pageId: "sak" }),
+    ad({ age: 25, pageId: "sak" }),
+    ad({ age: 30, pageId: "sak" }),
+  ];
+  const { results } = scoreAds(ads, NOW);
+  assert.equal(results[0]!.tier, "winner");
+  assert.match(results[0]!.detail.reason, /relaunched this creative on 2 different days over 75 days/);
+  assert.equal(results[0]!.detail.conceptLaunches, 2);
+  assert.notEqual(results[0]!.detail.launchesPct, null);
+});
+
+test("concepts: a young copy of a long-running creative is judged on the creative's record", () => {
+  const { results } = scoreAds([ad({ age: 2, conceptSpanDays: 40, conceptLaunches: 2, conceptActive: true }), ad({ age: 30 }), ad({ age: 12 })], NOW);
+  assert.notEqual(results[0]!.tier, "new");
+});
+
+test("concepts: a copy switched off early while the creative keeps running is not a loser", () => {
+  const { results } = scoreAds(
+    // Span under 2× judge-after, so the relaunch rule does not crown it — but it is not a loser either.
+    [ad({ age: 12, stoppedAfter: 2, conceptSpanDays: 12, conceptLaunches: 2, conceptActive: true }), ad({ age: 30 }), ad({ age: 20 })],
+    NOW,
+  );
+  assert.equal(results[0]!.tier, "average");
+  assert.match(results[0]!.detail.reason, /same creative is still running/);
+});
+
+test("without concept data the blend is the original one (no concept percentiles)", () => {
+  const { results } = scoreAds([ad({ age: 40 }), ad({ age: 20 }), ad({ age: 9 })], NOW);
+  assert.ok(results.every((r) => r.detail.conceptSpanPct === null && r.detail.launchesPct === null));
 });

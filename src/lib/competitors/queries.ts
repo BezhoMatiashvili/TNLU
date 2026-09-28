@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { RELEVANT_AT } from "@/lib/competitors/analyze";
 import { lifetimeDays, type ScoreDetail, type Tier } from "@/lib/competitors/scoring";
 import type { StoredAdAnalysis } from "@/lib/competitors/schemas";
+import { analysisHookLine, parseStoredAnalysis } from "@/lib/competitors/adDetail";
 import type { AdMedia } from "@/lib/competitors/adLibrary";
 import type { KeyFrame, VideoMeasurements } from "@/lib/competitors/media";
 import type { RealMetrics } from "@/lib/competitors/ownAds";
@@ -60,6 +61,11 @@ export type CompetitorRow = {
   longestRunningDays: number | null;
   activeAdCount: number | null;
   lastSeenAt: Date;
+  igUsername: string | null;
+  igFollowers: number | null;
+  /** Did the last page walk list every active ad (Ad Library has_next_page=false)? null = never walked. */
+  coverageComplete: boolean | null;
+  hasProfile: boolean;
 };
 
 export async function listCompetitors(statuses: string[] = ["competitor"]): Promise<CompetitorRow[]> {
@@ -92,13 +98,17 @@ export async function listCompetitors(statuses: string[] = ["competitor"]): Prom
         longestRunningDays: lifetimes.length ? Math.max(...lifetimes) : null,
         activeAdCount: p.activeAdCount,
         lastSeenAt: p.lastSeenAt,
+        igUsername: (p.details as { igUsername?: string | null } | null)?.igUsername ?? null,
+        igFollowers: (p.details as { igFollowers?: number | null } | null)?.igFollowers ?? null,
+        coverageComplete: (p.coverage as { complete?: boolean | null } | null)?.complete ?? null,
+        hasProfile: p.profileAt !== null,
       };
     })
     .sort((a, b) => b.liveCameraAds - a.liveCameraAds || b.cameraAds - a.cameraAds);
 }
 
 export async function overviewCounts() {
-  const [competitors, candidates, ignored, cameraAds, analysed, winners, keywords] = await Promise.all([
+  const [competitors, candidates, ignored, cameraAds, analysed, winners, keywords, analysedV2, liveCameraAds] = await Promise.all([
     prisma.competitorPage.count({ where: { status: "competitor" } }),
     prisma.competitorPage.count({ where: { status: "candidate" } }),
     prisma.competitorPage.count({ where: { status: "ignored" } }),
@@ -106,8 +116,10 @@ export async function overviewCounts() {
     prisma.competitorAd.count({ where: { ...cameraAd, page: { status: "competitor" }, analysisError: null, analyzedAt: { not: null } } }),
     prisma.competitorAd.count({ where: { ...cameraAd, page: { status: "competitor" }, tier: "winner" } }),
     prisma.competitorKeyword.count(),
+    prisma.competitorAd.count({ where: { ...cameraAd, page: { status: "competitor" }, analysisError: null, analysisVersion: 2 } }),
+    prisma.competitorAd.count({ where: { ...cameraAd, page: { status: "competitor" }, isActive: true } }),
   ]);
-  return { competitors, candidates, ignored, cameraAds, analysed, winners, keywords };
+  return { competitors, candidates, ignored, cameraAds, analysed, winners, keywords, analysedV2, liveCameraAds };
 }
 
 export type AdCard = {
@@ -129,39 +141,82 @@ export type AdCard = {
   analysed: boolean;
   /** Our own ads only. */
   realMetrics: RealMetrics | null;
+  source: string;
+  startDate: Date;
+  analysisVersion: number | null;
+  /** Jev v2 judgements (null for v1-only or unanalysed ads). */
+  hookDevice: string | null;
+  archetype: string | null;
+  angle: string | null;
+  channel: string | null;
+  /** How often the advertiser (re)launched this creative, from B's concepts. */
+  conceptLaunches: number | null;
 };
 
-export type AdFilters = { tier?: string; pageId?: string; productType?: string; format?: string; q?: string; source?: string };
+export type AdSort = "score" | "newest" | "longest";
+export type AdFilters = {
+  tier?: string;
+  pageId?: string;
+  productType?: string;
+  format?: string;
+  q?: string;
+  source?: string;
+  hookDevice?: string;
+  archetype?: string;
+  angle?: string;
+  channel?: string;
+  sort?: AdSort;
+};
+
+/** Filters on Jev v2's stored choices (JSON path), so they only ever match v2-judged ads. */
+const choiceFilter = (path: string[], value: string | undefined): Prisma.CompetitorAdWhereInput[] =>
+  value ? [{ analysis: { path: [...path, "choice"], equals: value } }] : [];
 
 export async function listAdCards(filters: AdFilters, take = 60): Promise<AdCard[]> {
   const own = filters.source === "own";
+  const and: Prisma.CompetitorAdWhereInput[] = [
+    ...choiceFilter(["decisions", "creative", "hookDevice"], filters.hookDevice),
+    ...choiceFilter(["decisions", "creative", "creativeArchetype"], filters.archetype),
+    ...choiceFilter(["decisions", "message", "primaryAngle"], filters.angle),
+    ...choiceFilter(["decisions", "offer", "conversionChannel"], filters.channel),
+    // Jev v2's type knows solar_wifi; the gate's column does not — match either.
+    ...(filters.productType
+      ? [{ OR: [{ productType: filters.productType }, { analysis: { path: ["decisions", "offer", "productType", "choice"], equals: filters.productType } }] }]
+      : []),
+  ];
   const where: Prisma.CompetitorAdWhereInput = {
     ...(own ? { source: "own" } : cameraAd),
     page: { status: own ? "self" : "competitor" },
     ...(filters.tier ? { tier: filters.tier } : {}),
     ...(filters.pageId ? { pageId: filters.pageId } : {}),
-    ...(filters.productType ? { productType: filters.productType } : {}),
     ...(filters.format ? { displayFormat: filters.format } : {}),
     ...(filters.q ? { body: { contains: filters.q, mode: "insensitive" } } : {}),
+    ...(and.length ? { AND: and } : {}),
   };
+  const sort = filters.sort ?? "score";
+  // "Longest running" is computed from dates, so it sorts a wider slice in memory.
+  const orderBy: Prisma.CompetitorAdOrderByWithRelationInput[] =
+    sort === "newest" ? [{ startDate: "desc" }, { lastSeenAt: "desc" }] : [{ score: { sort: "desc", nulls: "last" } }, { lastSeenAt: "desc" }];
   const [ads, withThumb] = await Promise.all([
     prisma.competitorAd.findMany({
       where,
-      orderBy: [{ score: { sort: "desc", nulls: "last" } }, { lastSeenAt: "desc" }],
-      take,
+      orderBy,
+      take: sort === "longest" ? Math.max(take, 500) : take,
       select: {
         id: true, adArchiveId: true, pageId: true, tier: true, score: true, isActive: true, collationCount: true,
-        platforms: true, displayFormat: true, productType: true, body: true, analysis: true, analyzedAt: true,
-        analysisError: true, startDate: true, lastSeenAt: true, lastDeliveryDate: true, stoppedAt: true, realMetrics: true,
+        platforms: true, displayFormat: true, productType: true, body: true, analysis: true, analysisVersion: true, analyzedAt: true,
+        analysisError: true, startDate: true, lastSeenAt: true, lastDeliveryDate: true, stoppedAt: true, realMetrics: true, source: true,
         page: { select: { name: true } },
+        concept: { select: { launches: true } },
       },
     }),
-    prisma.competitorAd.findMany({ where: { ...where, thumb: { not: null } }, select: { id: true }, take: 500 }),
+    prisma.competitorAd.findMany({ where: { ...where, thumb: { not: null } }, select: { id: true }, take: 1000 }),
   ]);
   const thumbs = new Set(withThumb.map((t) => t.id));
   const now = new Date();
-  return ads.map((a) => {
-    const analysis = a.analysis as StoredAdAnalysis | null;
+  const cards = ads.map((a) => {
+    const parsed = a.analysisError ? null : parseStoredAnalysis(a.analysis, a.analysisVersion);
+    const jev = parsed?.version === 2 ? parsed.v2.decisions : null;
     return {
       id: a.id,
       adArchiveId: a.adArchiveId,
@@ -174,14 +229,23 @@ export async function listAdCards(filters: AdFilters, take = 60): Promise<AdCard
       collationCount: a.collationCount,
       platforms: a.platforms,
       displayFormat: a.displayFormat,
-      productType: a.productType,
+      productType: jev?.offer.productType.choice ?? a.productType,
       hasThumb: thumbs.has(a.id),
-      hook: analysis?.reading.hook.english ?? null,
+      hook: analysisHookLine(parsed),
       body: a.body,
-      analysed: Boolean(analysis && !a.analysisError),
+      analysed: Boolean(parsed),
       realMetrics: (a.realMetrics as RealMetrics | null) ?? null,
+      source: a.source,
+      startDate: a.startDate,
+      analysisVersion: parsed?.version ?? null,
+      hookDevice: jev?.creative.hookDevice.choice ?? null,
+      archetype: jev?.creative.creativeArchetype.choice ?? null,
+      angle: jev?.message.primaryAngle.choice ?? null,
+      channel: jev?.offer.conversionChannel.choice ?? null,
+      conceptLaunches: a.concept?.launches ?? null,
     };
   });
+  return sort === "longest" ? cards.sort((a, b) => b.lifetimeDays - a.lifetimeDays).slice(0, take) : cards;
 }
 
 export type AdDetail = Awaited<ReturnType<typeof getAdDetail>>;
@@ -197,7 +261,9 @@ export async function getAdDetail(id: string) {
     ...ad,
     hasThumb,
     media: (ad.media as AdMedia[] | null) ?? [],
+    /** Raw stored JSON — v1 OR v2 at runtime; read it through `parsed` (version-aware). */
     analysis: (ad.analysis as StoredAdAnalysis | null) ?? null,
+    parsed: ad.analysisError ? null : parseStoredAnalysis(ad.analysis, ad.analysisVersion),
     scoreDetail: (ad.scoreDetail as ScoreDetail | null) ?? null,
     measurements: (ad.measurements as VideoMeasurements | null) ?? null,
     frames: (ad.frames as KeyFrame[] | null) ?? [],
@@ -211,14 +277,15 @@ export async function listKeywords() {
 }
 
 export async function adFilterOptions() {
-  const [pages, types, formats] = await Promise.all([
+  const [pages, types, formats, v2types] = await Promise.all([
     prisma.competitorPage.findMany({ where: { status: "competitor" }, select: { pageId: true, name: true }, orderBy: { name: "asc" } }),
     prisma.competitorAd.findMany({ where: { ...cameraAd, productType: { not: null } }, distinct: ["productType"], select: { productType: true } }),
     prisma.competitorAd.findMany({ where: { ...cameraAd, displayFormat: { not: null } }, distinct: ["displayFormat"], select: { displayFormat: true } }),
+    prisma.$queryRaw<{ t: string }[]>`SELECT DISTINCT analysis #>> '{decisions,offer,productType,choice}' AS t FROM competitor_ad WHERE "analysisVersion" = 2 AND analysis #>> '{decisions,offer,productType,choice}' IS NOT NULL`,
   ]);
   return {
     pages,
-    productTypes: types.map((t) => t.productType!).sort(),
+    productTypes: [...new Set([...types.map((t) => t.productType!), ...v2types.map((t) => t.t)])].filter((t) => t !== "not_camera").sort(),
     formats: formats.map((f) => f.displayFormat!).sort(),
   };
 }

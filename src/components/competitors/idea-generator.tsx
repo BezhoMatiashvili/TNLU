@@ -7,7 +7,7 @@ import { BTN_PRIMARY, INPUT, LABEL } from "@/components/ui/styles";
 
 export type ProductChoice = { sku: string; label: string };
 
-/** Asks Gemini 2.5 Pro for 3 ads for one of our products, optionally modelled on a competitor ad. */
+/** Asks the writer model for 3 ads for one of our products, optionally modelled on a competitor ad (Jev then checks each). */
 export function IdeaGenerator({ products, sourceAdId, compact }: { products: ProductChoice[]; sourceAdId?: string; compact?: boolean }) {
   const router = useRouter();
   const [productSku, setProductSku] = useState(products[0]?.sku ?? "");

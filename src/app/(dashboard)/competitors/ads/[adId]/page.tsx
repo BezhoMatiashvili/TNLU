@@ -1,85 +1,76 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
-import type { ReactNode } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
 import { AdThumb } from "@/components/competitors/ad-card";
+import { Filmstrip } from "@/components/competitors/filmstrip";
 import { ReanalyzeButton } from "@/components/competitors/reanalyze-button";
+import { TeardownButton } from "@/components/competitors/teardown-button";
+import { TeardownView } from "@/components/competitors/teardown-view";
+import { CreativeSections, JevSections, OfferSections, ReadingSummary } from "@/components/competitors/reading-v2";
+import { V1Decisions, V1ReadingView } from "@/components/competitors/reading-v1";
+import { Row, pct, secs } from "@/components/competitors/reading-parts";
 import { IdeaGenerator } from "@/components/competitors/idea-generator";
 import { productChoices } from "@/lib/competitors/ideas";
 import { formatNumber } from "@/lib/analytics/format";
 import { isUuid } from "@/lib/inventory/images";
-import { PLATFORM_LABEL, PRODUCT_LABEL, TIER_LABEL, TIER_VARIANT, humanize } from "@/lib/competitors/labels";
-import { getAdDetail } from "@/lib/competitors/queries";
-import { AD_QUESTIONS } from "@/lib/competitors/schemas";
-import type { NoulAnswer, ScoreAnswer } from "@/lib/competitors/models";
-
-const pct = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${Math.round(v * 100)}%`);
-const sec = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${v}s`);
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[9rem_minmax(0,1fr)] gap-2 py-1 text-sm">
-      <dt className="text-foreground-muted">{label}</dt>
-      <dd className="[overflow-wrap:anywhere]">{children}</dd>
-    </div>
-  );
-}
-
-function Bar({ value, max = 1 }: { value: number; max?: number }) {
-  return (
-    <span className="inline-block h-1.5 w-20 overflow-hidden rounded-full bg-border align-middle">
-      <span className="block h-full rounded-full bg-accent" style={{ width: `${Math.round((value / max) * 100)}%` }} />
-    </span>
-  );
-}
-
-const NOUL_GROUPS: { title: string; keys: string[] }[] = [
-  { title: "Offer", keys: ["showsPrice", "showsDiscount", "freeDelivery", "payOnDelivery", "warranty", "giftOrBundle", "installments", "urgency"] },
-  { title: "Persuasion", keys: ["socialProof", "specsList", "appControl", "nightVision", "noWifiNeeded", "productInFirst3s", "localFeel", "messageCta"] },
-];
+import { PLATFORM_LABEL, PRODUCT_LABEL, TIER_LABEL, TIER_VARIANT } from "@/lib/competitors/labels";
+import { getAdDetailView } from "@/lib/competitors/adDetailView";
+import { isTeardownRunning } from "@/lib/competitors/teardown";
+import { mergedCutsPerTenSec, statsFeaturesV2 } from "@/lib/competitors/taxonomy";
+import type { StoredAnalysisV2 } from "@/lib/competitors/analyze";
 
 export default async function CompetitorAdPage(props: PageProps<"/competitors/ads/[adId]">) {
   const { adId } = await props.params;
-  const [ad, products] = await Promise.all([isUuid(adId) ? getAdDetail(adId) : null, productChoices()]);
+  const [ad, products] = await Promise.all([isUuid(adId) ? getAdDetailView(adId) : null, productChoices()]);
   if (!ad) notFound();
-  const a = ad.analysis;
-  const r = a?.reading;
-  const d = a?.decisions as Record<string, { type: string; choice?: string; confidence?: number; noul?: number; score?: number }> | undefined;
+  const parsed = ad.parsed;
+  const v2 = parsed?.version === 2 ? (parsed.v2 as StoredAnalysisV2) : null;
   const m = ad.measurements;
+  const own = ad.source === "own";
+  const teardown = ad.teardownState;
+  const stats = v2
+    ? statsFeaturesV2({
+        displayFormat: ad.displayFormat,
+        ctaType: ad.ctaType,
+        measurements: m ? { aspect: m.aspect, durationSec: m.durationSec, cuts: m.cuts } : null,
+        thumbAspect: ad.thumbAspect,
+        v2: v2.creative && v2.offerCopy ? { creative: v2.creative, offerCopy: v2.offerCopy } : null,
+        v1: v2.v1Reading,
+        jev: v2.decisions,
+      })
+    : null;
+  const cs = ad.competitorScore;
+  const os = ad.ownScore;
 
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
-        back={{ href: "/competitors/ads", label: "Competitor ads" }}
+        back={{ href: own ? "/competitors/ads?source=own" : "/competitors/ads", label: own ? "Our ads" : "Competitor ads" }}
         title={ad.page.name}
         badges={
           <>
             {ad.tier && <Badge variant={TIER_VARIANT[ad.tier] ?? "neutral"}>{TIER_LABEL[ad.tier] ?? ad.tier}</Badge>}
-            {ad.score !== null && <Badge>score {ad.score}</Badge>}
+            {ad.score !== null && <Badge>score {Math.round(ad.score)}</Badge>}
             {ad.productType && <Badge>{PRODUCT_LABEL[ad.productType] ?? ad.productType}</Badge>}
             <Badge variant={ad.isActive ? "success" : "neutral"}>{ad.isActive ? "running" : "stopped"}</Badge>
+            {parsed && <Badge>{parsed.version === 2 ? (v2?.creative ? "v2 reading" : "v2 judgements") : "v1 reading"}</Badge>}
           </>
         }
-        actions={<ReanalyzeButton adId={ad.id} label={a ? "Re-analyse" : "Analyse now"} />}
+        actions={
+          <>
+            {parsed && <TeardownButton adId={ad.id} hasTeardown={Boolean(teardown?.result)} initiallyRunning={isTeardownRunning(teardown)} />}
+            <ReanalyzeButton adId={ad.id} label={parsed ? "Re-analyse" : "Analyse now"} />
+          </>
+        }
       />
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
         <div className="flex flex-col gap-4">
           <Card>
             <CardContent className="flex flex-col gap-3 pt-4">
-              <AdThumb id={ad.id} hasThumb={ad.hasThumb} className="w-full rounded-md border border-border" />
-              {ad.frames.length > 0 && (
-                <div className="grid grid-cols-3 gap-1">
-                  {ad.frames.map((f, i) => (
-                    <figure key={i} className="flex flex-col gap-0.5">
-                      {/* eslint-disable-next-line @next/next/no-img-element -- session-protected bytes route */}
-                      <img src={`/api/competitors/media/${ad.id}?frame=${i}`} alt="" className="rounded border border-border" />
-                      <figcaption className="text-center text-[11px] text-foreground-muted">{f.atSec}s</figcaption>
-                    </figure>
-                  ))}
-                </div>
-              )}
+              <Filmstrip adId={ad.id} hasVideo={ad.archivedVideo} hasImage={ad.archivedImage} hasThumb={ad.hasThumb} frames={ad.frames.map((f) => ({ atSec: f.atSec }))} />
               {ad.source === "ad_library" && (
                 <a href={`https://www.facebook.com/ads/library/?id=${ad.adArchiveId}`} target="_blank" rel="noreferrer" className="text-sm text-accent hover:underline">
                   Open in Meta Ad Library ↗
@@ -87,6 +78,7 @@ export default async function CompetitorAdPage(props: PageProps<"/competitors/ad
               )}
             </CardContent>
           </Card>
+
           {ad.realMetrics && (
             <Card>
               <CardHeader>
@@ -117,34 +109,78 @@ export default async function CompetitorAdPage(props: PageProps<"/competitors/ad
               </CardContent>
             </Card>
           )}
+
           <Card>
             <CardHeader>
-              <CardTitle>{ad.realMetrics ? "Delivery" : "Delivery (observed)"}</CardTitle>
+              <CardTitle>{own ? "Why this tier" : "Delivery (observed)"}</CardTitle>
             </CardHeader>
             <CardContent>
               <dl>
                 <Row label="Started">{ad.startDate.toLocaleDateString()}</Row>
                 <Row label={ad.isActive ? "Running for" : "Ran for"}>{formatNumber(ad.lifetime)} days</Row>
-                <Row label="Copies">{ad.collationCount ?? 1}× (same creative + text)</Row>
+                {!own && <Row label="Copies">{ad.collationCount ?? 1}× (same creative + text)</Row>}
                 <Row label="Placements">{ad.platforms.map((p) => PLATFORM_LABEL[p] ?? p).join(", ") || "—"}</Row>
                 <Row label="Format">{ad.displayFormat?.toLowerCase() ?? "—"}</Row>
-                <Row label="Button">{ad.ctaText ?? "—"}</Row>
-                {ad.linkUrl && <Row label="Link">{ad.linkUrl}</Row>}
-                <Row label="First seen by us">{ad.firstSeenAt.toLocaleDateString()}</Row>
+                <Row label="Button">{ad.ctaText ?? ad.ctaType ?? "—"}</Row>
+                {(ad.landingDomain || ad.linkUrl) && <Row label="Link">{ad.landingDomain ?? ad.linkUrl}</Row>}
               </dl>
-              {ad.scoreDetail && (
+              {cs && (
                 <p className="mt-2 rounded-md bg-border/40 p-2 text-sm">
-                  {ad.scoreDetail.reason}
-                  {ad.scoreDetail.lifetimePct !== null && ad.scoreDetail.lifetimePct !== undefined && (
+                  {cs.reason}
+                  {cs.lifetimePct !== null && cs.lifetimePct !== undefined && (
                     <span className="mt-1 block text-xs text-foreground-muted">
-                      vs {ad.scoreDetail.cohort === "page" ? "this advertiser's" : "all competitors'"} ads — lifetime {pct(ad.scoreDetail.lifetimePct)}, copies{" "}
-                      {pct(ad.scoreDetail.duplicationPct)}, placements {pct(ad.scoreDetail.placementPct)} percentile
+                      vs {cs.cohort === "page" ? "this advertiser's" : "all competitors'"} ads — lifetime {pct(cs.lifetimePct)}, copies {pct(cs.duplicationPct)}, placements{" "}
+                      {pct(cs.placementPct)}
+                      {cs.conceptSpanPct != null && `, creative span ${pct(cs.conceptSpanPct)}, relaunches ${pct(cs.launchesPct)}`} percentile
                     </span>
                   )}
                 </p>
               )}
+              {os && (
+                <div className="mt-2 flex flex-col gap-1 rounded-md bg-border/40 p-2 text-sm">
+                  <p>{os.reason}</p>
+                  {os.costIndex !== null && (
+                    <p className="text-xs text-foreground-muted">
+                      Cost index {os.costIndex} ({os.window}, {os.windowFrom ?? "—"} → {os.windowTo ?? "—"}; {os.referenceAds} ads from {os.referenceFamilies} other families)
+                    </p>
+                  )}
+                  <details className="text-xs text-foreground-muted">
+                    <summary className="cursor-pointer">How the index works</summary>
+                    <p className="mt-1">{os.definition}</p>
+                  </details>
+                </div>
+              )}
             </CardContent>
           </Card>
+
+          {ad.concept && (ad.concept.adCount > 1 || ad.concept.launches > 1) && (
+            <Card>
+              <CardHeader>
+                <CardTitle>{own ? "Creative family" : "The same creative in other ads"}</CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-2">
+                <p className="text-sm">
+                  {ad.concept.adCount} ads, launched on {ad.concept.launches} different days over {ad.concept.spanDays} days
+                  {ad.concept.activeAdCount > 0 ? ` — ${ad.concept.activeAdCount} still running` : ""}.
+                </p>
+                {ad.siblings.length > 0 && (
+                  <ul className="grid grid-cols-3 gap-2">
+                    {ad.siblings.map((s) => (
+                      <li key={s.id}>
+                        <Link href={`/competitors/ads/${s.id}`} className="flex flex-col gap-0.5 text-[11px] text-foreground-muted hover:text-accent">
+                          <AdThumb id={s.id} hasThumb={s.hasThumb} className="aspect-square w-full rounded border border-border object-cover" />
+                          <span>
+                            {s.startDate.toLocaleDateString()} {s.isActive ? "· live" : ""}
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
           {m && (
             <Card>
               <CardHeader>
@@ -152,13 +188,16 @@ export default async function CompetitorAdPage(props: PageProps<"/competitors/ad
               </CardHeader>
               <CardContent>
                 <dl>
-                  <Row label="Length">{sec(m.durationSec)}</Row>
-                  <Row label="Frame">{m.width && m.height ? `${m.width}×${m.height} (${m.aspect})` : "—"}{m.fps ? ` · ${m.fps} fps` : ""}</Row>
+                  <Row label="Length">{secs(m.durationSec)}</Row>
+                  <Row label="Frame">
+                    {m.width && m.height ? `${m.width}×${m.height} (${m.aspect})` : "—"}
+                    {m.fps ? ` · ${m.fps} fps` : ""}
+                  </Row>
                   <Row label="Cuts">
-                    {m.cuts.length} ({m.cutsPerTenSec ?? "—"} per 10s, avg shot {sec(m.avgShotSec)})
+                    {m.cuts.length} hard cuts · {mergedCutsPerTenSec(m.cuts, m.durationSec) ?? "—"} per 10 s after merging flurries
                   </Row>
                   <Row label="Loudness">{m.loudnessLufs === null ? (m.hasAudio ? "—" : "no audio track") : `${m.loudnessLufs} LUFS`}</Row>
-                  <Row label="Silent start">{sec(m.silentStartSec)}</Row>
+                  <Row label="Silent start">{secs(m.silentStartSec)}</Row>
                 </dl>
               </CardContent>
             </Card>
@@ -185,143 +224,34 @@ export default async function CompetitorAdPage(props: PageProps<"/competitors/ad
             </CardContent>
           </Card>
 
-          {!a ? (
+          {teardown && <TeardownView state={teardown} />}
+
+          {!parsed ? (
             <Card>
               <CardContent className="pt-4 text-sm text-foreground-muted">
                 {ad.analysisError ? `Last analysis failed: ${ad.analysisError}` : "Not analysed yet — it will be in the next scan, or press Analyse now."}
               </CardContent>
             </Card>
-          ) : (
+          ) : parsed.version === 1 ? (
             <>
-              <Card>
-                <CardHeader>
-                  <CardTitle>What Gemini saw ({a.sawMedia === "text" ? "text only — the media link had expired" : `watched the ${a.sawMedia}`})</CardTitle>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-3">
-                  <p className="text-sm">{r!.summary}</p>
-                  <dl>
-                    <Row label="Product">{r!.productShown}{r!.productModel ? ` — ${r!.productModel}` : ""}</Row>
-                    <Row label="Hook">
-                      <span className="block">{r!.hook.verbatim}</span>
-                      <span className="block text-foreground-muted">{r!.hook.english}</span>
-                      <span className="block text-xs text-foreground-muted">Seen: {r!.hook.visual}</span>
-                    </Row>
-                    <Row label="Offer">
-                      {r!.offer.pricesGel.length ? `${r!.offer.pricesGel.join(" / ")} ₾` : "no price"}
-                      {r!.offer.oldPriceGel ? ` (was ${r!.offer.oldPriceGel} ₾)` : ""}
-                      {r!.offer.discountPercent ? ` · −${r!.offer.discountPercent}%` : ""}
-                      {r!.offer.terms.length > 0 && <span className="block text-foreground-muted">{r!.offer.terms.join(" · ")}</span>}
-                    </Row>
-                    <Row label="Asks viewer to">{r!.offer.callToAction ?? "—"}</Row>
-                    <Row label="Claims">{r!.claims.join(" · ") || "—"}</Row>
-                    <Row label="Timing">
-                      product {sec(r!.timing.productFirstSeenSec)} · price {sec(r!.timing.priceFirstShownSec)} · call to action {sec(r!.timing.callToActionSec)} · brand{" "}
-                      {sec(r!.timing.brandOrLogoSec)}
-                    </Row>
-                  </dl>
-                </CardContent>
-              </Card>
-
-              {r!.timeline.length > 1 && (
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Scene by scene</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <ol className="flex flex-col divide-y divide-border text-sm">
-                      {r!.timeline.map((s, i) => (
-                        <li key={i} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-2 py-1.5">
-                          <span className="text-xs text-foreground-muted tabular-nums">
-                            {s.startSec ?? "?"}–{s.endSec ?? "?"}s
-                          </span>
-                          <span>
-                            {s.shot}
-                            {s.onScreenText && <span className="block text-xs">▭ {s.onScreenText}</span>}
-                            {s.speech && <span className="block text-xs text-foreground-muted">“{s.speech}”</span>}
-                          </span>
-                        </li>
-                      ))}
-                    </ol>
-                  </CardContent>
-                </Card>
-              )}
-
-              <Card>
-                <CardHeader>
-                  <CardTitle>Sound &amp; look</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <dl>
-                    <Row label="Voice">{r!.audio.hasVoiceover ? r!.audio.voice ?? "yes" : "no voiceover"}</Row>
-                    {r!.audio.voiceoverEnglish && <Row label="Voiceover (EN)">{r!.audio.voiceoverEnglish}</Row>}
-                    <Row label="Music">{r!.audio.music ?? "none"}</Row>
-                    <Row label="Sound effects">{r!.audio.soundEffects ?? "none"}</Row>
-                    <Row label="Subtitles">{r!.audio.subtitles ? "yes" : "no"}</Row>
-                    <Row label="Camera footage">{r!.visuals.showsCameraFootage ? "shown" : "not shown"}{r!.visuals.showsPhoneApp ? " · phone app shown" : ""}</Row>
-                    <Row label="People">{r!.visuals.people ?? "nobody"}</Row>
-                    <Row label="Setting">{r!.visuals.setting}</Row>
-                    <Row label="Production">{r!.visuals.productionNotes}</Row>
-                    <Row label="Text on creative">{r!.visuals.textDensity} · {r!.visuals.orientation}</Row>
-                  </dl>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle>Jev&apos;s judgements (probability)</CardTitle>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-4">
-                  <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
-                    {(["hookType", "primaryAngle", "tone", "voiceStyle", "creativeStyle"] as const).map((k) => (
-                      <div key={k} className="flex items-center justify-between gap-2 text-sm">
-                        <span className="text-foreground-muted">{humanize(k.replace(/([A-Z])/g, " $1").toLowerCase())}</span>
-                        <span>
-                          {humanize(d?.[k]?.choice)} <span className="text-xs text-foreground-muted">{pct(d?.[k]?.confidence)}</span>
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
-                    {(["hookStrength", "offerClarity", "productionQuality", "pacing", "musicEnergy"] as const).map((k) => {
-                      const ans = d?.[k] as ScoreAnswer | undefined;
-                      const levels = AD_QUESTIONS[k].criteria;
-                      return (
-                        <div key={k} className="flex items-center justify-between gap-2 text-sm">
-                          <span className="text-foreground-muted">{humanize(k.replace(/([A-Z])/g, " $1").toLowerCase())}</span>
-                          <span className="flex items-center gap-2">
-                            <span className="text-xs text-foreground-muted">{ans ? levels[Math.round(ans.score)]?.split(":")[0] : "—"}</span>
-                            {ans && <Bar value={ans.score} max={levels.length - 1} />}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {NOUL_GROUPS.map((g) => (
-                    <div key={g.title}>
-                      <p className="mb-1 text-xs font-medium text-foreground-muted">{g.title}</p>
-                      <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
-                        {g.keys.map((k) => {
-                          const ans = d?.[k] as NoulAnswer | undefined;
-                          return (
-                            <div key={k} className="flex items-center justify-between gap-2 text-sm">
-                              <span className="text-foreground-muted">{humanize(k.replace(/([A-Z0-9]+)/g, " $1").toLowerCase())}</span>
-                              <span className="flex items-center gap-2">
-                                <span className="w-9 text-right text-xs tabular-nums">{pct(ans?.noul)}</span>
-                                {ans && <Bar value={ans.noul} />}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                  <p className="text-xs text-foreground-muted">
-                    {a.visionModel} read the creative, {a.decisionModel} judged it · cost ${a.costUsd?.toFixed(4) ?? "?"}
-                  </p>
-                </CardContent>
-              </Card>
+              <V1ReadingView reading={parsed.v1.reading} sawMedia={parsed.v1.sawMedia} />
+              <V1Decisions analysis={parsed.v1} />
             </>
+          ) : (
+            v2 && (
+              <>
+                <ReadingSummary v2={v2} />
+                {v2.creative ? (
+                  <CreativeSections c={v2.creative} />
+                ) : (
+                  v2.v1Reading && <V1ReadingView reading={v2.v1Reading} sawMedia={v2.sawMedia} note="judged with the v2 questions; not re-watched yet" />
+                )}
+                {v2.offerCopy && <OfferSections o={v2.offerCopy} metrics={v2.copyMetrics} market={v2.marketContext ?? null} />}
+                {stats && <JevSections v2={v2} stats={stats} />}
+              </>
+            )
           )}
+          {ad.analysisError && parsed && <p className="text-xs text-warning">The latest re-analysis failed: {ad.analysisError}</p>}
         </div>
       </div>
     </div>

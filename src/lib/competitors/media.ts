@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 /**
- * Media handling for competitor ads: a stored thumbnail for the gallery, and — when ffmpeg is
- * installed — objective measurements of a video file plus a few key frames.
+ * Media handling for competitor ads: a stored thumbnail for the gallery, a perceptual hash that
+ * recognises one creative across many ads, and — when ffmpeg is installed — objective measurements
+ * of a video file plus a few key frames.
  *
  * ffmpeg is optional on purpose. The droplet does not have it (checked 2026-09-27) and installing
  * it is a production-server change the owner decides on; without it every ad is still fully read by
@@ -14,7 +15,8 @@ import path from "node:path";
  */
 
 const THUMB_EDGE = 480;
-const FRAME_EDGE = 320;
+/** Filmstrip frames are stored in the DB, so they stay small; teardowns re-extract larger ones from the archive. */
+const FRAME_EDGE = 360;
 const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
 const FFPROBE = process.env.FFPROBE_PATH || "ffprobe";
 
@@ -30,6 +32,109 @@ export async function makeThumb(bytes: Buffer): Promise<Buffer | null> {
     return null;
   }
 }
+
+export async function imageDimensions(bytes: Buffer): Promise<{ width: number; height: number } | null> {
+  const meta = await sharp(bytes).metadata().catch(() => null);
+  return meta?.width && meta.height ? { width: meta.width, height: meta.height } : null;
+}
+
+/** Re-encoded JPEG for a vision model: smaller than most originals, and a MIME type every provider accepts. */
+export async function imageForModel(bytes: Buffer, edge = 1280): Promise<Buffer | null> {
+  return sharp(bytes)
+    .rotate()
+    .resize(edge, edge, { fit: "inside", withoutEnlargement: true })
+    .flatten({ background: "#ffffff" })
+    .jpeg({ quality: 85 })
+    .toBuffer()
+    .catch(() => null);
+}
+
+// ─── Aspect ──────────────────────────────────────────────────────────────────────────────
+
+const KNOWN_ASPECTS: [string, number][] = [
+  ["9:16", 9 / 16],
+  ["4:5", 4 / 5],
+  ["1:1", 1],
+  ["16:9", 16 / 9],
+];
+
+/**
+ * "9:16", "4:5", "1:1", "16:9"… from a pixel size. Meta re-encodes to odd sizes (360×598, 391×480),
+ * and the feed crops or letterboxes a few percent anyway, so a size within 8 % of a standard shape
+ * counts as that shape; anything else is reported as its reduced ratio ("41:30").
+ */
+export function reduceAspect(w: number, h: number): string {
+  const ratio = w / h;
+  const near = KNOWN_ASPECTS.map(([name, r]) => ({ name, off: Math.abs(ratio / r - 1) })).sort((a, b) => a.off - b.off)[0]!;
+  if (near.off <= 0.08) return near.name;
+  const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+  const g = gcd(w, h);
+  return `${w / g}:${h / g}`;
+}
+
+/**
+ * The displayed shape of a stored thumbnail (makeThumb keeps the aspect). Null for Meta's 64×64
+ * `thumbnail_url` previews of our own ads, whose square shape says nothing about the creative.
+ */
+export async function thumbAspect(thumb: Buffer): Promise<string | null> {
+  const size = await imageDimensions(thumb);
+  if (!size || Math.max(size.width, size.height) < MIN_USEFUL_EDGE) return null;
+  return reduceAspect(size.width, size.height);
+}
+
+/** Below this long edge an image is a Marketing API preview, not the creative. */
+export const MIN_USEFUL_EDGE = 200;
+
+// ─── Perceptual hash: one creative across many ads ──────────────────────────────────────
+
+/**
+ * 64-bit difference hash (dHash) as 16 hex chars: grayscale, squeezed to 9×8, each bit = "is this
+ * pixel brighter than its right neighbour". Re-encodes, resizes and small overlays move only a few
+ * bits, so copies of one creative land within a small Hamming distance of each other.
+ */
+export async function visualHash(bytes: Buffer): Promise<string | null> {
+  try {
+    const { data, info } = await sharp(bytes)
+      .rotate()
+      .flatten({ background: "#ffffff" })
+      .grayscale()
+      .resize(9, 8, { fit: "fill" })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const ch = info.channels;
+    let hex = "";
+    for (let y = 0; y < 8; y++) {
+      let byte = 0;
+      for (let x = 0; x < 8; x++) {
+        const left = data[(y * 9 + x) * ch]!;
+        const right = data[(y * 9 + x + 1) * ch]!;
+        byte = (byte << 1) | (left > right ? 1 : 0);
+      }
+      hex += byte.toString(16).padStart(2, "0");
+    }
+    return hex;
+  } catch {
+    return null;
+  }
+}
+
+const HEX16 = /^[0-9a-f]{16}$/i;
+
+/** Differing bits between two visual hashes; Infinity when either is not a 16-hex hash. */
+export function hamming(a: string, b: string): number {
+  if (!HEX16.test(a) || !HEX16.test(b)) return Number.POSITIVE_INFINITY;
+  let distance = 0;
+  for (let i = 0; i < 16; i++) {
+    let x = parseInt(a[i]!, 16) ^ parseInt(b[i]!, 16);
+    while (x) {
+      distance += x & 1;
+      x >>= 1;
+    }
+  }
+  return distance;
+}
+
+// ─── ffmpeg ──────────────────────────────────────────────────────────────────────────────
 
 function run(bin: string, args: string[], timeoutMs = 90_000): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
@@ -70,22 +175,39 @@ export type KeyFrame = { atSec: number; jpegBase64: string };
 
 const SCENE_THRESHOLD = 0.3;
 
-function reduceAspect(w: number, h: number): string {
-  const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
-  const known: [string, number][] = [
-    ["9:16", 9 / 16],
-    ["4:5", 4 / 5],
-    ["1:1", 1],
-    ["16:9", 16 / 9],
-  ];
-  const ratio = w / h;
-  const near = known.find(([, r]) => Math.abs(r - ratio) < 0.03);
-  if (near) return near[0];
-  const g = gcd(w, h);
-  return `${w / g}:${h / g}`;
+/**
+ * Filmstrip moments: the hook (0.3 s, 1.5 s, 3 s) and the body (25/50/75 %), at most 6, at least
+ * 0.5 s apart so a short video does not get near-duplicate frames.
+ */
+export function keyFrameTimes(durationSec: number | null): number[] {
+  const d = durationSec && durationSec > 0 ? durationSec : null;
+  const wanted = [0.3, 1.5, 3, ...(d ? [d * 0.25, d * 0.5, d * 0.75] : [6])]
+    .filter((t) => !d || t < d - 0.05)
+    .sort((a, b) => a - b);
+  const times: number[] = [];
+  for (const t of wanted) {
+    if (times.length && t - times[times.length - 1]! < 0.5) continue;
+    times.push(Math.round(t * 10) / 10);
+  }
+  return times.slice(0, 6);
 }
 
-/** Measures a video and grabs up to 3 key frames. Null when ffmpeg is missing or the file is unreadable. */
+async function grabFrames(file: string, dir: string, times: number[], edge: number): Promise<KeyFrame[]> {
+  const frames: KeyFrame[] = [];
+  // Long edge = `edge`, whatever the orientation.
+  const scale = `scale='if(gt(iw,ih),${edge},-2)':'if(gt(iw,ih),-2,${edge})'`;
+  for (const [i, t] of times.entries()) {
+    const out = path.join(dir, `f${edge}_${i}.jpg`);
+    const ok = await run(FFMPEG, ["-hide_banner", "-y", "-ss", String(t), "-i", file, "-frames:v", "1", "-vf", scale, "-q:v", "6", out])
+      .then(() => true)
+      .catch(() => false);
+    const bytes = ok ? await readFile(out).catch(() => null) : null;
+    if (bytes?.byteLength) frames.push({ atSec: Math.round(t * 10) / 10, jpegBase64: bytes.toString("base64") });
+  }
+  return frames;
+}
+
+/** Measures a video and grabs up to 6 key frames. Null when ffmpeg is missing or the file is unreadable. */
 export async function measureVideo(bytes: Buffer): Promise<{ measurements: VideoMeasurements; frames: KeyFrame[] } | null> {
   if (!(await ffmpegAvailable())) return null;
   const dir = await mkdtemp(path.join(tmpdir(), "tnlu-ad-"));
@@ -139,19 +261,25 @@ export async function measureVideo(bytes: Buffer): Promise<{ measurements: Video
       loudnessLufs,
       silentStartSec,
     };
-
-    const frames: KeyFrame[] = [];
-    const at = [0.3, 3, durationSec ? durationSec / 2 : 6].filter((t, i, all) => (!durationSec || t < durationSec) && all.indexOf(t) === i);
-    for (const [i, t] of at.entries()) {
-      const out = path.join(dir, `f${i}.jpg`);
-      const ok = await run(FFMPEG, ["-hide_banner", "-ss", String(t), "-i", file, "-frames:v", "1", "-vf", `scale=${FRAME_EDGE}:-2`, "-q:v", "6", out])
-        .then(() => true)
-        .catch(() => false);
-      if (ok) frames.push({ atSec: Math.round(t * 10) / 10, jpegBase64: (await readFile(out)).toString("base64") });
-    }
+    const frames = await grabFrames(file, dir, keyFrameTimes(durationSec), FRAME_EDGE);
     return { measurements, frames };
   } catch {
     return null;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** Larger frames at given times, for a model that should read on-screen text (teardowns). Empty without ffmpeg. */
+export async function extractFrames(bytes: Buffer, times: number[], edge = 720): Promise<KeyFrame[]> {
+  if (!times.length || !(await ffmpegAvailable())) return [];
+  const dir = await mkdtemp(path.join(tmpdir(), "tnlu-frames-"));
+  try {
+    const file = path.join(dir, "ad.mp4");
+    await writeFile(file, bytes);
+    return await grabFrames(file, dir, times, edge);
+  } catch {
+    return [];
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
@@ -161,4 +289,19 @@ export async function measureVideo(bytes: Buffer): Promise<{ measurements: Video
 export function thumbFromFrames(frames: KeyFrame[]): Buffer | null {
   const first = frames[0];
   return first ? Buffer.from(first.jpegBase64, "base64") : null;
+}
+
+/**
+ * The gallery thumbnail of a video: its poster when that is a real image, else the first key frame.
+ * Our own ads' posters are the Marketing API's 64×64 `thumbnail_url` — useless as a picture and
+ * misleading as an aspect — so a frame of the actual video wins over those.
+ */
+export async function chooseVideoThumb(poster: Buffer | null, frames: KeyFrame[]): Promise<Buffer | null> {
+  if (poster) {
+    const size = await imageDimensions(poster);
+    if (size && Math.max(size.width, size.height) >= MIN_USEFUL_EDGE) return makeThumb(poster);
+  }
+  const frame = thumbFromFrames(frames);
+  if (frame) return makeThumb(frame);
+  return poster ? makeThumb(poster) : null;
 }

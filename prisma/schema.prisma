@@ -747,11 +747,47 @@ model CompetitorPage {
   lastSeenAt      DateTime  @default(now())
   lastPageScanAt  DateTime?
   classifiedAt    DateTime?
+  /// How the advertiser was first found: `keyword:<term>`, `advertiser_list:<term>` (the Ad
+  /// Library's advertiser filter for a search) or `manual`.
+  discoveredVia   String?
+  /// Advertiser facts beyond its ads, from the Ad Library typeahead (Instagram handle and
+  /// followers, likes, verification, page alias) and the ads themselves (landing domains) —
+  /// lib/competitors/advertisers.ts.
+  details         Json?
+  detailsAt       DateTime?
+  /// The last page-scoped walk: { total, read, complete, loads, shortfall, at } — complete means
+  /// the Ad Library listed every active ad (has_next_page=false on the last slice).
+  coverage        Json?
+  lastCompleteAt  DateTime?
+  /// Strategy profile Gemini wrote from this advertiser's analysed ads (lib/competitors/profiles.ts).
+  profile         Json?
+  profileAt       DateTime?
+  profileModel    String?
 
-  ads CompetitorAd[]
+  ads  CompetitorAd[]
+  days CompetitorPageDay[]
 
   @@index([status])
   @@map("competitor_page")
+}
+
+/// One row per advertiser per scan day (Pacific-time date, the Ad Library's own day): how many ads
+/// were live, launched and switched off. The time series behind share of voice, launch velocity
+/// and "who is scaling up". Written only from complete page walks, so every count is exact.
+model CompetitorPageDay {
+  id         String         @id @default(uuid())
+  pageId     String
+  page       CompetitorPage @relation(fields: [pageId], references: [pageId], onDelete: Cascade)
+  day        DateTime       @db.Date
+  activeAds  Int
+  cameraAds  Int?
+  newAds     Int
+  stoppedAds Int
+  likeCount  Int?
+  createdAt  DateTime       @default(now())
+
+  @@unique([pageId, day])
+  @@map("competitor_page_day")
 }
 
 /// One Ad Library ad (an "ad_archive_id"). `thumb` is the first image / video poster, fetched at
@@ -810,16 +846,69 @@ model CompetitorAd {
   analysisModel    String?
   analyzedAt       DateTime?
   analysisError    String?
+  /// Which reading schema produced `analysis`: 1 = the original AdReading, 2 = taxonomy v2
+  /// (lib/competitors/schemas.ts). Stats only ever compare ads of the same version.
+  analysisVersion  Int?
+  /// Landing domain printed on the ad (snapshot.caption), e.g. smart-camera.sakartveloshop.com.
+  landingDomain    String?
+  /// Every carousel / catalogue card: [{ title, body, linkDescription, linkUrl, caption }].
+  cards            Json?
+  /// Library flags that are not columns: { isAaaEligible, stateMediaLabel, antiScamLimited,
+  /// totalActiveTimeSec, extraTexts, extraLinks }.
+  flags            Json?
+  /// Creative files archived on disk under COMPETITOR_MEDIA_DIR: [{ kind, file, bytes, mimeType }].
+  /// Meta's CDN links expire and stopped ads vanish, so re-analysis reads from here.
+  archive          Json?
+  /// 64-bit perceptual hash (16 hex chars) of the first image / video poster: copies of one
+  /// creative across ads share it (lib/competitors/concepts.ts).
+  visualHash       String?
+  conceptId        String?
+  concept          CompetitorConcept? @relation(fields: [conceptId], references: [id], onDelete: SetNull)
+  /// "Why it works" teardown by a Pro model, for winners and our best ads (schemas.ts AdTeardown).
+  teardown         Json?
+  teardownModel    String?
+  teardownAt       DateTime?
 
   @@index([pageId])
   @@index([tier])
   @@index([isActive])
   @@index([relevance])
+  @@index([conceptId])
+  @@index([visualHash])
   @@map("competitor_ad")
 }
 
+/// One creative idea launched as one or more ads: the same video/image (perceptual hash) from the
+/// same advertiser. Advertisers relaunch and duplicate what works, so a concept's span and number
+/// of launches are stronger winner signals than any single ad id's lifetime.
+model CompetitorConcept {
+  id            String         @id @default(uuid())
+  pageId        String
+  /// Competitor concepts: the perceptual hash of the creative. Our own ads (no reliable picture
+  /// hash across re-uploads) use a hash of their family key — the video id, else the normalised copy.
+  visualHash    String
+  source        String         @default("ad_library")
+  adCount       Int            @default(1)
+  activeAdCount Int            @default(0)
+  /// Distinct start days among its ads — each is a (re)launch.
+  launches      Int            @default(1)
+  firstStart    DateTime
+  lastSeenAt    DateTime
+  spanDays      Float          @default(0)
+  maxCollation  Int?
+  tier          String?
+  score         Float?
+  updatedAt     DateTime       @updatedAt
+  ads           CompetitorAd[]
+
+  @@unique([pageId, visualHash])
+  @@index([tier])
+  @@map("competitor_concept")
+}
+
 /// Search terms the discovery loop runs. "expanded" terms were proposed by Gemini from real
-/// competitor ads; "manual" ones were added by the owner.
+/// competitor ads; "manual" ones were added (or re-enabled) by the owner; "auto_off" ones were
+/// switched off after 5 complete runs that surfaced no competitor.
 model CompetitorKeyword {
   id              String    @id @default(uuid())
   term            String    @unique
@@ -831,6 +920,15 @@ model CompetitorKeyword {
   /// keeping.
   competitorHits  Int       @default(0)
   createdAt       DateTime  @default(now())
+  /// Ads actually read on the last run, and whether that run listed every match
+  /// (has_next_page=false) — `lastResultCount` is only what the library claims.
+  lastReadCount   Int?
+  lastComplete    Boolean?
+  /// Advertisers the Ad Library's own advertiser filter lists for this term.
+  lastAdvertiserCount Int?
+  lastFullWalkAt  DateTime?
+  /// Complete runs (every match listed) — what the auto switch-off counts.
+  runs            Int       @default(0)
 
   @@map("competitor_keyword")
 }
@@ -879,4 +977,159 @@ model CompetitorAdIdea {
 
   @@index([createdAt])
   @@map("competitor_ad_idea")
+}
+
+/// Jev's labels for one analysed Messenger conversation (conversation_analysis): the product type
+/// and which objections / use cases it raises — aggregated per product for the advisor and the
+/// pre-flight checker. Never stores names, phones or addresses.
+model CompetitorCustomerVoice {
+  id             String   @id @default(uuid())
+  conversationId String   @unique
+  outcomeTier    String
+  productType    String?
+  objections     String[] @default([])
+  useCases       String[] @default([])
+  /// Jev's probabilities per label: { objections: { key: p }, useCases: { key: p } }.
+  probabilities  Json?
+  /// conversation_analysis.analyzedAt the labels were computed from — relabel when it changes.
+  sourceAnalyzedAt DateTime
+  model          String
+  labeledAt      DateTime @default(now())
+
+  @@index([productType])
+  @@map("competitor_customer_voice")
+}
+
+/// A conversation with the ad advisor (/competitors/advisor).
+model AdvisorThread {
+  id         String           @id @default(uuid())
+  title      String
+  productSku String?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+  messages   AdvisorMessage[]
+
+  @@index([updatedAt])
+  @@map("advisor_thread")
+}
+
+/// One turn. Assistant turns are written by a background job: `status` running → done | error,
+/// `steps` is the live log of tool calls the UI polls.
+model AdvisorMessage {
+  id         String        @id @default(uuid())
+  threadId   String
+  thread     AdvisorThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  /// user | assistant
+  role       String
+  content    String        @default("")
+  status     String        @default("done")
+  steps      Json?
+  /// Structured "how to win" guide when the question is what ad to make (schemas.ts AdPlaybook).
+  playbook   Json?
+  /// Jev's post-checks of the playbook copy (unsupported claims, native Georgian).
+  checks     Json?
+  model      String?
+  costUsd    Float?
+  error      String?
+  createdAt  DateTime      @default(now())
+  finishedAt DateTime?
+
+  @@index([threadId, createdAt])
+  @@map("advisor_message")
+}
+
+/// A pre-flight check of one of OUR draft ads (/competitors/check): read and judged exactly like
+/// competitor ads, then compared with what wins (schemas.ts AdScorecard).
+model CompetitorAdCheck {
+  id           String    @id @default(uuid())
+  createdAt    DateTime  @default(now())
+  finishedAt   DateTime?
+  /// running | done | error
+  status       String    @default("running")
+  productSku   String
+  primaryText  String?
+  headline     String?
+  cta          String?
+  /// video | image | null (text only)
+  mediaKind    String?
+  /// Relative to COMPETITOR_MEDIA_DIR.
+  mediaFile    String?
+  measurements Json?
+  frames       Json?
+  reading      Json?
+  decisions    Json?
+  scorecard    Json?
+  steps        Json?
+  model        String?
+  costUsd      Float?
+  error        String?
+
+  @@index([createdAt])
+  @@map("competitor_ad_check")
+}
+
+/// What each Meta data source returns for our tokens right now (lib/meta/sources.ts probe):
+/// ok | partial | empty | needs_permission | needs_feature | needs_2fa | wrong_token |
+/// not_accessible | ad_library_auth | error. Sync jobs skip a blocked source instead of failing,
+/// and the dashboard shows the step that unlocks it.
+model MetaCapability {
+  id               String   @id @default(uuid())
+  source           String   @unique
+  status           String
+  code             Int?
+  subcode          Int?
+  message          String?
+  fbtraceId        String?
+  apiVersionServed String?
+  fieldsMissing    String[] @default([])
+  detail           Json?
+  checkedAt        DateTime @default(now())
+
+  @@map("meta_capability")
+}
+
+/// Lifetime creative performance of one of our ads (Marketing API, paid delivery only). Hook rate
+/// = views3s / impressions, hold rate = thruplays / views3s. Page-level video insights (which mix
+/// paid and organic) are never summed into these.
+model AdCreativeStat {
+  id               String    @id @default(uuid())
+  adId             String    @unique
+  /// The page the ad promotes — the shared ad account also runs other businesses' ads.
+  pageId           String?
+  videoId          String?
+  videoLengthSec   Float?
+  impressions      Int
+  reach            Int?
+  frequency        Float?
+  spend            Float
+  clicks           Int?
+  inlineLinkClicks Int?
+  plays            Int?
+  views3s          Int?
+  thruplays        Int?
+  p25              Int?
+  p50              Int?
+  p75              Int?
+  p95              Int?
+  p100             Int?
+  views15s         Int?
+  views30s         Int?
+  avgWatchSec      Float?
+  costPerThruplay  Float?
+  /// video_play_curve_actions values (starts at 100).
+  curve            Json?
+  /// { quality, engagement, conversion } as Meta reports them (often UNKNOWN).
+  rankings         Json?
+  /// Rows by publisher_platform × platform_position with the same video fields.
+  byPlacement      Json?
+  igMediaId        String?
+  igLikes          Int?
+  igComments       Int?
+  firstDay         DateTime?
+  lastDay          DateTime?
+  raw              Json?
+  fetchedAt        DateTime  @default(now())
+
+  @@index([pageId])
+  @@map("ad_creative_stat")
 }

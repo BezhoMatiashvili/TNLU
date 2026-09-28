@@ -13,7 +13,25 @@ export type RunSummary = {
   finishedAt: string | null;
   error: string | null;
   log: { at: string; msg: string }[];
+  /** facebook.com requests the run made (the scan's scarce resource). */
+  requests?: number;
+  stats?: Record<string, unknown> | null;
 };
+
+/** "9/11 competitors read completely · 12 new advertisers · 2 full keyword walks" from a finished run's stats. */
+function coverageLine(stats: Record<string, unknown> | null | undefined): string | null {
+  if (!stats) return null;
+  const n = (key: string) => (typeof stats[key] === "number" ? (stats[key] as number) : null);
+  const complete = n("pagesComplete");
+  const partial = n("pagesPartial");
+  const parts = [
+    complete !== null || partial !== null ? `${complete ?? 0}/${(complete ?? 0) + (partial ?? 0)} competitors read completely` : null,
+    n("newAdvertisers") ? `${n("newAdvertisers")} new advertisers` : null,
+    n("keywordWalks") ? `${n("keywordWalks")} full keyword walks` : null,
+    n("stoppedDetected") ? `${n("stoppedDetected")} ads switched off` : null,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
+}
 
 const STATUS_VARIANT: Record<string, "success" | "warning" | "critical" | "accent"> = {
   running: "accent",
@@ -63,7 +81,7 @@ export function ScanNow({ initialRun }: { initialRun: RunSummary | null }) {
     }
   }
 
-  const lines = run?.log.slice(-8) ?? [];
+  const lines = run?.log.slice(-10) ?? [];
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -74,9 +92,11 @@ export function ScanNow({ initialRun }: { initialRun: RunSummary | null }) {
         {run && (
           <span className="text-xs text-foreground-muted">
             {running ? "started" : "last run"} {new Date(run.finishedAt ?? run.startedAt).toLocaleString()}
+            {run.requests ? ` · ${run.requests} facebook.com requests` : ""}
           </span>
         )}
       </div>
+      {!running && coverageLine(run?.stats) && <p className="text-sm text-foreground-muted">{coverageLine(run?.stats)}</p>}
       {error && <p className="text-sm text-critical">{error}</p>}
       {run?.error && !running && <p className="text-sm text-warning wrap-anywhere">{run.error}</p>}
       {lines.length > 0 && (
@@ -88,7 +108,12 @@ export function ScanNow({ initialRun }: { initialRun: RunSummary | null }) {
           ))}
         </ul>
       )}
-      {running && <p className="text-xs text-foreground-muted">A scan takes a few minutes: pages are read a few seconds apart, then Gemini watches each new camera ad.</p>}
+      {running && (
+        <p className="text-xs text-foreground-muted">
+          A scan takes 10-20 minutes: every competitor page and search term is read to the end, a few seconds between pages, then Gemini
+          watches each new camera ad.
+        </p>
+      )}
     </div>
   );
 }

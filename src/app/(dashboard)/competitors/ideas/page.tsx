@@ -3,12 +3,26 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/ui/page-header";
 import { CopyButton } from "@/components/competitors/copy-button";
-import { listIdeas } from "@/lib/competitors/ideas";
+import { listIdeas, type IdeaJev } from "@/lib/competitors/ideas";
 import { humanize } from "@/lib/competitors/labels";
 
 const level = (score: number, levels: string[]) => levels[Math.round(score)] ?? "—";
 const HOOK = ["weak", "average", "strong", "excellent"];
 const CLARITY = ["unclear", "partly clear", "clear", "crystal clear"];
+
+/** Jev's truth checks against our product facts (older ideas only have unsupportedClaim). */
+function truthWarnings(jev: IdeaJev | undefined): string[] {
+  if (!jev) return [];
+  const out: string[] = [];
+  if ((jev.unsupportedClaim ?? 0) >= 0.5) out.push(`this may promise something our product facts don't back (${Math.round(jev.unsupportedClaim! * 100)}%)`);
+  if ((jev.borrowsOtherProduct ?? 0) >= 0.5) out.push(`this may claim another product's feature (${Math.round(jev.borrowsOtherProduct! * 100)}%)`);
+  if ((jev.unconfirmedTerm ?? 0) >= 0.5) out.push(`this relies on a term you have not confirmed yet (${Math.round(jev.unconfirmedTerm! * 100)}%)`);
+  return out;
+}
+
+function Scale({ label, value }: { label: string; value: number }) {
+  return <Badge variant={value >= 2 ? "success" : value >= 1.5 ? "accent" : "warning"}>{label} {value.toFixed(1)}/3</Badge>;
+}
 
 export default async function CompetitorIdeasPage() {
   const ideas = await listIdeas(20);
@@ -17,7 +31,7 @@ export default async function CompetitorIdeasPage() {
       <PageHeader
         back={{ href: "/competitors/insights", label: "What makes an ad win" }}
         title="Ad ideas"
-        description={<>Ads Gemini 2.5 Pro wrote for our products from winning competitor patterns, each scored by Jev on the scales that separate winners from losers.</>}
+        description={<>Ads written for our products from winning competitor patterns, each scored by Jev on the scales that separate winners from losers and checked against our product facts.</>}
       />
       {ideas.length === 0 && <p className="text-sm text-foreground-muted">No ideas yet — write some from the report page or from any competitor ad.</p>}
       {ideas.map((idea) => (
@@ -44,17 +58,26 @@ export default async function CompetitorIdeasPage() {
                   <span className="font-medium">{v.name}</span>
                   <Badge>{v.cta.replace(/_/g, " ").toLowerCase()}</Badge>
                 </div>
-                {v.jev?.unsupportedClaim !== undefined && v.jev.unsupportedClaim >= 0.5 && (
-                  <p className="rounded-md bg-critical/10 px-2 py-1 text-xs text-critical">
-                    Jev: this may promise something our product facts don&apos;t back ({Math.round(v.jev.unsupportedClaim * 100)}%) — check before using.
+                {truthWarnings(v.jev).map((w) => (
+                  <p key={w} className="rounded-md bg-critical/10 px-2 py-1 text-xs text-critical">
+                    Jev: {w} — check before using.
                   </p>
+                ))}
+                {v.jev && v.jev.thumbStop !== undefined && (
+                  <div className="flex flex-wrap gap-1 text-xs">
+                    <Scale label="thumb-stop" value={v.jev.thumbStop} />
+                    {v.jev.hookRelevance !== undefined && <Scale label="relevance" value={v.jev.hookRelevance} />}
+                    {v.jev.nativeGeorgianQuality !== undefined && <Scale label="native Georgian" value={v.jev.nativeGeorgianQuality} />}
+                    {v.jev.offerStrength !== undefined && <Scale label="offer" value={v.jev.offerStrength} />}
+                    {v.jev.ctaClarity !== undefined && <Scale label="CTA" value={v.jev.ctaClarity} />}
+                  </div>
                 )}
-                {v.jev && (
+                {v.jev && v.jev.thumbStop === undefined && v.jev.hookStrength !== undefined && (
                   <div className="flex flex-wrap gap-1 text-xs">
                     <Badge variant={v.jev.hookStrength >= 2 ? "success" : "warning"}>hook {level(v.jev.hookStrength, HOOK)}</Badge>
-                    <Badge variant={v.jev.offerClarity >= 2 ? "success" : "warning"}>offer {level(v.jev.offerClarity, CLARITY)}</Badge>
-                    <Badge variant={v.jev.localFeel >= 0.5 ? "success" : "warning"}>local {Math.round(v.jev.localFeel * 100)}%</Badge>
-                    <Badge>{humanize(v.jev.hookType)}</Badge>
+                    {v.jev.offerClarity !== undefined && <Badge variant={v.jev.offerClarity >= 2 ? "success" : "warning"}>offer {level(v.jev.offerClarity, CLARITY)}</Badge>}
+                    {v.jev.localFeel !== undefined && <Badge variant={v.jev.localFeel >= 0.5 ? "success" : "warning"}>local {Math.round(v.jev.localFeel * 100)}%</Badge>}
+                    {v.jev.hookType && <Badge>{humanize(v.jev.hookType)}</Badge>}
                   </div>
                 )}
                 <p className="text-sm font-medium">{v.headline}</p>

@@ -16,6 +16,7 @@ const LINKS: { href: string; label: string; icon: IconName }[] = [
   { href: "/inventory", label: "Inventory", icon: "box" },
   { href: "/offers", label: "Offers", icon: "gift" },
   { href: "/competitors", label: "Competitors", icon: "radar" },
+  { href: "/competitors/advisor", label: "Ad advisor", icon: "sparkles" },
   { href: "/settings", label: "Settings", icon: "settings" },
 ];
 
@@ -26,11 +27,14 @@ export function isNavLinkActive(pathname: string, href: string) {
 
 export function SidebarNav() {
   const pathname = usePathname();
+  // Nested sections (/competitors and /competitors/advisor) both match by prefix: only the most
+  // specific one is highlighted.
+  const activeHref = LINKS.filter((link) => isNavLinkActive(pathname, link.href)).sort((a, b) => b.href.length - a.href.length)[0]?.href;
 
   return (
     <nav className="flex flex-col gap-1">
       {LINKS.map((link) => {
-        const active = isNavLinkActive(pathname, link.href);
+        const active = link.href === activeHref;
         return (
           <Link
             key={link.href}

@@ -47,3 +47,6 @@ next-env.d.ts
 # python
 __pycache__/
 *.pyc
+
+# Competitor ad creatives archived for re-analysis (lib/competitors/archive.ts)
+/.data/
