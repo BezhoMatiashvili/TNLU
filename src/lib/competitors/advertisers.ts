@@ -81,9 +81,22 @@ export async function discoverFromAdvertiserList(
  * before Jev can judge it. Pages whose ads arrived through keyword searches are already judgeable.
  * `discoveredBefore` leaves out today's finds: the same scan's keyword walks store most of their ads.
  */
+const GEORGIAN = /[Ⴀ-ჿ]/;
+
+/**
+ * Likelihood that a listed advertiser is a Georgian seller, from what the list gives us: a Georgian
+ * page name, or being found by a Georgian search term. A broad English term ("security camera")
+ * lists dozens of foreign pages (drama apps, Chinese factories) that would otherwise take the first
+ * reads away from local sellers for days. Exported for tests.
+ */
+export function firstWalkPriority(page: { name: string; discoveredVia: string | null }): number {
+  const term = page.discoveredVia?.slice(DISCOVERED_VIA_LIST.length) ?? "";
+  return (GEORGIAN.test(page.name) ? 2 : 0) + (GEORGIAN.test(term) ? 1 : 0);
+}
+
 export async function firstWalkQueue(limit: number, discoveredBefore?: Date): Promise<{ pageId: string; name: string }[]> {
   if (limit <= 0) return [];
-  return prisma.competitorPage.findMany({
+  const waiting = await prisma.competitorPage.findMany({
     where: {
       lastPageScanAt: null,
       status: "candidate",
@@ -92,9 +105,14 @@ export async function firstWalkQueue(limit: number, discoveredBefore?: Date): Pr
       ...(discoveredBefore ? { firstSeenAt: { lt: discoveredBefore } } : {}),
     },
     orderBy: { firstSeenAt: "asc" },
-    take: limit,
-    select: { pageId: true, name: true },
+    select: { pageId: true, name: true, discoveredVia: true, firstSeenAt: true },
   });
+  // Stable sort: most likely local sellers first, oldest discovery first within a priority.
+  return waiting
+    .map((page, i) => ({ page, i, p: firstWalkPriority(page) }))
+    .sort((a, b) => b.p - a.p || a.i - b.i)
+    .slice(0, limit)
+    .map(({ page }) => ({ pageId: page.pageId, name: page.name }));
 }
 
 export async function firstWalkBacklog(): Promise<number> {

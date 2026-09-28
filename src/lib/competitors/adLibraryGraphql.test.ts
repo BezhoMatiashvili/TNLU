@@ -78,3 +78,12 @@ test("typeahead page results keep Instagram and verification facts, tolerating o
     },
   ]);
 });
+
+test("first reads go to likely Georgian sellers before foreign pages from broad English terms", async () => {
+  const { firstWalkPriority } = await import("./advertisers");
+  const georgianName = firstWalkPriority({ name: "უსაფრთხო სახლი", discoveredVia: "advertiser_list:security camera" });
+  const georgianTerm = firstWalkPriority({ name: "CHIPI", discoveredVia: "advertiser_list:კამერა" });
+  const foreign = firstWalkPriority({ name: "Drama Rush Hub", discoveredVia: "advertiser_list:security camera" });
+  assert.ok(georgianName > georgianTerm && georgianTerm > foreign);
+  assert.equal(foreign, 0);
+});
