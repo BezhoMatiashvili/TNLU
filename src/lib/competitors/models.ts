@@ -152,6 +152,10 @@ async function postJson(url: string, body: unknown, timeoutMs: number): Promise<
     // 402 here is OpenRouter's in-flight budget, which clears as other requests finish.
     throw new ModelError(message, res.status === 429 || res.status === 402 || res.status >= 500);
   }
+  // Keep the cached balance honest between reads, so parallel work (a scan plus several advisor
+  // turns) cannot spend past the floor during the 5-minute cache window.
+  const cost = (json as { usage?: { cost?: unknown } }).usage?.cost;
+  if (typeof cost === "number" && creditCache?.remaining != null) creditCache.remaining -= cost;
   return json;
 }
 

@@ -67,7 +67,12 @@ export async function runPostCollection(say: Say, stats: ScanStats): Promise<voi
     const own = await syncOwnAds();
     await say(`Our own ads: ${own.synced} synced with spend and conversations${own.removed ? `, ${own.removed} other businesses' ads removed` : ""}${own.failed ? `, ${own.failed} failed` : ""}.`);
     const creative = await syncCreativeStats();
-    await say(creative.skipped ? `Creative stats skipped: ${creative.skipped}` : `Creative stats (hook rate, hold rate, retention) read for ${creative.ads} of our ads.`);
+    // `skipped` is the reason when nothing was read, and a note (deferred extras) otherwise.
+    await say(
+      creative.ads === 0 && creative.skipped
+        ? `Creative stats skipped: ${creative.skipped}`
+        : `Creative stats (hook rate, hold rate, retention) read for ${creative.ads} of our ads${creative.skipped ? ` — ${creative.skipped}` : ""}.`,
+    );
     await refreshOwnAdMetrics();
     const tiers = await rescoreOwnAds();
     stats.ownJudged = tiers.judged;
