@@ -1,3 +1,4 @@
+import Anthropic from "@anthropic-ai/sdk";
 import { requireEnv } from "@/lib/meta/client";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -58,6 +59,12 @@ type ProviderMessage = {
   role: string;
   content?: string | null;
   tool_calls?: ProviderToolCall[];
+  /**
+   * Anthropic only: the assistant turn's raw content blocks, sent back verbatim on the next
+   * round. Thinking blocks must be passed back unchanged within a tool loop, and rebuilding
+   * the turn from text + tool_calls would drop them.
+   */
+  anthropicContent?: Anthropic.Beta.BetaContentBlock[];
 };
 
 type ProviderResponse = {
@@ -248,6 +255,177 @@ async function postToOpenRouter(
 }
 
 /**
+ * Claude (Anthropic API) as the bot's model — used whenever ANTHROPIC_API_KEY is set, unless
+ * BOT_LLM_PROVIDER=openrouter forces the old Gemini path (the rollback switch, no deploy
+ * needed). runBotTurn keeps building its turn in the OpenAI chat shape it was written for;
+ * toAnthropicRequest translates that shape per request, so every guard in runBotTurn runs
+ * unchanged on either provider.
+ *
+ * Settings, per Anthropic's Claude Sonnet 5.5 guidance for chat:
+ *  - effort "low" (BOT_LLM_EFFORT overrides): at low the model skips thinking on most simple
+ *    messages, which is what keeps a Messenger reply fast.
+ *  - block_binding drop_block: runBotTurn's isValidReply retry REPLACES its previous
+ *    correction note, an edit of earlier history. Without this, a thinking block produced
+ *    after that note would make the next request a 400 on accounts under the
+ *    preserved-thinking check, instead of just being dropped.
+ *  - fallbacks "default": a safety-classifier decline is retried server-side where it can be.
+ */
+let anthropicClient: Anthropic | null = null;
+
+function anthropicEnabled(): boolean {
+  return Boolean(process.env.ANTHROPIC_API_KEY) && process.env.BOT_LLM_PROVIDER !== "openrouter";
+}
+
+function toAnthropicRequest(messages: Record<string, unknown>[]): {
+  system: string;
+  messages: Anthropic.Beta.BetaMessageParam[];
+} {
+  let system = "";
+  const out: Anthropic.Beta.BetaMessageParam[] = [];
+  // Every tool result of one round goes back in a single user message.
+  let pendingResults: Anthropic.Beta.BetaToolResultBlockParam[] = [];
+  const flushResults = () => {
+    if (pendingResults.length > 0) {
+      out.push({ role: "user", content: pendingResults });
+      pendingResults = [];
+    }
+  };
+
+  for (const m of messages) {
+    const text = typeof m.content === "string" ? m.content.trim() : "";
+    if (m.role === "system") {
+      system = system ? `${system}\n\n${text}` : text;
+      continue;
+    }
+    if (m.role === "tool") {
+      pendingResults.push({ type: "tool_result", tool_use_id: String(m.tool_call_id), content: text || "null" });
+      continue;
+    }
+    flushResults();
+
+    if (m.role === "assistant") {
+      const raw = (m as ProviderMessage).anthropicContent;
+      if (raw?.length) {
+        out.push({ role: "assistant", content: raw as unknown as Anthropic.Beta.BetaContentBlockParam[] });
+        continue;
+      }
+      // History turns, and the synthetic code-style call above, have no raw blocks.
+      const blocks: Anthropic.Beta.BetaContentBlockParam[] = [];
+      if (text) blocks.push({ type: "text", text });
+      for (const call of (m.tool_calls as ProviderToolCall[] | undefined) ?? []) {
+        let input: unknown = {};
+        try {
+          input = call.function?.arguments ? JSON.parse(call.function.arguments) : {};
+        } catch {
+          input = {};
+        }
+        blocks.push({ type: "tool_use", id: call.id, name: call.function?.name ?? "", input });
+      }
+      if (blocks.length > 0) out.push({ role: "assistant", content: blocks });
+      continue;
+    }
+
+    // The API rejects empty text blocks; a photo-only customer message has no text.
+    if (text) out.push({ role: "user", content: text });
+  }
+  flushResults();
+
+  // The API requires the first message to be the user's, but a thread the page opened (an
+  // ad greeting, a human reply) starts with an assistant turn.
+  if (out[0]?.role === "assistant") {
+    out.unshift({ role: "user", content: "[Conversation started by the page.]" });
+  }
+  return { system, messages: out };
+}
+
+async function postToAnthropic(
+  messages: Record<string, unknown>[],
+  tools: BotTool[],
+  signal?: AbortSignal,
+): Promise<{ message: ProviderMessage; finishReason: string }> {
+  anthropicClient ??= new Anthropic({ apiKey: requireEnv("ANTHROPIC_API_KEY") });
+  const request = toAnthropicRequest(messages);
+  const effort = (process.env.BOT_LLM_EFFORT || "low") as "low" | "medium" | "high";
+  const startedAt = Date.now();
+
+  let response: Anthropic.Beta.BetaMessage;
+  try {
+    response = await anthropicClient.beta.messages.create(
+      {
+        model: process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5",
+        max_tokens: 4096,
+        // Cached: tools + system prompt (with its catalog) are the same on every request
+        // of a turn and across customers, so later rounds only pay for the conversation.
+        ...(request.system
+          ? { system: [{ type: "text" as const, text: request.system, cache_control: { type: "ephemeral" as const } }] }
+          : {}),
+        messages: request.messages,
+        ...(tools.length > 0
+          ? {
+              tools: tools.map((tool) => ({
+                name: tool.name,
+                description: tool.description,
+                input_schema: tool.parameters as Anthropic.Beta.BetaTool.InputSchema,
+              })),
+            }
+          : {}),
+        thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } },
+        output_config: { effort },
+        fallbacks: "default",
+        betas: ["server-side-fallback-2026-07-01", "thinking-binding-controls-2026-08-01"],
+      },
+      { signal },
+    );
+  } catch (err) {
+    // Every provider failure must surface as LlmError, so the reply paths' existing catch
+    // turns it into a fallback reply instead of an unhandled throw.
+    if (err instanceof Anthropic.APIUserAbortError || err instanceof Anthropic.APIConnectionTimeoutError) {
+      throw new LlmError("Anthropic request exceeded the turn deadline.");
+    }
+    if (err instanceof Anthropic.APIError) {
+      throw new LlmError(`Anthropic API error${err.status ? ` ${err.status}` : ""}: ${err.message}`);
+    }
+    throw err;
+  }
+
+  const usage = response.usage;
+  console.log(
+    `[bot] ${response.model} ${Date.now() - startedAt}ms stop=${response.stop_reason} in=${usage.input_tokens} cache_read=${usage.cache_read_input_tokens ?? 0} out=${usage.output_tokens}`,
+  );
+
+  if (response.stop_reason === "refusal") {
+    throw new LlmError(`The model declined to answer (${response.stop_details?.category ?? "no category"}).`);
+  }
+
+  const text = response.content
+    .filter((block): block is Anthropic.Beta.BetaTextBlock => block.type === "text")
+    .map((block) => block.text)
+    .join("\n\n")
+    .trim();
+  const toolUses = response.content.filter(
+    (block): block is Anthropic.Beta.BetaToolUseBlock => block.type === "tool_use",
+  );
+
+  return {
+    message: {
+      role: "assistant",
+      content: text || null,
+      ...(toolUses.length > 0
+        ? {
+            tool_calls: toolUses.map((block) => ({
+              id: block.id,
+              type: "function",
+              function: { name: block.name, arguments: JSON.stringify(block.input ?? {}) },
+            })),
+          }
+        : {}),
+      anthropicContent: response.content,
+    },
+    finishReason: response.stop_reason ?? "unknown",
+  };
+}
+
+/**
  * One customer message in, one reply out — running the model's tool calls in between.
  *
  * Tools are how the bot stops being a brochure that guesses and starts being a
@@ -327,13 +505,15 @@ export async function runBotTurn({
   let lastCorrection: Record<string, unknown> | null = null;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
-    const { message, finishReason } = await postToOpenRouter(
-      {
-        messages,
-        ...(toolSchema.length > 0 ? { tools: toolSchema, tool_choice: "auto" } : {}),
-      },
-      signal,
-    );
+    const { message, finishReason } = anthropicEnabled()
+      ? await postToAnthropic(messages, tools, signal)
+      : await postToOpenRouter(
+          {
+            messages,
+            ...(toolSchema.length > 0 ? { tools: toolSchema, tool_choice: "auto" } : {}),
+          },
+          signal,
+        );
 
     const requested = message.tool_calls ?? [];
     if (requested.length === 0) {
@@ -403,7 +583,7 @@ export async function runBotTurn({
             );
             continue;
           }
-          throw new LlmError(`OpenRouter kept answering in unexecuted tool-call code instead of text (${finishReason}).`);
+          throw new LlmError(`The model kept answering in unexecuted tool-call code instead of text (${finishReason}).`);
         }
 
         // The raw transcript (a role label, or the customer's own message handed back)
@@ -419,7 +599,7 @@ export async function runBotTurn({
             );
             continue;
           }
-          throw new LlmError(`OpenRouter kept leaking the raw transcript instead of a reply (${finishReason}).`);
+          throw new LlmError(`The model kept leaking the raw transcript instead of a reply (${finishReason}).`);
         }
 
         const invalidReason = isValidReply?.(reply);
@@ -468,7 +648,7 @@ export async function runBotTurn({
             messages.push(lastCorrection);
             continue;
           }
-          throw new LlmError(`OpenRouter kept answering with an invalid reply: ${invalidReason} (${finishReason}).`);
+          throw new LlmError(`The model kept answering with an invalid reply: ${invalidReason} (${finishReason}).`);
         }
 
         return { text: reply, actions, toolCalls };
@@ -480,7 +660,7 @@ export async function runBotTurn({
         console.warn(`[bot] empty response (${finishReason}), retry ${emptyRetries}/${MAX_EMPTY_RETRIES}`);
         continue;
       }
-      throw new LlmError(`OpenRouter returned an empty reply (${finishReason}).`);
+      throw new LlmError(`The model returned an empty reply (${finishReason}).`);
     }
 
     messages.push(message as unknown as Record<string, unknown>);
