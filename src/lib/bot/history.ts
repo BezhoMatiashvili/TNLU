@@ -160,13 +160,14 @@ export function rowsToChatTurns(
  */
 export async function buildChatHistory(
   conversationId: string,
-  opts: { excludeMessageIds?: string[] } = {},
+  opts: { excludeMessageIds?: string[]; since?: Date } = {},
 ): Promise<ChatTurn[]> {
   const exclude = opts.excludeMessageIds ?? [];
   const rows = await prisma.message.findMany({
     where: {
       conversationId,
       ...(exclude.length > 0 ? { messageId: { notIn: exclude } } : {}),
+      ...(opts.since ? { createdTime: { gte: opts.since } } : {}),
     },
     // Newest-first with a tiebreak so the slab itself is stable; sortHistoryRows re-orders.
     orderBy: [{ createdTime: "desc" }, { messageId: "desc" }],

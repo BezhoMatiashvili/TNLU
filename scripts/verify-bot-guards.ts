@@ -1,5 +1,7 @@
 import "dotenv/config";
 import {
+  detectReplyLanguage,
+  isEnglishReply,
   isGeorgianReply,
   isGreetingOnly,
   MAX_REPLY_CHARS,
@@ -191,6 +193,58 @@ function main() {
     ]) {
       check("real Georgian passes", isGeorgianReply(good), JSON.stringify(good.slice(0, 34)));
     }
+  }
+
+  console.log("\nReply language");
+  {
+    // Georgian is the default: Georgian script, and Georgian typed in Latin letters, which is
+    // how many customers here write. Shared Latin spellings ("is", "me", "da") must not tip a
+    // Georgian message into English.
+    for (const georgian of [
+      "გამარჯობა, რა ღირს სოლარის კამერა?",
+      "ra girs es kamera?",
+      "me minda is kamera",
+      "gamarjoba ramdeni lari ghirs?",
+      "fasi?",
+      "camera",
+      "solaris kamera mainteresebs, aris maragshi?",
+      "4G kamera ra girs da sad mitana xdeba?",
+      // Meta's tap-to-send ad questions and call notices: English text, Georgian customer.
+      "What services do you offer?",
+      "How much do your services cost?",
+      "Is anyone available to chat?",
+      "Can you tell me more about your ad?",
+      "You missed a call from Beqa.",
+    ]) {
+      check("Georgian customer gets a Georgian reply", detectReplyLanguage(georgian) === "ka", JSON.stringify(georgian));
+    }
+    for (const english of [
+      "Hello, how much is the solar 4G camera?",
+      "How much?",
+      "Do you have it in stock?",
+      "I want to order the WiFi camera please",
+      "Are you a bot?",
+      "Hi, what is the delivery price to Batumi?",
+      "Can I talk to a real person?",
+      "Is it available?",
+      "Is this camera good for night?",
+    ]) {
+      check("English customer gets an English reply", detectReplyLanguage(english) === "en", JSON.stringify(english));
+    }
+
+    check("an English reply passes when English was asked for",
+      validateSalesReply("The solar 4G camera is 250 GEL and in stock. Shall I order it for you?", CATALOG, "en") === null,
+      "English reply, English customer");
+    check("a Georgian reply is retried when English was asked for",
+      validateSalesReply("გამარჯობა! რა ტიპის კამერა გაინტერესებთ?", CATALOG, "en") === "it was not written in English",
+      "Georgian reply, English customer");
+    check("an English reply is still rejected for a Georgian customer",
+      validateSalesReply("Sure. What kind of camera are you looking for?", CATALOG) === "it was not written in Georgian",
+      "default language stays Georgian");
+    check("an out-of-stock price is caught in English too",
+      validateSalesReply("The WiFi indoor camera costs 150 GEL.", CATALOG, "en") !== null,
+      "GEL spelling");
+    check("isEnglishReply rejects emoji-only", !isEnglishReply("😊👍"), "no letters at all");
   }
 
   console.log("\nOut-of-stock price quoting");

@@ -85,6 +85,17 @@ Respond with ONLY this JSON object, no markdown:
  */
 export const COMMITMENT_HISTORY_TURNS = 12;
 
+/**
+ * ...and a horizon in time, not only in turns. Twelve turns can reach back weeks in a quiet
+ * thread. Observed live 24 Oct: the owner's "გამარჯობა" on a thread whose last activity was
+ * 27 Sep made this pass re-book a 27 Sep "yes" as order #147 — the order that yes had
+ * produced (#130) was lost with the old server's database, so no open order stopped it —
+ * and the phantom took the last solar camera out of stock. A commitment older than Meta's
+ * 24-hour reply window, with nothing booked behind it, is not one to act on. Callers that
+ * read history from the database pass only turns newer than this.
+ */
+export const COMMITMENT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
 function buildTranscript(history: ChatTurn[], userMessage: string, botReply: string): string {
   const lines = history
     .slice(-COMMITMENT_HISTORY_TURNS)

@@ -1,9 +1,9 @@
 import { prisma } from "@/lib/db";
 import { callBot, escapeRegExp, runBotTurn, type BotAction, type ChatTurn } from "@/lib/bot/llm";
-import { buildSystemPrompt, isBotEnabledGlobally } from "@/lib/bot/context";
+import { buildSystemPrompt, isBotEnabledGlobally, type ReplyLanguage } from "@/lib/bot/context";
 import { salesTools } from "@/lib/bot/tools";
 import { listAllProducts, type CatalogProduct } from "@/lib/sales/catalog";
-import { isSafetyNetEnabled, recordSaleIfMissed } from "@/lib/sales/commitmentCheck";
+import { COMMITMENT_MAX_AGE_MS, isSafetyNetEnabled, recordSaleIfMissed } from "@/lib/sales/commitmentCheck";
 import { sendMessengerMessage, sendPrivateReplyToComment } from "@/lib/meta/send";
 import { MetaApiError } from "@/lib/meta/client";
 import { postCommentReply } from "@/lib/meta/replyComment";
@@ -85,6 +85,81 @@ export function isGeorgianReply(text: string): boolean {
   if (!letters) return false; // no letters at all — an emoji-only reply is not an answer
   const georgian = letters.filter((letter) => GEORGIAN_SCRIPT.test(letter)).length;
   return georgian * 2 > letters.length;
+}
+
+/** The English counterpart of isGeorgianReply: mostly Latin letters, and at least some. */
+export function isEnglishReply(text: string): boolean {
+  const letters = text.match(/[Ⴀ-ჿA-Za-z]/g);
+  if (!letters) return false;
+  const latin = letters.filter((letter) => !GEORGIAN_SCRIPT.test(letter)).length;
+  return latin * 2 > letters.length;
+}
+
+/**
+ * Words a customer writing English uses constantly and Georgian typed in Latin letters
+ * ("ra girs es kamera?") essentially never does. Spellings the two share are deliberately
+ * absent — "is" (Georgian "that"), "me" ("I"), "da" ("and"), "an" ("or"), "ar" ("not"),
+ * "a", "i" — or "me minda is kamera" would read as English and get an English reply.
+ */
+const ENGLISH_MARKERS = new Set([
+  "the", "are", "was", "how", "much", "many", "what", "which", "when", "where", "why", "who",
+  "price", "prices", "cost", "costs", "hello", "hi", "hey", "thanks", "thank", "you", "your",
+  "my", "we", "our", "do", "does", "did", "can", "could", "would", "will", "have", "has",
+  "want", "need", "buy", "order", "deliver", "delivery", "shipping", "available", "stock",
+  "of", "for", "to", "with", "and", "it", "this", "that", "please", "camera", "cameras",
+  "solar", "yes", "not", "good", "morning", "evening", "about", "there", "work", "works",
+  "talk", "speak", "real", "person", "human", "someone", "agent", "help", "know", "get",
+  "send", "call", "contact", "here", "now", "today", "tomorrow", "from", "if", "or", "just",
+  "also", "like", "more", "info", "information", "details", "phone", "number", "address",
+  "name", "night", "vision", "battery", "wireless", "install", "installation", "warranty",
+  "card", "memory", "outdoor", "indoor", "home", "shop", "house", "office",
+]);
+
+/**
+ * Text Meta writes for the customer, which is English whatever language the customer
+ * speaks: the tap-to-send questions on Click-to-Messenger ads ("What services do you
+ * offer?" alone is 258 of this Page's customer messages) and the missed-call notices.
+ * Measured 24 Oct over the full message history: these were 585 of the 673 Latin-only
+ * messages that read as English, and essentially every one came from a Georgian customer
+ * who tapped a button — so they keep the Georgian reply they always got.
+ */
+const META_PRESET_QUESTIONS = new Set([
+  "what services do you offer",
+  "how much do your services cost",
+  "can i learn more about your business",
+  "is anyone available to chat",
+  "can you tell me more about your ad",
+  "can you tell us more about yourself",
+  "what kind of blogs do you create",
+  "do you have any advice for new bloggers",
+  "what do you like most about blogging",
+  "hello! can i get more info on this",
+  "can i get more info on this",
+  "is this still available",
+  "i'm interested in this",
+  "is this available",
+]);
+
+function isMetaPresetText(text: string): boolean {
+  const normalized = text.trim().toLowerCase().replace(/\s+/g, " ").replace(/[?.!\s]+$/, "");
+  if (META_PRESET_QUESTIONS.has(normalized)) return true;
+  return /^(you missed a (video )?call|you can call .+ within the next|the calling window has been reset)/.test(normalized);
+}
+
+/**
+ * Which language the reply should be in. Georgian for everything — Georgian script, and
+ * Georgian typed in Latin letters, which is how many customers here write — and English
+ * only when the customer clearly writes English: two or more distinct marker words making
+ * up at least a third of what they wrote. Deterministic on purpose: the same answer both
+ * tells the model which language to use and grades the reply it comes back with, so the
+ * two can never disagree.
+ */
+export function detectReplyLanguage(customerText: string): ReplyLanguage {
+  if (GEORGIAN_SCRIPT.test(customerText)) return "ka";
+  if (isMetaPresetText(customerText)) return "ka";
+  const words = customerText.toLowerCase().match(/[a-z']+/g) ?? [];
+  const markers = words.filter((word) => ENGLISH_MARKERS.has(word));
+  return new Set(markers).size >= 2 && markers.length * 3 >= words.length ? "en" : "ka";
 }
 
 /**
@@ -208,8 +283,14 @@ export function mentionsOutOfStockPrice(text: string, products: CatalogProduct[]
 export const MAX_REPLY_CHARS = 600;
 
 /** Combined isValidReply for the sales-enabled channels (Messenger, website widget). */
-export function validateSalesReply(text: string, products: CatalogProduct[]): string | null {
-  if (!isGeorgianReply(text)) return "it was not written in Georgian";
+export function validateSalesReply(
+  text: string,
+  products: CatalogProduct[],
+  language: ReplyLanguage = "ka",
+): string | null {
+  if (language === "en" ? !isEnglishReply(text) : !isGeorgianReply(text)) {
+    return language === "en" ? "it was not written in English" : "it was not written in Georgian";
+  }
   if (text.length > MAX_REPLY_CHARS) {
     return `it was ${text.length} characters — far too long for a chat message read on a phone. ` +
       "Rewrite it in at most 3-4 short lines: answer only what the customer asked, one line per " +
@@ -473,10 +554,12 @@ export async function replyToMessage(conversationId: string, burst: Burst): Prom
 
     // Sales-enabled: a Messenger thread is private and persistent, so it can hold a
     // phone number and an address and the bot can genuinely close a sale in it.
+    const replyLanguage = detectReplyLanguage(messageText);
     const systemPrompt = await buildSystemPrompt(conversation.pageId, {
       sales: true,
       conversationId,
       skusWithPhotos: imageTool ? imageCatalog.map((product) => product.sku) : undefined,
+      replyLanguage,
     });
     const { text: replyText, actions, toolCalls } = await runBotTurn({
       systemPrompt,
@@ -486,7 +569,7 @@ export async function replyToMessage(conversationId: string, burst: Burst): Prom
         [...salesTools({ conversationId, channel: "messenger" }), ...(imageTool ? [imageTool] : [])],
         imageCatalog,
       ),
-      isValidReply: (candidate) => validateSalesReply(candidate, products),
+      isValidReply: (candidate) => validateSalesReply(candidate, products, replyLanguage),
       sanitizeReply: sanitizeCustomerReply(products),
     });
     const photoActions = await resolvePhotoActions({
@@ -551,7 +634,12 @@ export async function replyToMessage(conversationId: string, burst: Burst): Prom
       toolCalls,
       conversationId,
       channel: "messenger",
-      history: chatHistory,
+      // Not chatHistory: the safety net must not act on a commitment from weeks ago — see
+      // COMMITMENT_MAX_AGE_MS.
+      history: await buildChatHistory(conversationId, {
+        excludeMessageIds: messageIds,
+        since: new Date(Date.now() - COMMITMENT_MAX_AGE_MS),
+      }),
       userMessage: messageText,
       botReply: replyText,
     });
@@ -609,7 +697,8 @@ export async function replyToComment(commentId: string): Promise<boolean> {
     // catalog: the comment path has no tools, so the prices have to be in the prompt or the
     // bot cannot answer "ფასი?" at all. singleShot: this private reply is the only message
     // Meta will let us send to this commenter — see singleShotRules in lib/bot/context.ts.
-    const systemPrompt = await buildSystemPrompt(comment.pageId, { catalog: true, singleShot: true });
+    const replyLanguage = detectReplyLanguage(comment.message);
+    const systemPrompt = await buildSystemPrompt(comment.pageId, { catalog: true, singleShot: true, replyLanguage });
     // listAllProducts, not listActiveProducts — see mentionsOutOfStockPrice: the backstop has to
     // be able to recognise the price of a product that was just deactivated, which is exactly the
     // one missing from the active list.
@@ -618,7 +707,7 @@ export async function replyToComment(commentId: string): Promise<boolean> {
       systemPrompt,
       history: [],
       userMessage: comment.message,
-      isValidReply: (text) => validateSalesReply(text, products),
+      isValidReply: (text) => validateSalesReply(text, products, replyLanguage),
       sanitizeReply: sanitizeCustomerReply(products),
     });
     const sentMessageId = await sendPrivateReplyToComment(comment.pageId, commentId, replyText);
@@ -681,10 +770,12 @@ export async function replyToWebsiteMessage(
   const imageTool = buildProductImagesTool(imageCatalog, { alreadySentSkus });
   const products = await listAllProducts();
 
+  const replyLanguage = detectReplyLanguage(userMessage);
   const systemPrompt = await buildSystemPrompt(process.env.META_PAGE_ID ?? "", {
     sales: true,
     conversationId,
     skusWithPhotos: imageTool ? imageCatalog.map((product) => product.sku) : undefined,
+    replyLanguage,
   });
   const { text, actions, toolCalls } = await runBotTurn({
     systemPrompt,
@@ -694,7 +785,7 @@ export async function replyToWebsiteMessage(
       [...salesTools({ conversationId, channel: "website" }), ...(imageTool ? [imageTool] : [])],
       imageCatalog,
     ),
-    isValidReply: (candidate) => validateSalesReply(candidate, products),
+    isValidReply: (candidate) => validateSalesReply(candidate, products, replyLanguage),
     sanitizeReply: sanitizeCustomerReply(products),
   });
   const photoActions = await resolvePhotoActions({

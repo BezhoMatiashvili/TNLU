@@ -10,6 +10,9 @@ const DEFAULT_SYSTEM_PROMPT =
 
 export type Faq = { q: string; a: string };
 
+/** "ka" Georgian, "en" English — chosen per message by detectReplyLanguage in lib/bot/reply.ts. */
+export type ReplyLanguage = "ka" | "en";
+
 export type SystemPromptOptions = {
   /**
    * Include the live catalog and the selling rules. On for channels where the bot can
@@ -35,6 +38,11 @@ export type SystemPromptOptions = {
   conversationId?: string | null;
   /** Skus that have photos available to send — supplied by the product-image workstream. */
   skusWithPhotos?: string[];
+  /**
+   * The language to answer in. Georgian unless the customer clearly wrote English; the call
+   * site validates the reply against this same choice, so the two cannot disagree.
+   */
+  replyLanguage?: ReplyLanguage;
 };
 
 /**
@@ -114,10 +122,11 @@ export async function buildSystemPrompt(
 
   // Unconditional — unlike sellingRules(), this must reach every reply path, including
   // comment replies (options.sales is always false there, and there are no tools on that
-  // call at all). Every call site validates its reply with isGeorgianReply, so every call
-  // site must actually be told to write in Georgian and not narrate; otherwise a reply is
-  // graded against a rule the model was never given, which just burns the retry budget.
-  parts.push(languageRules());
+  // call at all). Every call site validates its reply's language (validateSalesReply with
+  // the same replyLanguage), so every call site must actually be told which language to write
+  // in and not to narrate; otherwise a reply is graded against a rule the model was never
+  // given, which just burns the retry budget.
+  parts.push(languageRules(options.replyLanguage ?? "ka"));
 
   // Unconditional for the same reason as languageRules(): every channel is read on a phone,
   // and the operator's own prompt saying "keep messages short" was not enough on its own —
@@ -211,14 +220,24 @@ function sellingRules(): string {
 /**
  * Reply-language and no-narration rules. Applied to every reply path (see the
  * unconditional push in buildSystemPrompt above), because every path — sales-enabled
- * or not — validates its output with isGeorgianReply. Kept tool-agnostic (unlike the
+ * or not — validates its output's language (isGeorgianReply, or isEnglishReply when the
+ * customer wrote English). Kept tool-agnostic (unlike the
  * narration line in sellingRules()) since a comment-DM reply has no tools at all.
  */
-function languageRules(): string {
+function languageRules(language: ReplyLanguage): string {
+  const languageLines =
+    language === "en"
+      ? [
+          "The customer wrote in English, so reply in English. Keep replies short — this is a chat,",
+          "not a brochure.",
+        ]
+      : [
+          "Reply in Georgian (Georgian script) — also when the customer writes Georgian in Latin",
+          "letters. Never reply in Latin-letter Georgian. Keep replies short — this is a chat, not a",
+          "brochure.",
+        ];
   return [
-    "Always reply in Georgian (Georgian script), regardless of what language the customer writes in —",
-    "Georgian, Georgian in Latin letters, or English. Never reply in English. Keep replies short —",
-    "this is a chat, not a brochure.",
+    ...languageLines,
     "",
     "Never narrate what you are about to do. Never say things like 'let me check', 'one moment', or",
     "mention any internal tool, system, or process by name — just give the real, final answer in one",
