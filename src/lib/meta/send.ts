@@ -1,4 +1,4 @@
-import { graphMultipartRequest, graphRequest, getPageAccessToken } from "@/lib/meta/client";
+import { graphMultipartRequest, graphRequest, getMessengerPageAccessToken, getPageAccessToken } from "@/lib/meta/client";
 
 // Meta's Send API hard-rejects any text message over 2000 chars with error #100 —
 // the whole send fails and the customer gets nothing, not a shortened reply. The
@@ -80,7 +80,7 @@ export async function sendMessengerMessage(
   recipientPsid: string,
   text: string,
 ): Promise<string> {
-  const pageToken = await getPageAccessToken(pageId);
+  const pageToken = await getMessengerPageAccessToken(pageId);
 
   // maxRetries: 0 — retrying a transient error on a non-idempotent send risks a
   // duplicate message reaching a real customer, which is worse than one failed
@@ -111,7 +111,7 @@ export async function uploadMessengerImageAttachment(
   bytes: Uint8Array<ArrayBuffer>,
   mimeType: string,
 ): Promise<string> {
-  const pageToken = await getPageAccessToken(pageId);
+  const pageToken = await getMessengerPageAccessToken(pageId);
   const result = await graphMultipartRequest<{ attachment_id: string }>("me/message_attachments", {
     accessToken: pageToken,
     fields: {
@@ -128,7 +128,7 @@ export async function sendMessengerImage(
   recipientPsid: string,
   attachmentId: string,
 ): Promise<string> {
-  const pageToken = await getPageAccessToken(pageId);
+  const pageToken = await getMessengerPageAccessToken(pageId);
 
   // maxRetries: 0 for the same reason as sendMessengerMessage: a retried transient
   // error could put the same photo in front of a real customer twice.

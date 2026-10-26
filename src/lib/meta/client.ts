@@ -1,3 +1,5 @@
+import { getPersonalMessengerPageToken } from "@/lib/meta/messengerLoginStore";
+
 const GRAPH_HOST = "https://graph.facebook.com";
 
 export function requireEnv(name: string): string {
@@ -229,4 +231,60 @@ export async function getPageAccessToken(pageId: string): Promise<string> {
 
   cachedPageToken = { pageId, token: result.access_token };
   return result.access_token;
+}
+
+/**
+ * The page token for DMs to a PSID. Meta gates messaging customers on the *sending app's*
+ * pages_messaging access level, and the original app sits in a portfolio that has not passed
+ * Business Verification, so it can never be approved. DM sends therefore run on a second
+ * app, "TNLU Assistant", owned by the verified AI Solutions Georgia portfolio, whose System
+ * User token goes in META_MESSENGER_SYSTEM_USER_TOKEN.
+ *
+ * Comment private replies and public comment acks deliberately stay on getPageAccessToken:
+ * comment_id sends are not behind the gate, they are the one channel that reaches customers
+ * today, and a failed comment reply is permanent (one attempt row per comment). Ads, leads and
+ * the syncs stay there too — the new app has no Marketing API use case.
+ *
+ * Unset, this is exactly getPageAccessToken. A derivation failure also falls back to it, with
+ * a loud log: a DM through the original app still reaches admins and testers, and to everyone
+ * else it is refused exactly as before, so the fallback can never make things worse.
+ */
+let cachedMessengerPageToken: { pageId: string; token: string } | null = null;
+
+export async function getMessengerPageAccessToken(pageId: string): Promise<string> {
+  // The owner's personal-login Page token, when connected in Settings, comes first: unlike the
+  // System User token below, it passes Meta's non-role gate (see messengerLoginStore.ts). It is
+  // read from the DB on every send — sends are rare, and a reconnect or disconnect must take
+  // effect at once without a restart.
+  try {
+    const personal = await getPersonalMessengerPageToken(pageId);
+    if (personal) return personal;
+  } catch (err) {
+    console.error(
+      `[meta] stored personal-login Messenger token unusable for page ${pageId}, falling back to the System User token (non-role customers will be refused) — reconnect in Settings:`,
+      err instanceof Error ? err.message : err,
+    );
+  }
+
+  const systemUserToken = process.env.META_MESSENGER_SYSTEM_USER_TOKEN;
+  if (!systemUserToken) return getPageAccessToken(pageId);
+  if (cachedMessengerPageToken?.pageId === pageId) return cachedMessengerPageToken.token;
+
+  try {
+    const result = await graphRequest<{ access_token?: string; id: string }>(pageId, {
+      params: { fields: "access_token" },
+      accessToken: systemUserToken,
+    });
+    if (!result.access_token) {
+      throw new MetaApiError(`no access_token returned for page ${pageId}`);
+    }
+    cachedMessengerPageToken = { pageId, token: result.access_token };
+    return result.access_token;
+  } catch (err) {
+    console.error(
+      `[meta] TNLU Assistant page token unavailable for page ${pageId}, sending DMs through the original app instead — check that the AI Solutions Georgia System User still has the Page assigned:`,
+      err instanceof Error ? err.message : err,
+    );
+    return getPageAccessToken(pageId);
+  }
 }

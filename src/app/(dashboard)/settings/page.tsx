@@ -6,6 +6,7 @@ import { CampaignScopeForm } from "@/components/campaign-scope-form";
 import { ConnectionTest } from "@/components/connection-test";
 import { SyncNowButton } from "@/components/sync-now-button";
 import { BotSettingsForm } from "@/components/bot-settings-form";
+import { MessengerLoginForm } from "@/components/messenger-login-form";
 import { getSyncStatusByType } from "@/lib/analytics/metrics";
 
 export default async function SettingsPage() {
@@ -119,6 +120,15 @@ export default async function SettingsPage() {
             the write-audit trail. There is no button here yet; writes are triggered by API call
             or by asking Claude, each requiring an explicit confirm step.
           </p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Messenger replies</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <MessengerLoginForm />
         </CardContent>
       </Card>
 

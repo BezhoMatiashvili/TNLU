@@ -40,9 +40,19 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const raw = await request.text();
   const signature = request.headers.get("x-hub-signature-256");
-  const appSecret = requireEnv("META_APP_SECRET");
 
-  if (!verifyWebhookSignature(raw, signature, appSecret)) {
+  // Two Meta apps can be subscribed to the Page: the original one, and "TNLU Assistant" in
+  // the verified portfolio, which carries the bot's sends (see getMessengerPageAccessToken).
+  // Each signs with its own secret. While both are subscribed every event arrives twice,
+  // which is safe: Message rows upsert on Meta's mid, and replies dedupe on BotReplyAttempt.
+  const secrets = [
+    { app: "original", secret: requireEnv("META_APP_SECRET") },
+    ...(process.env.META_MESSENGER_APP_SECRET
+      ? [{ app: "messenger", secret: process.env.META_MESSENGER_APP_SECRET }]
+      : []),
+  ];
+  const verifiedBy = secrets.find((s) => verifyWebhookSignature(raw, signature, s.secret))?.app;
+  if (!verifiedBy) {
     return new NextResponse("Invalid signature", { status: 401 });
   }
 
@@ -52,6 +62,12 @@ export async function POST(request: NextRequest) {
   } catch {
     return new NextResponse("Bad JSON", { status: 400 });
   }
+
+  // Which app delivered what, so a cut-over can be confirmed from the logs: a customer's
+  // message showing up as "messenger" is the proof the new app receives live traffic.
+  const messaging = (payload.entry ?? []).reduce((n, e) => n + (e.messaging?.length ?? 0), 0);
+  const changes = (payload.entry ?? []).reduce((n, e) => n + (e.changes?.length ?? 0), 0);
+  console.info(`[webhook] ${verifiedBy} app: ${messaging} messaging, ${changes} changes`);
 
   after(() => processPayload(payload).catch((err) => console.error("[webhook] processing failed:", err)));
 
