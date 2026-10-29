@@ -9,6 +9,9 @@
  *  - /cities is an ARRAY of {id, name, name_en}, not the id-keyed object the guide shows.
  *  - /shippingtypes carries only a Georgian `name`, no `name_en`.
  *  - /cities and /shippingtypes need no login; /products and /quantities do.
+ *  - /login reads PHP form fields, not the JSON body the guide shows. Sent as JSON, idnumber and
+ *    password arrive empty and every login fails with "მონაცემები არ არის სწორი!"; as a form, a
+ *    known ID with a wrong password gets "პაროლი არ არის სწორი!" instead (probed 2026-10-30).
  *
  * Product numbers are kept as strings end to end, as the guide asks: they are long barcodes
  * where a Number round-trip could drop leading zeros or precision.
@@ -89,8 +92,8 @@ function asList(body: unknown): Record<string, unknown>[] {
 export async function login(idnumber: string, password: string): Promise<WestoreSession & { expiresAt: number | null }> {
   const body = await request<{ id?: unknown; token?: unknown }>("/login", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ idnumber, password }),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ idnumber, password }).toString(),
   });
   if (body.id == null || typeof body.token !== "string" || !body.token) {
     throw new WestoreError("Westore's login reply had no account ID or token.", "api");

@@ -61,6 +61,18 @@ test("authenticated calls send the token, the ID header and user_id; numbers sta
   assert.equal(headers.get("ID"), "7");
 });
 
+test("login posts form fields — the endpoint ignores a JSON body", async () => {
+  const calls = replyWith('{"id":12,"token":"opaque"}');
+  await login("01008056955", "p&ss=word");
+  const { url, init } = calls[0];
+  assert.equal(url, "https://westore.ge/api/v1/login");
+  assert.equal(init.method, "POST");
+  assert.equal(new Headers(init.headers).get("Content-Type"), "application/x-www-form-urlencoded");
+  const form = new URLSearchParams(String(init.body));
+  assert.equal(form.get("idnumber"), "01008056955");
+  assert.equal(form.get("password"), "p&ss=word");
+});
+
 test("login returns the company ID as a string and reads the JWT expiry", async () => {
   const payload = Buffer.from(JSON.stringify({ exp: 2_000_000_000 })).toString("base64url");
   replyWith(JSON.stringify({ id: 12, token: `h.${payload}.s` }));
