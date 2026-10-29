@@ -7,6 +7,7 @@ import { ConnectionTest } from "@/components/connection-test";
 import { SyncNowButton } from "@/components/sync-now-button";
 import { BotSettingsForm } from "@/components/bot-settings-form";
 import { MessengerLoginForm } from "@/components/messenger-login-form";
+import { WestoreSettings } from "@/components/westore-settings";
 import { getSyncStatusByType } from "@/lib/analytics/metrics";
 
 export default async function SettingsPage() {
@@ -129,6 +130,15 @@ export default async function SettingsPage() {
         </CardHeader>
         <CardContent>
           <MessengerLoginForm />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Westore delivery</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <WestoreSettings />
         </CardContent>
       </Card>
 

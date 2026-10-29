@@ -1,0 +1,139 @@
+/**
+ * Thin client for Westore.ge, the 3PL that stores TNLU's cameras, delivers them and collects
+ * cash on delivery. Reference: Westore_API_Integration_Guide_2026.pdf (owner's copy, repo root,
+ * untracked) — but the live API differs from that guide in ways this file relies on, all seen
+ * by probing it on 2026-10-30:
+ *
+ *  - Every failure comes back as HTTP 200 with `{"error": "..."}` (a bad login, a missing or
+ *    expired token, an empty order). The status code says nothing; only the body does.
+ *  - /cities is an ARRAY of {id, name, name_en}, not the id-keyed object the guide shows.
+ *  - /shippingtypes carries only a Georgian `name`, no `name_en`.
+ *  - /cities and /shippingtypes need no login; /products and /quantities do.
+ *
+ * Product numbers are kept as strings end to end, as the guide asks: they are long barcodes
+ * where a Number round-trip could drop leading zeros or precision.
+ */
+
+const BASE_URL = "https://westore.ge/api/v1";
+const TIMEOUT_MS = 15_000;
+
+/** Westore's reply to a missing, wrong or expired token on the authenticated endpoints. */
+const UNAUTHORIZED_MESSAGE = "User not authorized!";
+
+export class WestoreError extends Error {
+  constructor(
+    message: string,
+    /** "auth": the token was refused, so logging in again may fix it. */
+    readonly kind: "auth" | "api" | "network",
+  ) {
+    super(message);
+    this.name = "WestoreError";
+  }
+}
+
+export type WestoreSession = { westoreId: string; token: string };
+export type WestoreCity = { id: string; name: string; nameEn: string | null };
+export type WestoreShippingType = { id: string; name: string };
+export type WestoreProduct = { number: string; name: string };
+export type WestoreQuantity = { number: string; qty: number };
+
+async function request<T>(path: string, init: RequestInit & { session?: WestoreSession } = {}): Promise<T> {
+  const { session, ...rest } = init;
+  const headers = new Headers(rest.headers);
+  headers.set("Accept", "application/json");
+  if (session) {
+    // The guide only says ID is sent "when required by the endpoint" without naming which,
+    // so every authenticated call carries both headers (and user_id in the query).
+    headers.set("Authorization", `Bearer ${session.token}`);
+    headers.set("ID", session.westoreId);
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${BASE_URL}${path}`, {
+      ...rest,
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (err) {
+    throw new WestoreError(`Couldn't reach Westore: ${err instanceof Error ? err.message : String(err)}`, "network");
+  }
+
+  const text = await res.text();
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // The host is LiteSpeed on Hostinger, which answers outages with an HTML page.
+    throw new WestoreError(`Westore sent a non-JSON reply (HTTP ${res.status}).`, "api");
+  }
+
+  if (body && typeof body === "object" && !Array.isArray(body) && "error" in body) {
+    const message = String((body as { error: unknown }).error);
+    throw new WestoreError(message, message === UNAUTHORIZED_MESSAGE ? "auth" : "api");
+  }
+  if (!res.ok) {
+    throw new WestoreError(`Westore returned HTTP ${res.status}.`, "api");
+  }
+  return body as T;
+}
+
+/** Westore wraps lists either as an array or as an object keyed by id; accept both. */
+function asList(body: unknown): Record<string, unknown>[] {
+  const values = Array.isArray(body) ? body : body && typeof body === "object" ? Object.values(body) : [];
+  return values.filter((v): v is Record<string, unknown> => v !== null && typeof v === "object");
+}
+
+/** Logs in with the company ID number + cabinet password. Westore's own error text is Georgian. */
+export async function login(idnumber: string, password: string): Promise<WestoreSession & { expiresAt: number | null }> {
+  const body = await request<{ id?: unknown; token?: unknown }>("/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ idnumber, password }),
+  });
+  if (body.id == null || typeof body.token !== "string" || !body.token) {
+    throw new WestoreError("Westore's login reply had no account ID or token.", "api");
+  }
+  return { westoreId: String(body.id), token: body.token, expiresAt: jwtExpiry(body.token) };
+}
+
+/** The token is a JWT; its `exp` (if present) says when to log in again. Never verified, only read. */
+function jwtExpiry(token: string): number | null {
+  try {
+    const payload = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"));
+    return typeof payload.exp === "number" ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchCities(): Promise<WestoreCity[]> {
+  return asList(await request("/cities"))
+    .map((c) => ({
+      id: String(c.id ?? ""),
+      name: String(c.name ?? ""),
+      nameEn: c.name_en == null ? null : String(c.name_en),
+    }))
+    .filter((c) => c.id);
+}
+
+export async function fetchShippingTypes(): Promise<WestoreShippingType[]> {
+  return asList(await request("/shippingtypes"))
+    .map((t) => ({ id: String(t.id ?? ""), name: String(t.name ?? "") }))
+    .filter((t) => t.id);
+}
+
+export async function fetchProducts(session: WestoreSession): Promise<WestoreProduct[]> {
+  const query = new URLSearchParams({ user_id: session.westoreId });
+  return asList(await request(`/products?${query}`, { session }))
+    .map((p) => ({ number: String(p.number ?? "").trim(), name: String(p.name ?? "") }))
+    .filter((p) => p.number);
+}
+
+export async function fetchQuantities(session: WestoreSession): Promise<WestoreQuantity[]> {
+  const query = new URLSearchParams({ user_id: session.westoreId });
+  return asList(await request(`/quantities?${query}`, { session }))
+    .map((q) => ({ number: String(q.number ?? "").trim(), qty: Number(q.qty) }))
+    .filter((q) => q.number && Number.isFinite(q.qty));
+}
