@@ -1,6 +1,6 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { WestoreError, fetchCities, fetchQuantities, fetchShippingTypes, login } from "./client";
+import { WestoreError, createOrder, fetchCities, fetchQuantities, fetchShippingTypes, login } from "./client";
 
 // Reply bodies are the live API's, from the 2026-10-30 probe (see client.ts header).
 
@@ -71,6 +71,48 @@ test("login posts form fields — the endpoint ignores a JSON body", async () =>
   const form = new URLSearchParams(String(init.body));
   assert.equal(form.get("idnumber"), "01008056955");
   assert.equal(form.get("password"), "p&ss=word");
+});
+
+test("an order posts form fields with PHP item arrays, aligned by position", async () => {
+  const session = { westoreId: "179", token: "tok" };
+  const order = {
+    fullname: "ტესტ მომხმარებელი",
+    city: "93",
+    address: "ტესტის ქ. 1",
+    phone: "555000001",
+    phone2: "",
+    amount: "250.00",
+    shippingType: "1",
+    shippingId: "",
+    deliveryChannel: "0",
+    weight: "1.00",
+    comment: "TNLU #151",
+    items: [
+      { number: "2026102411543800", name: "Camera", quantity: 1 },
+      { number: "0722", name: "Card", quantity: 2 },
+    ],
+  };
+  const calls = replyWith('{"success":"Order added successfully!"}');
+  const message = await createOrder(session, order);
+  assert.equal(message, "Order added successfully!");
+  const { url, init } = calls[0];
+  assert.equal(url, "https://westore.ge/api/v1/orders");
+  assert.equal(new Headers(init.headers).get("Authorization"), "Bearer tok");
+  const form = new URLSearchParams(String(init.body));
+  assert.equal(form.get("user_id"), "179");
+  assert.equal(form.get("shipping_type"), "1");
+  assert.equal(form.get("delivery_channel"), "0");
+  assert.deepEqual(form.getAll("numbers[]"), ["2026102411543800", "0722"]);
+  assert.deepEqual(form.getAll("names[]"), ["Camera", "Card"]);
+  assert.deepEqual(form.getAll("quantities[]"), ["1", "2"]);
+
+  replyWith('{"weird":true}');
+  // Westore may or may not have created the order, so this must not look like a clean refusal.
+  await assert.rejects(createOrder(session, order), (err: unknown) => {
+    assert.ok(err instanceof WestoreError);
+    assert.equal(err.kind, "unreadable");
+    return true;
+  });
 });
 
 test("login returns the company ID as a string and reads the JWT expiry", async () => {

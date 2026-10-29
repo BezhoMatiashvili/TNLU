@@ -26,8 +26,11 @@ const UNAUTHORIZED_MESSAGE = "User not authorized!";
 export class WestoreError extends Error {
   constructor(
     message: string,
-    /** "auth": the token was refused, so logging in again may fix it. */
-    readonly kind: "auth" | "api" | "network",
+    /**
+     * "auth": the token was refused, so logging in again may fix it. "network" and "unreadable"
+     * (a reply that isn't Westore's JSON) leave it unknown whether a write went through.
+     */
+    readonly kind: "auth" | "api" | "network" | "unreadable",
   ) {
     super(message);
     this.name = "WestoreError";
@@ -69,7 +72,7 @@ async function request<T>(path: string, init: RequestInit & { session?: WestoreS
     body = JSON.parse(text);
   } catch {
     // The host is LiteSpeed on Hostinger, which answers outages with an HTML page.
-    throw new WestoreError(`Westore sent a non-JSON reply (HTTP ${res.status}).`, "api");
+    throw new WestoreError(`Westore sent a non-JSON reply (HTTP ${res.status}).`, "unreadable");
   }
 
   if (body && typeof body === "object" && !Array.isArray(body) && "error" in body) {
@@ -132,6 +135,63 @@ export async function fetchProducts(session: WestoreSession): Promise<WestorePro
   return asList(await request(`/products?${query}`, { session }))
     .map((p) => ({ number: String(p.number ?? "").trim(), name: String(p.name ?? "") }))
     .filter((p) => p.number);
+}
+
+export type WestoreOrderInput = {
+  fullname: string;
+  /** City ID from /cities. */
+  city: string;
+  address: string;
+  phone: string;
+  phone2: string;
+  /** Cash the courier collects, e.g. "250.00". */
+  amount: string;
+  /** 1 Standard, 2 Express, 3 Same Day, 4 Warehouse Pickup. */
+  shippingType: string;
+  /** Undocumented beyond "used by the current API"; the guide's examples send "" and "0". */
+  shippingId: string;
+  deliveryChannel: string;
+  /** Total kg, e.g. "1.00". */
+  weight: string;
+  comment: string;
+  items: { number: string; name: string; quantity: number }[];
+};
+
+/**
+ * Creates a delivery order. Posted as a form like /login (numbers[], names[], quantities[] are PHP
+ * array fields). Westore answers only `{"success": "Order added successfully!"}`: no order ID and
+ * no way to read the order back, so callers must record the send themselves.
+ */
+export async function createOrder(session: WestoreSession, order: WestoreOrderInput): Promise<string> {
+  const form = new URLSearchParams({
+    user_id: session.westoreId,
+    fullname: order.fullname,
+    city: order.city,
+    address: order.address,
+    phone: order.phone,
+    phone2: order.phone2,
+    amount: order.amount,
+    shipping_type: order.shippingType,
+    shipping_id: order.shippingId,
+    delivery_channel: order.deliveryChannel,
+    weight: order.weight,
+    comment: order.comment,
+  });
+  for (const item of order.items) {
+    form.append("numbers[]", item.number);
+    form.append("names[]", item.name);
+    form.append("quantities[]", String(item.quantity));
+  }
+  const body = await request<{ success?: unknown }>("/orders", {
+    method: "POST",
+    session,
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: form.toString(),
+  });
+  if (typeof body?.success !== "string") {
+    throw new WestoreError("Westore's reply to the order carried no success message.", "unreadable");
+  }
+  return body.success;
 }
 
 export async function fetchQuantities(session: WestoreSession): Promise<WestoreQuantity[]> {
