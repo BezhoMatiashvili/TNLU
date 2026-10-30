@@ -10,6 +10,8 @@ import { StatTile } from "@/components/ui/stat-tile";
 import { BTN_PRIMARY } from "@/components/ui/styles";
 import { OrderStatusActions } from "@/components/order-status-actions";
 import { StockEditor } from "@/components/stock-editor";
+import { WestoreBadge } from "@/components/westore/westore-badge";
+import type { BadgeShipment } from "@/components/westore/westore-ui";
 import { formatNumber, timeAgo } from "@/lib/analytics/format";
 
 const ORDERS_SHOWN = 50;
@@ -43,6 +45,40 @@ function missingDetails(order: { customerName: string | null; customerPhone: str
   ].filter(Boolean);
 }
 
+type WestoreRow = { shipment: BadgeShipment; locked: boolean };
+
+/**
+ * Each listed order's newest Westore hand-over (highest generation), and whether one is live —
+ * activeOrderId, the same lock the server's guards check. Badge columns only: no payload, no
+ * phone. A failed read only hides the badges; the orders list must never go down with it.
+ */
+async function westoreByOrder(orderIds: string[]): Promise<Map<string, WestoreRow>> {
+  const byOrder = new Map<string, WestoreRow>();
+  if (orderIds.length === 0) return byOrder;
+  try {
+    const rows = await prisma.westoreShipment.findMany({
+      where: { orderId: { in: orderIds } },
+      orderBy: [{ generation: "desc" }, { createdAt: "desc" }],
+      select: {
+        orderId: true,
+        state: true,
+        westoreStatusId: true,
+        westoreStatus: true,
+        attention: true,
+        activeOrderId: true,
+      },
+    });
+    for (const row of rows) {
+      const seen = byOrder.get(row.orderId);
+      const locked = (seen?.locked ?? false) || row.activeOrderId !== null;
+      byOrder.set(row.orderId, { shipment: seen?.shipment ?? row, locked });
+    }
+  } catch (err) {
+    console.error("[orders] Westore badges unavailable:", err instanceof Error ? err.message : err);
+  }
+  return byOrder;
+}
+
 export default async function OrdersPage() {
   const [orders, products, movements, byStatus, bookedUnits] = await Promise.all([
     prisma.order.findMany({
@@ -67,6 +103,8 @@ export default async function OrdersPage() {
       _sum: { quantity: true },
     }),
   ]);
+
+  const westore = await westoreByOrder(orders.map((order) => order.id));
 
   const totalsFor = (statuses: string[]) =>
     byStatus
@@ -240,6 +278,7 @@ export default async function OrdersPage() {
               <MobileList>
                 {orders.map((order) => {
                   const missing = missingDetails(order);
+                  const ws = westore.get(order.id);
                   return (
                     <MobileListItem
                       key={order.id}
@@ -259,6 +298,11 @@ export default async function OrdersPage() {
                       </p>
                       <MobileListMeta>
                         <Badge variant={STATUS_VARIANT[order.status] ?? "neutral"}>{order.status}</Badge>
+                        <WestoreBadge
+                          shipment={ws?.shipment ?? null}
+                          orderStatus={order.status}
+                          detailsComplete={missing.length === 0}
+                        />
                         <span>{timeAgo(order.createdAt)}</span>
                         <span>
                           {order.source === "bot" ? "🤖 bot" : order.source} · {order.channel}
@@ -287,6 +331,8 @@ export default async function OrdersPage() {
                 <Tbody>
                   {orders.map((order) => {
                     const missing = missingDetails(order);
+                    const ws = westore.get(order.id);
+                    const locked = ws?.locked ?? false;
 
                     return (
                       <Tr key={order.id}>
@@ -329,14 +375,21 @@ export default async function OrdersPage() {
                           )}
                         </Td>
                         <Td>
-                          <Badge variant={STATUS_VARIANT[order.status] ?? "neutral"}>{order.status}</Badge>
+                          <div className="flex flex-col items-start gap-1">
+                            <Badge variant={STATUS_VARIANT[order.status] ?? "neutral"}>{order.status}</Badge>
+                            <WestoreBadge
+                              shipment={ws?.shipment ?? null}
+                              orderStatus={order.status}
+                              detailsComplete={missing.length === 0}
+                            />
+                          </div>
                         </Td>
                         <Td numeric className="text-xs text-foreground-muted">
                           {timeAgo(order.createdAt)}
                         </Td>
                         <Td>
                           <div className="flex flex-col items-end gap-1">
-                            {order.status === "pending" && (
+                            {order.status === "pending" && !locked && (
                               <Link
                                 href={`/orders/${order.id}/edit`}
                                 className="text-xs text-accent hover:underline"
@@ -344,7 +397,7 @@ export default async function OrdersPage() {
                                 Edit
                               </Link>
                             )}
-                            <OrderStatusActions orderId={order.id} status={order.status} />
+                            <OrderStatusActions orderId={order.id} status={order.status} locked={locked} />
                           </div>
                         </Td>
                       </Tr>

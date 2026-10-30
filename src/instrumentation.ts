@@ -22,4 +22,8 @@ export async function register() {
   // NBG USD->GEL rates for the Home dashboard, off unless TNLU_FX_SYNC=1 (lib/fx/scheduler.ts).
   const { startFxScheduler } = await import("./lib/fx/scheduler");
   startFxScheduler();
+  // Westore order statuses + finance snapshot, off unless TNLU_WESTORE_SYNC=1 (droplet only):
+  // also reaps sends a previous process died in the middle of (lib/westore/scheduler.ts).
+  const { startWestoreScheduler } = await import("./lib/westore/scheduler");
+  startWestoreScheduler();
 }

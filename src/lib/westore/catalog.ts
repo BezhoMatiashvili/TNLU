@@ -12,50 +12,97 @@ import {
   fetchShippingTypes,
   type WestoreShippingType,
 } from "@/lib/westore/client";
+import { readProductLink, type ProductLink } from "@/lib/westore/core/payload";
 
 /**
- * Which Westore product number each TNLU item ships as — a Westore order names its goods by
- * those numbers, not by our SKUs. Kept in app_setting rather than as a Product column: the
- * schema keeps workstream-specific data off the shared Product model.
+ * How each TNLU item reaches the courier. Either it "ships as" a Westore product number — a
+ * Westore order names its goods by those numbers, not by our SKUs — or it ships INSIDE another
+ * item's box (the 64 GB card travels in the solar camera's box), so it is never a cart line of
+ * its own. Kept in app_setting rather than as a Product column: the schema keeps
+ * workstream-specific data off the shared Product model.
  *
- * Only items are linked. An offer (bundle) is never a Westore product; when orders start being
- * sent it will be sent as its components.
+ * Only items are linked. An offer (bundle) is never a Westore product; it is sent as its
+ * contents (core/payload.ts).
  *
- * `weightKg` is per unit, for the order's required `weight` field; nothing else records it.
+ * `weightKg` is optional and informational: the cabinet's order form has no weight field.
  */
 export const WESTORE_PRODUCT_LINKS_KEY = "westore_product_links";
 
+export type { ProductLink };
+/** A product-mode link as the Settings card reads it: the Westore number and per-unit weight. */
 export type WestoreProductLink = { number: string; weightKg: number | null };
 /** productId -> link */
-export type WestoreProductLinks = Record<string, WestoreProductLink>;
+export type WestoreProductLinks = Record<string, ProductLink>;
 
+/** Every stored link, read leniently: links saved before modes existed ({number, weightKg}) are product links. */
 export async function readProductLinks(): Promise<WestoreProductLinks> {
   const row = await prisma.appSetting.findUnique({ where: { key: WESTORE_PRODUCT_LINKS_KEY } });
-  return (row?.value as WestoreProductLinks | undefined) ?? {};
+  const raw = row?.value;
+  const links: WestoreProductLinks = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return links;
+  for (const [productId, value] of Object.entries(raw as Record<string, unknown>)) {
+    const link = readProductLink(value);
+    if (link) links[productId] = link;
+  }
+  return links;
 }
 
-export type LinkInput = { productId: string; number: string | null; weightKg: number | null };
+/**
+ * One item's link as a client sends it. `mode` left out is the shape the Settings card sent
+ * before inside-links existed ({productId, number, weightKg}) and still means "ships as `number`".
+ */
+export type LinkInput = {
+  productId: string;
+  mode?: "product" | "inside" | null;
+  number?: string | null;
+  weightKg?: number | null;
+  /** For mode "inside": the item whose box this one travels in. */
+  hostProductId?: string | null;
+};
 
 /**
  * Replaces the whole link map. Every number is checked against Westore's live product list, and
  * one Westore product may back only one TNLU item — two items on one number would make both
- * read the same Westore stock.
+ * read the same Westore stock. An inside link's host must be a sellable item that doesn't itself
+ * ride inside another box (sending blocks an order whose host isn't linked, core/payload.ts).
  */
 export async function saveProductLinks(input: LinkInput[]): Promise<WestoreProductLinks> {
+  const existing = await readProductLinks();
+  const keptHost = (productId: string) => {
+    const link = existing[productId];
+    return link?.mode === "inside" ? link.hostProductId : "";
+  };
+  const ids = [...new Set(input.flatMap((l) => [l.productId, l.hostProductId ?? "", keptHost(l.productId)]).filter(Boolean))];
   const items = await prisma.product.findMany({
-    where: { id: { in: input.map((l) => l.productId) }, kind: "item", archivedAt: null },
+    where: { id: { in: ids }, kind: "item", archivedAt: null },
     select: { id: true, name: true },
   });
   const itemNames = new Map(items.map((p) => [p.id, p.name]));
-  const westoreNumbers = new Set((await withWestoreSession(fetchProducts)).map((p) => p.number));
+  const needsNumbers = input.some((l) => l.mode !== "inside" && (l.number?.trim() ?? "") !== "");
+  const westoreNumbers = needsNumbers ? new Set((await withWestoreSession(fetchProducts)).map((p) => p.number)) : new Set<string>();
 
   const links: WestoreProductLinks = {};
   const usedBy = new Map<string, string>();
-  for (const { productId, number, weightKg } of input) {
+  for (const { productId, mode, number, weightKg, hostProductId } of input) {
     const name = itemNames.get(productId);
     if (!name) throw new WestoreAccountError("One of the products is no longer a sellable item — reload the page.");
+    if (mode === "inside") {
+      const host = hostProductId?.trim() ?? "";
+      if (!host || !itemNames.has(host)) throw new WestoreAccountError(`Choose the item whose box ${name} ships in.`);
+      if (host === productId) throw new WestoreAccountError(`${name} can't ship inside its own box.`);
+      links[productId] = { mode: "inside", hostProductId: host };
+      continue;
+    }
     const trimmed = number?.trim() ?? "";
-    if (!trimmed) continue;
+    if (!trimmed) {
+      // A client that predates inside links can't show one, so its empty number for such an item
+      // means "untouched", not "unlink": otherwise saving the old card would silently drop it.
+      const kept = existing[productId];
+      if ((mode === undefined || mode === null) && kept?.mode === "inside" && itemNames.has(kept.hostProductId)) {
+        links[productId] = kept;
+      }
+      continue;
+    }
     if (!westoreNumbers.has(trimmed)) {
       throw new WestoreAccountError(`Westore has no product number ${trimmed} (linked to ${name}).`);
     }
@@ -65,7 +112,16 @@ export async function saveProductLinks(input: LinkInput[]): Promise<WestoreProdu
     if (weightKg != null && !(Number.isFinite(weightKg) && weightKg > 0 && weightKg <= 100)) {
       throw new WestoreAccountError(`The weight for ${name} must be between 0 and 100 kg.`);
     }
-    links[productId] = { number: trimmed, weightKg: weightKg ?? null };
+    links[productId] = { mode: "product", number: trimmed, weightKg: weightKg ?? null };
+  }
+
+  for (const [productId, link] of Object.entries(links)) {
+    if (link.mode !== "inside") continue;
+    const name = itemNames.get(productId) ?? productId;
+    const hostName = itemNames.get(link.hostProductId) ?? link.hostProductId;
+    if (links[link.hostProductId]?.mode === "inside") {
+      throw new WestoreAccountError(`${hostName} itself ships inside another box, so ${name} can't ship inside it.`);
+    }
   }
 
   await prisma.appSetting.upsert({
@@ -99,7 +155,11 @@ export type WestoreOverview = {
     name: string;
     isActive: boolean;
     stockQty: number;
+    /** The product-mode link; null when unlinked or when the item ships inside another box. */
     link: WestoreProductLink | null;
+    linkMode: "product" | "inside" | null;
+    /** For linkMode "inside": the item whose box this one travels in. */
+    insideHostProductId: string | null;
     /** null when unlinked, or linked to a number Westore no longer lists. */
     westore: { name: string; qty: number | null } | null;
   }[];
@@ -141,7 +201,9 @@ export async function getWestoreOverview(): Promise<WestoreOverview> {
     orderBy: [{ isActive: "desc" }, { name: "asc" }],
     select: { id: true, sku: true, name: true, isActive: true, stockQty: true },
   });
-  const linkedBy = new Map(Object.entries(links).map(([productId, link]) => [link.number, productId]));
+  const linkedBy = new Map(
+    Object.entries(links).flatMap(([productId, link]) => (link.mode === "product" ? [[link.number, productId] as const] : [])),
+  );
   const remoteByNumber = new Map(remote?.products.map((p) => [p.number, p]) ?? []);
 
   return {
@@ -155,7 +217,8 @@ export async function getWestoreOverview(): Promise<WestoreOverview> {
       problem,
     },
     items: items.map((p) => {
-      const link = links[p.id] ?? null;
+      const stored = links[p.id] ?? null;
+      const link = stored?.mode === "product" ? { number: stored.number, weightKg: stored.weightKg } : null;
       const product = link ? remoteByNumber.get(link.number) : undefined;
       return {
         productId: p.id,
@@ -164,6 +227,8 @@ export async function getWestoreOverview(): Promise<WestoreOverview> {
         isActive: p.isActive,
         stockQty: p.stockQty,
         link,
+        linkMode: stored?.mode ?? null,
+        insideHostProductId: stored?.mode === "inside" ? stored.hostProductId : null,
         westore: product ? { name: product.name, qty: remote?.qty.get(product.number) ?? null } : null,
       };
     }),

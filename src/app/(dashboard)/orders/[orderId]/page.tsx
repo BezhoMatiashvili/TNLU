@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { BTN_SECONDARY } from "@/components/ui/styles";
 import { OrderStatusActions } from "@/components/order-status-actions";
 import { OrderDeleteButton } from "@/components/order-delete-button";
+import { WestoreCard, loadWestoreCard } from "@/components/westore/westore-card";
 import { formatNumber, timeAgo } from "@/lib/analytics/format";
 import { isUuid } from "@/lib/inventory/images";
 import { getOrder } from "@/lib/sales/orders";
@@ -33,8 +34,12 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ or
     order.customerPhone ? null : "phone",
     order.deliveryAddress ? null : "address",
   ].filter(Boolean);
-  const canEdit = order.status === "pending";
-  const canDelete = order.status === "cancelled" || order.status === "lost";
+  // While Westore has the parcel (or a send is in flight) the order can't change here: the
+  // server refuses edits, cancels and deletes, so the buttons aren't offered either.
+  const westore = await loadWestoreCard(order);
+  const locked = westore.locked;
+  const canEdit = order.status === "pending" && !locked;
+  const canDelete = (order.status === "cancelled" || order.status === "lost") && !locked;
 
   return (
     <div className="flex flex-col gap-4">
@@ -55,6 +60,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ or
           orderId={order.id}
           status={order.status}
           size="md"
+          locked={locked}
           className="w-full sm:w-auto"
         />
         {canEdit && (
@@ -64,6 +70,8 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ or
         )}
         {canDelete && <OrderDeleteButton orderId={order.id} className="flex-1 sm:flex-none" />}
       </div>
+
+      <WestoreCard data={westore} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>

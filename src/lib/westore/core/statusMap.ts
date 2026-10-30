@@ -80,6 +80,18 @@ export type WestoreAttentionCode =
   /** Westore cancelled, returned or is returning an order TNLU already counts as delivered. */
   | "returned_after_delivered";
 
+/**
+ * What the bot hands the owner when a customer asks to change or cancel an order already with
+ * Westore (lib/bot/tools.ts → guard.ts flagShipmentAttention). Nothing automatic may clear them —
+ * a send finishing, a reap, a read-back finding the order, "allow sending again" — or the request
+ * vanishes from the card and Home's To-do. Only the owner's next send of the order starts clean.
+ */
+export const CUSTOMER_REQUEST_CODES: readonly string[] = ["customer_change_request", "customer_cancel_request"];
+
+export function isCustomerRequest(code: string | null | undefined): boolean {
+  return code != null && CUSTOMER_REQUEST_CODES.includes(code);
+}
+
 export type TnluDecision =
   | { kind: "none" }
   | { kind: "set"; to: "delivered" | "cancelled" }

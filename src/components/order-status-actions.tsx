@@ -18,16 +18,21 @@ const ACTIONS: { status: "delivered" | "cancelled" | "pending"; label: string }[
  *
  * `size="md"` is the full-width-on-phones variant for the order page; the default is the compact
  * row used in the orders table.
+ *
+ * `locked`: the order is with Westore (lib/westore/guard.ts), so cancelling here would leave a
+ * parcel on the road for a dead sale — the server refuses it, and the button isn't offered.
  */
 export function OrderStatusActions({
   orderId,
   status,
   size = "sm",
+  locked = false,
   className,
 }: {
   orderId: string;
   status: string;
   size?: "sm" | "md";
+  locked?: boolean;
   className?: string;
 }) {
   const router = useRouter();
@@ -67,7 +72,7 @@ export function OrderStatusActions({
         className,
       )}
     >
-      {ACTIONS.filter((action) => action.status !== status).map((action) => (
+      {ACTIONS.filter((action) => action.status !== status && !(locked && action.status === "cancelled")).map((action) => (
         <button
           key={action.status}
           type="button"
