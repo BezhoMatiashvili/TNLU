@@ -191,6 +191,41 @@ const WESTORE_NOT_DEPLOYED =
 
 type ShipmentDto = { state: string; westoreOrderId: string | null; [key: string]: unknown };
 
+/**
+ * The Westore tables ship with the Westore release, after this MCP: on a server whose Prisma client
+ * predates them, prisma.westoreShipment neither exists nor type-checks. Every read goes through this
+ * view (behind withWestoreTables or the summary's catch), so the MCP compiles and runs either way.
+ */
+type WestoreEventRow = { at: Date; kind: string; fromValue: string | null; toValue: string | null; actor: string };
+type WestoreShipmentRow = {
+  orderId: string;
+  orderNumber: number;
+  state: string;
+  westoreOrderId: string | null;
+  westoreStatus: string | null;
+  westoreStatusAt: Date | null;
+  returning: boolean;
+  trackingNumber: string | null;
+  deliveryTariffGel: unknown;
+  codGel: unknown;
+  cityName: string | null;
+  attention: string | null;
+  failReason: string | null;
+  lastCheckedAt: Date | null;
+  events: WestoreEventRow[];
+};
+type WestoreSummaryRow = Pick<
+  WestoreShipmentRow,
+  "state" | "westoreOrderId" | "westoreStatus" | "westoreStatusAt" | "trackingNumber" | "attention" | "lastCheckedAt"
+>;
+const westoreDb = prisma as unknown as {
+  westoreShipment: {
+    findFirst(args: object): Promise<WestoreSummaryRow | null>;
+    findMany(args: object): Promise<WestoreShipmentRow[]>;
+  };
+  westoreSnapshot: { findFirst(args: object): Promise<{ capturedAt: Date; data: unknown } | null> };
+};
+
 async function westoreRequest(method: "GET" | "POST", orderId: string, query: string, body?: unknown) {
   try {
     return (await dashboardRequest(method, `/api/sales/orders/${orderId}/westore${query}`, body)) as Json;
@@ -203,7 +238,7 @@ async function westoreRequest(method: "GET" | "POST", orderId: string, query: st
 /** DB-only shipment state for get_order; null when the order was never handed to Westore. */
 async function westoreShipmentSummary(orderId: string) {
   try {
-    const shipment = await prisma.westoreShipment.findFirst({
+    const shipment = await westoreDb.westoreShipment.findFirst({
       where: { orderId },
       orderBy: { createdAt: "desc" },
       select: {
@@ -395,7 +430,7 @@ export function listWestoreShipmentsTool(args: { state?: string; limit?: number 
 }
 
 async function listWestoreShipments(args: { state?: string; limit?: number }) {
-  const rows = await prisma.westoreShipment.findMany({
+  const rows = await westoreDb.westoreShipment.findMany({
     where: args.state ? { state: args.state } : undefined,
     orderBy: { updatedAt: "desc" },
     take: Math.min(args.limit ?? 30, 200),
@@ -428,7 +463,7 @@ async function listWestoreShipments(args: { state?: string; limit?: number }) {
 
 export function getWestoreFinanceTool() {
   return withWestoreTables(async () => {
-    const snapshot = await prisma.westoreSnapshot.findFirst({ where: { kind: "finance" }, orderBy: { capturedAt: "desc" } });
+    const snapshot = await westoreDb.westoreSnapshot.findFirst({ where: { kind: "finance" }, orderBy: { capturedAt: "desc" } });
     if (!snapshot) return { snapshot: null, note: "No Westore finance snapshot yet — the Westore sync has not read the cabinet." };
     return { capturedAt: snapshot.capturedAt, ...(snapshot.data as Json) };
   });
