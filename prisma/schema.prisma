@@ -1133,3 +1133,102 @@ model AdCreativeStat {
   @@index([pageId])
   @@map("ad_creative_stat")
 }
+
+// ---------------------------------------------------------------------------
+// Westore delivery — TNLU orders handed to the Westore.ge 3PL (storage, courier, cash on
+// delivery). Westore's documented order API answers HTTP 500, so orders are created through the
+// merchant cabinet's own order form and read back from its order list (lib/westore/cabinet/*).
+// Additive: no existing model points here, and the link to Order is a loose pointer.
+// ---------------------------------------------------------------------------
+
+/// One hand-over of a TNLU order to Westore: sent from the order page through the cabinet, or
+/// linked to an order made there by hand. orderId is a LOOSE pointer (no FK, like
+/// StockMovement.refId), so the row outlives deleteOrder and a Westore order that once belonged to
+/// a sale is never re-linked to another one.
+///
+/// activeOrderId equals orderId while the shipment is live (sending | unknown | sent) and is NULL
+/// otherwise. Its UNIQUE constraint is what makes "one live shipment per order" hold under double
+/// taps — a nullable @unique rather than a partial index, which `prisma migrate dev` would drop.
+model WestoreShipment {
+  id                String    @id @default(uuid())
+  orderId           String
+  orderNumber       Int
+  activeOrderId     String?   @unique
+  /// sending | unknown | sent | delivered | closed | failed | unlinked
+  state             String
+  /// precheck | cart | submitting | readback — written BEFORE each step of a send
+  phase             String?
+  /// "<bootId>:<requestId>" of the process running the send. Only rows whose boot is gone are
+  /// reaped, never by age: a slow send must not be mistaken for a dead one.
+  holder            String?
+  /// cabinet | pre-send-link | manual-link | auto-link | legacy-api
+  source            String
+  generation        Int       @default(1)
+  idempotencyKey    String?   @unique
+  westoreOrderId    String?   @unique
+  westoreStatusId   Int?
+  westoreStatus     String?
+  westoreStatusAt   DateTime?
+  returning         Boolean   @default(false)
+  trackingNumber    String?
+  deliveryTariffGel Decimal?  @db.Decimal(12, 2)
+  phone             String
+  codGel            Decimal   @db.Decimal(12, 2)
+  cashEnabled       Boolean   @default(true)
+  cityId            String?
+  cityName          String?
+  shippingType      String?
+  /// What was (or would be) submitted. Never cookies, csrf or raw pages.
+  payload           Json?
+  /// [{cabinetId, qty}] this attempt put into Westore's cart, so only those lines are ever removed.
+  cartAdded         Json?
+  outcomeMessage    String?
+  failReason        String?
+  /// Something the owner must look at: customer_change_request | customer_cancel_request |
+  /// status_conflict | possible_duplicate | needs_owner | orphan_outcome | …
+  attention         String?
+  resolveAttempts   Int       @default(0)
+  sendStartedAt     DateTime?
+  lastCheckedAt     DateTime?
+  /// The TNLU status the sync last applied from Westore's, so a repeat is a no-op.
+  tnluStatusApplied String?
+  actor             String
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  events WestoreShipmentEvent[]
+
+  @@index([orderId])
+  @@index([state])
+  @@index([phone])
+  @@map("westore_shipment")
+}
+
+/// Append-only history of a shipment. kind: state | westore_status | tnlu_status | link | unlink |
+/// attention | would_apply | orphan_outcome | error | note
+model WestoreShipmentEvent {
+  id         String          @id @default(uuid())
+  shipmentId String
+  shipment   WestoreShipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  at         DateTime        @default(now())
+  kind       String
+  fromValue  String?
+  toValue    String?
+  actor      String
+  detail     Json?
+
+  @@index([shipmentId, at])
+  @@map("westore_shipment_event")
+}
+
+/// Parsed numbers read from the Westore cabinet. kind: finance | unlinked. Never raw pages or bank
+/// details — the invoices page carries Westore's IBANs.
+model WestoreSnapshot {
+  id         String   @id @default(uuid())
+  kind       String
+  capturedAt DateTime @default(now())
+  data       Json
+
+  @@index([kind, capturedAt])
+  @@map("westore_snapshot")
+}
