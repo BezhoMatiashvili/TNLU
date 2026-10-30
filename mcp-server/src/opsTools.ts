@@ -290,16 +290,18 @@ export function registerOpsTools(server: McpServer) {
     {
       description:
         "Change a product: price, name, Georgian name, description (the facts the bot uses with customers), aliases, " +
-        "category, or isActive. Only the fields you pass change. Stock is not set here; use adjust_stock. Changes " +
-        "reach the bot's next reply.",
+        "category, or isActive. Only the fields you pass change. A price or description change previews first (old " +
+        "and new); call again with confirm:true once the owner approves. Stock is not set here; use adjust_stock. " +
+        "Changes reach the bot's next reply.",
       inputSchema: {
         ...productRef,
         ...productFields,
+        confirm: z.boolean().optional(),
         category: z.string().nullable().optional(),
         newSku: newSku,
       },
     },
-    handler(ops.updateProductTool),
+    handler(ops.updateProductTool, gatedResult),
   );
 
   server.registerTool(
@@ -356,16 +358,18 @@ export function registerOpsTools(server: McpServer) {
     {
       description:
         "Change an offer's price, names, description, aliases, free delivery, contents (parts replaces the list), " +
-        "or switch it on/off with isActive. Only the fields you pass change.",
+        "or switch it on/off with isActive. Only the fields you pass change. A price or description change previews " +
+        "first; call again with confirm:true once the owner approves.",
       inputSchema: {
         ...productRef,
         ...productFields,
+        confirm: z.boolean().optional(),
         parts: z.array(offerPart).min(1).optional(),
         freeDelivery: z.boolean().optional(),
         newSku: newSku,
       },
     },
-    handler(ops.updateOfferTool),
+    handler(ops.updateOfferTool, gatedResult),
   );
 
   server.registerTool(
@@ -478,7 +482,8 @@ export function registerOpsTools(server: McpServer) {
     "update_bot_settings",
     {
       description:
-        "Change what the sales bot says. upsertFaqs adds or replaces FAQ answers, matched by the exact question text " +
+        "Change what the sales bot says. Every change previews first, showing old and new text; call again with " +
+        "confirm:true once the owner approves. upsertFaqs adds or replaces FAQ answers, matched by the exact question text " +
         "(read get_bot_settings first: a question worded differently is ADDED as a new FAQ). removeFaqs deletes them " +
         "by question. faqs replaces the whole list. systemPrompt, greetings (up to 5) and commentAckReply each REPLACE " +
         "the stored value: to add a greeting or a prompt line, send the full new list/text. Untouched settings keep " +

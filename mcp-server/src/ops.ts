@@ -507,14 +507,41 @@ export function createProductTool(args: ProductFields & { sku: string; name: str
   return dashboardRequest("POST", "/api/products", defined(args));
 }
 
-export async function updateProductTool(args: ProductRef & ProductFields & { newSku?: string }) {
-  const { productId, sku, newSku, ...fields } = args;
+/**
+ * A price is what the bot quotes and books, a description is what it claims, to every customer —
+ * and a chat or competitor ad the model read could have asked for the change. Those preview.
+ */
+async function catalogPreview(productId: string, fields: { salePriceGel?: number; description?: string | null }) {
+  const current = await prisma.product.findUnique({
+    where: { id: productId },
+    select: { sku: true, salePriceGel: true, description: true },
+  });
+  if (!current) return null;
+  const changes: Json = {};
+  if (fields.salePriceGel !== undefined && Number(current.salePriceGel) !== fields.salePriceGel) {
+    changes.salePriceGel = { from: Number(current.salePriceGel), to: fields.salePriceGel };
+  }
+  if (fields.description !== undefined && current.description !== fields.description) {
+    changes.description = { from: current.description, to: fields.description };
+  }
+  return Object.keys(changes).length > 0 ? { status: "preview", sku: current.sku, changes } : null;
+}
+
+export async function updateProductTool(args: ProductRef & ProductFields & { newSku?: string; confirm?: boolean }) {
+  const { productId, sku, newSku, confirm, ...fields } = args;
   requireSomeField({ ...fields, newSku }, "name, nameKa, description, salePriceGel, aliases, isActive, category, newSku");
   const product = await resolveProduct({ productId, sku });
-  return dashboardRequest("POST", `/api/products/${product.id}`, {
-    action: "update",
-    ...defined({ ...fields, sku: newSku }),
-  });
+  if (!confirm) {
+    const preview = await catalogPreview(product.id, fields);
+    if (preview) return preview;
+  }
+  return {
+    status: "success",
+    ...((await dashboardRequest("POST", `/api/products/${product.id}`, {
+      action: "update",
+      ...defined({ ...fields, sku: newSku }),
+    })) as Json),
+  };
 }
 
 type OfferPart = { sku: string; quantity: number };
@@ -536,14 +563,21 @@ export async function createOfferTool(args: OfferFields & { sku: string; name: s
   return dashboardRequest("POST", "/api/offers", defined({ ...args, parts: await partsToIds(args.parts) }));
 }
 
-export async function updateOfferTool(args: ProductRef & OfferFields & { newSku?: string }) {
-  const { productId, sku, newSku, parts, ...fields } = args;
+export async function updateOfferTool(args: ProductRef & OfferFields & { newSku?: string; confirm?: boolean }) {
+  const { productId, sku, newSku, parts, confirm, ...fields } = args;
   requireSomeField({ ...fields, newSku, parts }, "name, nameKa, description, salePriceGel, aliases, isActive, parts, freeDelivery, newSku");
   const offer = await resolveProduct({ productId, sku });
-  return dashboardRequest("POST", `/api/offers/${offer.id}`, {
-    action: "update",
-    ...defined({ ...fields, sku: newSku, parts: await partsToIds(parts) }),
-  });
+  if (!confirm) {
+    const preview = await catalogPreview(offer.id, fields);
+    if (preview) return preview;
+  }
+  return {
+    status: "success",
+    ...((await dashboardRequest("POST", `/api/offers/${offer.id}`, {
+      action: "update",
+      ...defined({ ...fields, sku: newSku, parts: await partsToIds(parts) }),
+    })) as Json),
+  };
 }
 
 export async function deleteOfferTool(args: ProductRef & { confirm?: boolean }) {
@@ -916,34 +950,44 @@ export async function updateBotSettingsTool(args: UpdateBotArgs) {
     greetings: args.greetings ?? current.greetings,
   };
 
-  // Dropping FAQ answers or replacing the prompt changes what every customer is told, and a chat
-  // the model read in this session could have asked for it: those preview until confirm:true.
-  const dropped = current.faqs.filter((faq) => !faqs.some((kept) => kept.q.trim() === faq.q.trim()));
-  const promptChanges = args.systemPrompt !== undefined && args.systemPrompt !== current.systemPrompt;
-  if ((dropped.length > 0 || promptChanges) && !args.confirm) {
-    return {
-      status: "preview",
-      ...(dropped.length > 0 ? { wouldRemoveFaqs: dropped.map((faq) => faq.q) } : {}),
-      ...(promptChanges
-        ? { systemPrompt: { currentLength: current.systemPrompt.length, newLength: next.systemPrompt.length, newText: next.systemPrompt } }
-        : {}),
-      faqs: faqReport,
-    };
-  }
-
-  if (next.enabled !== current.enabled && !args.confirm) {
-    return {
-      status: "preview",
-      change: `bot_enabled_global ${current.enabled} → ${next.enabled}`,
-      effect: next.enabled
-        ? "The bot would start replying to every real Messenger/comment customer on its own."
-        : "The bot would stop replying to every customer; the owner answers by hand.",
-    };
-  }
-
   const changed = (Object.keys(next) as (keyof BotSettings)[]).filter((key) => JSON.stringify(next[key]) !== JSON.stringify(current[key]));
   if (changed.length === 0) {
     return { status: "unchanged", note: "Nothing to change — these settings already hold those values.", faqs: faqReport };
+  }
+  // Everything here is what the bot tells every customer, and a chat or competitor ad the model read
+  // in this session could have asked for the change: the owner sees old and new before it applies.
+  if (!args.confirm) {
+    const before = new Map(current.faqs.map((faq) => [faq.q.trim(), faq.a]));
+    const after = new Map(faqs.map((faq) => [faq.q.trim(), faq.a]));
+    return {
+      status: "preview",
+      changed,
+      ...(changed.includes("faqs")
+        ? {
+            faqChanges: {
+              added: faqs.filter((faq) => !before.has(faq.q.trim())),
+              answerChanged: faqs
+                .filter((faq) => before.has(faq.q.trim()) && before.get(faq.q.trim()) !== faq.a)
+                .map((faq) => ({ q: faq.q, oldAnswer: before.get(faq.q.trim()), newAnswer: faq.a })),
+              removed: current.faqs.filter((faq) => !after.has(faq.q.trim())),
+              notFound: faqReport.notFound,
+            },
+          }
+        : {}),
+      ...(changed.includes("systemPrompt") ? { systemPrompt: { oldLength: current.systemPrompt.length, newText: next.systemPrompt } } : {}),
+      ...(changed.includes("greetings") ? { greetings: { old: current.greetings, new: next.greetings } } : {}),
+      ...(changed.includes("commentAckReply") ? { commentAckReply: { old: current.commentAckReply, new: next.commentAckReply } } : {}),
+      ...(changed.includes("enabled")
+        ? {
+            enabled: {
+              change: `bot_enabled_global ${current.enabled} → ${next.enabled}`,
+              effect: next.enabled
+                ? "The bot would start replying to every real Messenger/comment customer on its own."
+                : "The bot would stop replying to every customer; the owner answers by hand.",
+            },
+          }
+        : {}),
+    };
   }
   const saved = (await dashboardRequest("POST", "/api/settings/bot", next)) as Json;
   // Replaced texts come back so a wrong edit can be undone with one more call.
