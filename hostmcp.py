@@ -49,11 +49,11 @@ DEFAULT_SERVER = next(iter(SERVERS))
 # before that; every other request keeps the short wait.
 TOOL_CALL_TIMEOUT = 230.0
 # Every session is its own Node process (~300 MB) and claude.ai rarely ends sessions with DELETE.
-# On the 2 GB droplet unreaped sessions would starve the shop app and Postgres, so idle ones are
-# closed and the count is capped (oldest idle first). A client whose session is gone gets 404 and,
+# On the 2 GB droplet unreaped sessions would starve the shop app and Postgres, so the count is
+# capped (oldest idle first) — the cap is what bounds memory — and sessions idle 30 min are closed. A client whose session is gone gets 404 and,
 # as the MCP spec requires, simply starts a new one.
 MAX_SESSIONS = int(os.environ.get("MCP_MAX_SESSIONS", "3"))
-SESSION_IDLE_SECONDS = float(os.environ.get("MCP_SESSION_IDLE_SECONDS", "600"))
+SESSION_IDLE_SECONDS = float(os.environ.get("MCP_SESSION_IDLE_SECONDS", "1800"))
 SESSION_HEADER = "Mcp-Session-Id"
 PROTOCOL_HEADER = "Mcp-Protocol-Version"
 
