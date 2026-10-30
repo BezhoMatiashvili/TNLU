@@ -43,6 +43,10 @@ SERVERS: dict[str, dict[str, Any]] = {
 }
 
 DEFAULT_SERVER = next(iter(SERVERS))
+# claude.ai and Claude Desktop give up on a tool call after 240 s. Some tools legitimately take
+# minutes (an ad-advisor turn, a competitor ad analysis), so a tool call may run until just
+# before that; every other request keeps the short wait.
+TOOL_CALL_TIMEOUT = 230.0
 SESSION_HEADER = "Mcp-Session-Id"
 PROTOCOL_HEADER = "Mcp-Protocol-Version"
 
@@ -332,9 +336,10 @@ class Handler(BaseHTTPRequestHandler):
 
         is_initialize = message.get("method") == "initialize"
         session_id = self.headers.get(SESSION_HEADER)
+        timeout = TOOL_CALL_TIMEOUT if message.get("method") == "tools/call" else 120.0
         try:
             session_id, bridge = SESSIONS.get_or_create(server, session_id, is_initialize)
-            reply = bridge.exchange(message)
+            reply = bridge.exchange(message, timeout=timeout)
         except Exception as exc:
             err = {
                 "jsonrpc": "2.0",

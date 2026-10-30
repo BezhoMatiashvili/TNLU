@@ -5,7 +5,10 @@ const ENABLED_KEY = "bot_enabled_global";
 const PROMPT_KEY = "bot_system_prompt";
 const FAQS_KEY = "bot_faqs";
 const COMMENT_ACK_REPLY_KEY = "bot_comment_ack_reply";
-const DEFAULT_COMMENT_ACK_REPLY = "Sent you a DM 📩";
+// Must equal DEFAULT_COMMENT_ACK_REPLY in lib/bot/reply.ts, the text the bot posts when no row
+// exists. Every save sends back what GET showed, so a different fallback here would be stored
+// as a real row and switch the bot's public comment replies to it.
+const DEFAULT_COMMENT_ACK_REPLY = "მოგწერეთ პირადში 📩";
 const GREETINGS_KEY = "bot_greetings";
 const MAX_GREETINGS = 5;
 

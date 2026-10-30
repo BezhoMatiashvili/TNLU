@@ -7,6 +7,7 @@ import * as delivery from "./delivery.js";
 import * as competitors from "./competitors.js";
 import * as ops from "./ops.js";
 import { registerOpsTools } from "./opsTools.js";
+import { errorResult, textResult } from "./result.js";
 import { TOOL_ARGS, type ToolName } from "../../src/lib/competitors/advisor/toolSchemas";
 import { TOOL_DEFINITIONS } from "../../src/lib/competitors/advisor/tools";
 
@@ -30,15 +31,6 @@ const server = new McpServer(
 // time) — hardcoding this account ID in description text was exactly what
 // went stale the last time the writable account changed.
 const DEDICATED_ACCOUNT_ID = process.env.META_DEDICATED_AD_ACCOUNT_ID ?? "(META_DEDICATED_AD_ACCOUNT_ID not set)";
-
-function textResult(data: unknown) {
-  return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
-}
-
-function errorResult(err: unknown) {
-  const message = err instanceof Error ? err.message : String(err);
-  return { content: [{ type: "text" as const, text: message }], isError: true };
-}
 
 const PREVIEW_NOTE = "PREVIEW ONLY — nothing was changed on Meta. Call this tool again with confirm:true to apply it.";
 
@@ -87,6 +79,7 @@ server.registerTool(
     description:
       `List all ad campaigns synced into the local database, across every synced ad account. The writable ` +
       `account is ${DEDICATED_ACCOUNT_ID} — any other account shown here is read-only display only. ` +
+      "dailyBudget/lifetimeBudget are in the account's minor currency unit (US cents: \"1200\" = $12.00). " +
       `Optionally filter by adAccountId. ${MIRROR_NOTE}`,
     inputSchema: { adAccountId: z.string().optional() },
   },
@@ -103,13 +96,20 @@ server.registerTool(
   "get_ad_performance",
   {
     description:
-      "Get ad spend/impressions/clicks/leads performance from the local database (ad_insight_daily), " +
-      "optionally filtered by campaignId, over a trailing window in days (default 30).",
-    inputSchema: { campaignId: z.string().optional(), days: z.number().int().positive().optional() },
+      "Ad results from the synced insights (ad_insight_daily) over a trailing window in days (default 30), " +
+      "optionally for one campaignId: spend (ad account currency, e.g. USD — not lari), impressions, clicks, CTR, " +
+      "chats (Messenger conversations started — the result TNLU's ads buy) and cost per chat, per campaign and per " +
+      "day. The ad account is shared with other businesses: scope tnlu (default) counts only TNLU's ads, all counts " +
+      "everything; totals always shows tnlu/other/unattributed/account so they reconcile.",
+    inputSchema: {
+      campaignId: z.string().optional(),
+      days: z.number().int().positive().max(400).optional(),
+      scope: z.enum(["tnlu", "all"]).optional().describe("tnlu (default): TNLU's ads only; all: every ad in the shared account."),
+    },
   },
-  async ({ campaignId, days }) => {
+  async ({ campaignId, days, scope }) => {
     try {
-      return textResult(await reads.getAdPerformance({ campaignId, days }));
+      return textResult(await reads.getAdPerformance({ campaignId, days, scope }));
     } catch (err) {
       return errorResult(err);
     }
@@ -120,15 +120,19 @@ server.registerTool(
   "get_ad_demographics",
   {
     description:
-      "Get Meta's own aggregate ad performance broken down by age bracket, gender, and platform " +
-      "(Facebook vs Instagram) from the local database (ad_insight_demographic) — real served-impression " +
-      "data, not an inference. Grouped by bucket, sorted by spend, optionally filtered by campaignId, " +
-      "over a trailing window in days (default 30).",
-    inputSchema: { campaignId: z.string().optional(), days: z.number().int().positive().optional() },
+      "Meta's own served-impression breakdowns (ad_insight_demographic) — real data, not an inference: " +
+      "byAgeGender and byPlatform (Facebook vs Instagram…), each with spend, chats and cost per chat, sorted by " +
+      "spend. They are two views of the same spend: never add them together. Optional campaignId, a trailing " +
+      "window in days (default 30), and scope tnlu (default) or all, as in get_ad_performance.",
+    inputSchema: {
+      campaignId: z.string().optional(),
+      days: z.number().int().positive().max(400).optional(),
+      scope: z.enum(["tnlu", "all"]).optional(),
+    },
   },
-  async ({ campaignId, days }) => {
+  async ({ campaignId, days, scope }) => {
     try {
-      return textResult(await reads.getAdDemographics({ campaignId, days }));
+      return textResult(await reads.getAdDemographics({ campaignId, days, scope }));
     } catch (err) {
       return errorResult(err);
     }
@@ -140,7 +144,9 @@ server.registerTool(
   {
     description:
       "List Messenger conversations synced from the TNLU Security Facebook Page, most recently updated first. " +
-      "Includes the offline analysis outcomeTier/product when one exists.",
+      "Includes the offline analysis outcomeTier/product when one exists. The order and snippet come from the " +
+      "periodic full sync (~40 min), so a message from the last hour may not move its chat up yet — " +
+      "search_messages and get_conversation already have it.",
     inputSchema: { limit: z.number().int().positive().optional() },
   },
   async ({ limit }) => {
@@ -156,13 +162,19 @@ server.registerTool(
   "get_conversation",
   {
     description:
-      "Get every message in one Messenger conversation, given its conversationId (see list_conversations). " +
-      "Includes the offline LLM analysis (outcome, product, objections) when one exists.",
-    inputSchema: { conversationId: z.string() },
+      "Read one Messenger conversation, given its conversationId (see list_conversations): its newest messages " +
+      "in chronological order (up to limit, default 150, fewer if they are long), totalMessages, and the offline " +
+      "LLM analysis (outcome, product, objections) when one exists. When olderMessages > 0, call again with " +
+      "before=nextBefore for the earlier part.",
+    inputSchema: {
+      conversationId: z.string(),
+      limit: z.number().int().min(1).max(500).optional().describe("How many of the newest messages; default 150."),
+      before: z.string().optional().describe("ISO date-time: only messages before it (the nextBefore of the previous call)."),
+    },
   },
-  async ({ conversationId }) => {
+  async ({ conversationId, limit, before }) => {
     try {
-      return textResult(await reads.getConversation(conversationId));
+      return textResult(await reads.getConversation(conversationId, { limit, before }));
     } catch (err) {
       return errorResult(err);
     }
@@ -223,9 +235,9 @@ server.registerTool(
   "list_db_schema",
   {
     description:
-      "Catalog of every Postgres table this MCP can read, grouped by module (page, ads, leads, " +
-      "conversations, sales, purchasing, ops). Use this first when the question is not covered by a " +
-      "dedicated tool, then query_table.",
+      "Catalog of the tables query_table can read, grouped by module (page, ads, leads, conversations, sales, " +
+      "purchasing, ops), with each table's field names. Use this first when the question is not covered by a " +
+      "dedicated tool, then query_table. Competitor-intelligence data is read through the competitor_* tools.",
     inputSchema: {},
   },
   async () => {
@@ -241,9 +253,10 @@ server.registerTool(
   "query_table",
   {
     description:
-      "Read rows from any table in the local TNLU database. table is the Postgres name from " +
+      "Read rows from a table in the TNLU database (the one the dashboard runs on). table is the Postgres name from " +
       "list_db_schema (e.g. conversation_analysis, purchase_order, comment). where is a Prisma-style " +
-      "filter object. Caps at 200 rows; bulky JSON (rawJson, rawVerdict, image bytes) is omitted " +
+      "filter object using the camelCase field names list_db_schema shows (outcomeTier, not outcome_tier). " +
+      "Caps at 200 rows; bulky JSON (rawJson, rawVerdict, image bytes) is omitted " +
       "unless includeBulkyJson is true. Prefer dedicated tools when one exists.",
     inputSchema: {
       table: z.enum(reads.TABLE_NAMES as [string, ...string[]]),
@@ -322,7 +335,9 @@ server.registerTool(
 server.registerTool(
   "list_comments",
   {
-    description: "List Facebook/Instagram Page post comments (a different surface from Messenger).",
+    description:
+      "List comments on the Facebook Page's posts (a different surface from Messenger). Instagram comments are not " +
+      "synced, so none appear here.",
     inputSchema: { postId: z.string().optional(), limit: z.number().int().positive().optional() },
   },
   async (args) => {
@@ -426,12 +441,22 @@ server.registerTool(
   {
     description:
       `Create a new ad campaign in the dedicated TNLU ad account (${DEDICATED_ACCOUNT_ID} only). Always created ` +
-      "PAUSED — use resume_campaign as a separate step to launch it. specialAdCategories is required (pass [] " +
-      "for None once confirmed appropriate). confirm defaults to false (preview only, nothing created).",
+      "PAUSED — use resume_campaign as a separate step to launch it; it delivers only once it also has an ad set " +
+      "and ads (duplicate_ad). specialAdCategories is required (pass [] for None once confirmed appropriate). " +
+      "confirm defaults to false (preview only, nothing created).",
     inputSchema: {
       adAccountId: z.string(),
       name: z.string(),
-      objective: z.string(),
+      objective: z
+        .enum([
+          "OUTCOME_ENGAGEMENT",
+          "OUTCOME_SALES",
+          "OUTCOME_LEADS",
+          "OUTCOME_TRAFFIC",
+          "OUTCOME_AWARENESS",
+          "OUTCOME_APP_PROMOTION",
+        ])
+        .describe("Meta's outcome objective; TNLU's Messenger campaigns use OUTCOME_ENGAGEMENT or OUTCOME_SALES."),
       specialAdCategories: z.array(z.string()),
       confirm: z.boolean().optional(),
     },
@@ -478,7 +503,19 @@ server.registerTool(
   async ({ campaignId, adAccountId, confirm }) => {
     try {
       const result = await writes.resumeCampaignTool(campaignId, adAccountId, confirm ?? false);
-      return writeResult(result, await verifyStatus(result, campaignId, "ACTIVE"));
+      const verification = await verifyStatus(result, campaignId, "ACTIVE");
+      if ((result as { status?: string } | null)?.status !== "success") return writeResult(result, verification);
+      try {
+        const switches = await delivery.campaignAdSwitches(campaignId);
+        const note =
+          switches.adsOn === 0
+            ? `The campaign is on, but all ${switches.adsOff} of its ads are switched off, so nothing delivers yet — ` +
+              "turn the ones the owner wants back on with resume_ad."
+            : undefined;
+        return writeResult(result, { ...verification, ads: switches, ...(note ? { note } : {}) });
+      } catch {
+        return writeResult(result, verification);
+      }
     } catch (err) {
       return errorResult(err);
     }
@@ -489,12 +526,13 @@ server.registerTool(
   "update_budget",
   {
     description:
-      "Update a campaign's daily budget, in minor currency units (e.g. cents/tetri). Restricted to the " +
+      "Update a campaign's daily budget, in the ad account's MINOR currency unit — the TNLU account bills in US " +
+      "dollars, so cents: 1200 = $12.00/day (list_ad_accounts shows the currency). Not lari. Restricted to the " +
       "dedicated TNLU ad account. confirm defaults to false (preview only, nothing changed).",
     inputSchema: {
       campaignId: z.string(),
       adAccountId: z.string(),
-      dailyBudget: z.number().positive(),
+      dailyBudget: z.number().int().positive().describe("Whole minor units, e.g. 1200 for $12.00 a day."),
       confirm: z.boolean().optional(),
     },
   },
@@ -535,6 +573,9 @@ server.registerTool(
       "except bodyText replaces the ad copy (the video or link attachment carries over automatically), " +
       "then creates a new ad in adsetId (defaults to the source ad's own ad set) pointing at it. The new " +
       `ad is always created PAUSED. Restricted to the dedicated TNLU ad account (${DEDICATED_ACCOUNT_ID}). ` +
+      "Only ads whose creative was made in Ads Manager can be copied (inspect_ad shows object_story_spec); " +
+      "an ad that promotes an existing post can't. Only that story spec is copied: Advantage+ creative settings " +
+      "(e.g. text improvements switched off) are not, so the owner should recheck them before resume_ad. " +
       "confirm defaults to false (preview only — shows the exact creative/ad payloads that would be " +
       "created, nothing is created on Meta).",
     inputSchema: {
@@ -579,7 +620,8 @@ server.registerTool(
   "pause_all_ads",
   {
     description:
-      "Switch OFF every ad in the dedicated TNLU ad account whose own status is ACTIVE — use this for \"pause / " +
+      "Switch OFF every TNLU ad whose own status is ACTIVE (the ad account is shared with other businesses: their " +
+      "ads are left on and listed as leftAlone unless scope is all) — use this for \"pause / " +
       "deactivate / turn off all (active) ads\". Picks targets live from Meta, including ads that are not " +
       "delivering only because their campaign is paused (Ads Manager still shows those ON). Each ad goes " +
       "through the same gated, audited path as pause_ad. Campaigns and ad sets are left as they are. " +
@@ -588,11 +630,17 @@ server.registerTool(
       "is \"incomplete\", say how many are still on and why (call again to finish a run that ran out of time); " +
       "if \"unverified\", pausedNow ads were switched off but the re-check failed — call get_delivery_status " +
       "before reporting.",
-    inputSchema: { confirm: z.boolean().optional() },
+    inputSchema: {
+      confirm: z.boolean().optional(),
+      scope: z
+        .enum(["tnlu", "all"])
+        .optional()
+        .describe("tnlu (default): only TNLU's ads — the account is shared with other businesses; all: every ad in it."),
+    },
   },
-  async ({ confirm }) => {
+  async ({ confirm, scope }) => {
     try {
-      return textResult(await delivery.pauseAllAds(confirm ?? false));
+      return textResult(await delivery.pauseAllAds(confirm ?? false, scope ?? "tnlu"));
     } catch (err) {
       return errorResult(err);
     }
@@ -606,7 +654,9 @@ server.registerTool(
       "Live read from Meta (not the DB mirror) of what is actually on in the dedicated TNLU ad account: every " +
       "campaign, ad set and ad counted by status (its own on/off switch — what Ads Manager's toggle shows) and " +
       "effective_status (whether it can deliver, e.g. CAMPAIGN_PAUSED), plus which ads are delivering now and " +
-      "which are switched on but held back by a paused parent. Use it to answer \"is anything running?\" and to " +
+      "which are switched on but not delivering, and why (a paused parent, review, rejection, billing). Ad counts " +
+      "are TNLU's; other businesses' ads in the shared account are summarized under otherBusinesses. Use it to " +
+      "answer \"is anything running?\" and to " +
       "check the result of any pause or resume before reporting it.",
     inputSchema: {},
   },
@@ -645,14 +695,15 @@ server.registerTool(
   "update_lifetime_budget",
   {
     description:
-      "Update a campaign's lifetime budget, in minor currency units (e.g. cents/tetri) — for campaigns " +
+      "Update a campaign's lifetime budget, in the ad account's MINOR currency unit (US cents for TNLU: " +
+      "5000 = $50.00; not lari) — for campaigns " +
       "configured with a lifetime budget instead of a daily one (a campaign has exactly one of the two, " +
       "never both). Restricted to the dedicated TNLU ad account. confirm defaults to false (preview only, " +
       "nothing changed).",
     inputSchema: {
       campaignId: z.string(),
       adAccountId: z.string(),
-      lifetimeBudget: z.number().positive(),
+      lifetimeBudget: z.number().int().positive().describe("Whole minor units, e.g. 5000 for $50.00."),
       confirm: z.boolean().optional(),
     },
   },
@@ -837,7 +888,8 @@ server.registerTool(
   {
     description:
       "Change a product's stock. Pass exactly one of setTo (absolute — 'I counted 12 on the shelf') " +
-      "or delta (relative — 3 for a delivery received, -1 for breakage). Every change is written to the " +
+      "or delta (relative — -1 for breakage, +2 found in the back). Goods that arrive for a purchase order are " +
+      "added with update_purchase_order action receive instead, or they are counted twice. Every change is written to the " +
       "stock ledger with its reason, so this can never silently move a number. This affects what the " +
       "bot offers customers: a product at 0 or below is not offered at all.",
     inputSchema: {
@@ -910,17 +962,23 @@ server.registerTool(
       "to make — e.g. 'what ad should I make for the solar 4G camera to beat competitors?'. It researches with the " +
       "competitor_* tools, answers with evidence (ads cited as [[ad:<uuid>]], every number with its sample size), and " +
       "for ad questions returns a playbook (hooks and scripts in Georgian, offer, test plan) that Jev has truth-checked " +
-      "against our product facts. Takes 30-120 s and costs ≈ $0.02-0.20. The thread is saved so the owner can open it " +
-      "in the dashboard; pass threadId to ask a follow-up.",
+      "against our product facts. Usually 30-120 s; costs ≈ $0.02-0.20. If it isn't done after ~3 minutes the reply " +
+      "says status running with a messageId: call again with threadId + messageId (no question) to get the answer. " +
+      "The thread is saved so the owner can open it in the dashboard; pass threadId with a question to ask a follow-up.",
     inputSchema: {
-      question: z.string().min(3).max(2_000),
-      productSku: z.string().optional(),
+      question: z
+        .string()
+        .max(2_000)
+        .optional()
+        .describe("The question (at least 3 characters); omit when fetching an answer by messageId."),
+      productSku: z.string().optional().describe("Our product's sku (competitor_list_products), e.g. solar-4g."),
       threadId: z.string().uuid().optional(),
+      messageId: z.string().uuid().optional().describe("Fetch the answer of a turn that was still running."),
     },
   },
-  async ({ question, productSku, threadId }) => {
+  async ({ question, productSku, threadId, messageId }) => {
     try {
-      return textResult(await competitors.askAdvisorTool({ question, productSku, threadId }));
+      return textResult(await competitors.askAdvisorTool({ question, productSku, threadId, messageId }));
     } catch (err) {
       return errorResult(err);
     }

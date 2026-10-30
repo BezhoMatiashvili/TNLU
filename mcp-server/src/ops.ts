@@ -1,5 +1,7 @@
 import { prisma } from "../../src/lib/db";
 import { parseRestockSettings } from "../../src/lib/purchasing/restockPlan";
+import { CANCELLABLE_STATUSES, RECEIVABLE_STATUSES } from "../../src/lib/purchasing/status";
+import { CreditFloorError, MIN_CREDIT_USD, remainingCredit } from "../../src/lib/competitors/models";
 import { dashboardRequest, DashboardApiError } from "./writes.js";
 
 /**
@@ -88,11 +90,28 @@ export type CreateOrderArgs = {
   allowBackorder?: boolean;
 };
 
-export function createOrderTool(args: CreateOrderArgs) {
+export async function createOrderTool(args: CreateOrderArgs) {
+  if (args.conversationId) {
+    // recordOrder treats a chat's pending order as THE order to update (the bot's flow), so a
+    // "new" order passed with that chat would silently rewrite the customer's existing one.
+    const pending = await prisma.order.findFirst({
+      where: { conversationId: args.conversationId, status: "pending" },
+      select: { orderNumber: true },
+    });
+    if (pending) {
+      throw new Error(
+        `This chat already has pending order #${pending.orderNumber}. Change it with update_order, or leave out ` +
+          "conversationId to record a separate order. Nothing was changed.",
+      );
+    }
+  }
   return dashboardRequest("POST", "/api/sales/orders", { channel: "phone", ...defined(args) });
 }
 
 export type UpdateOrderArgs = OrderRef & Omit<Partial<CreateOrderArgs>, "conversationId">;
+
+/** ORDER_CHANNELS in lib/sales/orderDto.ts: what the order route accepts. */
+const EDITABLE_CHANNELS = ["messenger", "phone", "walk-in"] as const;
 
 /**
  * The route's update replaces the basket and every customer field, so a field left out here
@@ -102,6 +121,12 @@ export type UpdateOrderArgs = OrderRef & Omit<Partial<CreateOrderArgs>, "convers
 export async function updateOrderTool(args: UpdateOrderArgs) {
   const orderId = await resolveOrderId(args);
   const current = await fetchOrder(orderId);
+  if (!args.channel && !(EDITABLE_CHANNELS as readonly string[]).includes(current.channel)) {
+    throw new Error(
+      `Order #${current.orderNumber} came from the ${current.channel} chat, and the dashboard edits only ` +
+        `${EDITABLE_CHANNELS.join("/")} orders: pass channel (e.g. messenger) to re-label it while editing. Nothing was changed.`,
+    );
+  }
   const body = {
     action: "update",
     items:
@@ -122,10 +147,20 @@ export async function deleteOrderTool(args: OrderRef & { confirm?: boolean }) {
   const orderId = await resolveOrderId(args);
   if (!args.confirm) {
     const order = await fetchOrder(orderId);
+    if (order.status !== "cancelled" && order.status !== "lost") {
+      throw new Error(
+        `Order #${order.orderNumber} is ${order.status}; only cancelled or lost orders can be deleted. ` +
+          (order.status === "pending" ? "Cancel it first with set_order_status. " : "") +
+          "Nothing was changed.",
+      );
+    }
+    const westore = await westoreShipmentSummary(orderId);
+    if (westore && typeof westore === "object" && ["sending", "unknown", "sent"].includes(westore.state)) {
+      throw new Error(`Order #${order.orderNumber} is with Westore (${westore.state}), so it can't be deleted here. Nothing was changed.`);
+    }
     return {
       status: "preview",
       wouldDelete: { orderNumber: order.orderNumber, status: order.status, customerName: order.customerName },
-      rule: "Only cancelled or lost orders can be deleted; cancel a pending order first (set_order_status).",
     };
   }
   return { status: "success", ...((await dashboardRequest("POST", `/api/sales/orders/${orderId}`, { action: "delete" })) as Json) };
@@ -133,7 +168,20 @@ export async function deleteOrderTool(args: OrderRef & { confirm?: boolean }) {
 
 export async function setOrderStatusTool(args: OrderRef & { status: "pending" | "delivered" | "cancelled" }) {
   const orderId = await resolveOrderId(args);
-  return dashboardRequest("POST", `/api/sales/orders/${orderId}`, { status: args.status });
+  const result = (await dashboardRequest("POST", `/api/sales/orders/${orderId}`, { status: args.status })) as Json;
+  if (args.status === "cancelled") return result;
+  // Reopening a cancelled or lost order takes its units back from the shelf without checking it.
+  const order = await fetchOrder(orderId);
+  const short = await prisma.product.findMany({
+    where: { sku: { in: order.items.map((item) => item.sku) }, stockQty: { lt: 0 } },
+    select: { sku: true, stockQty: true },
+  });
+  return short.length > 0
+    ? {
+        ...result,
+        warning: `Stock is now below zero: ${short.map((p) => `${p.sku} ${p.stockQty}`).join(", ")} — more is sold than is on the shelf.`,
+      }
+    : result;
 }
 
 // --- Westore ---------------------------------------------------------------------------------
@@ -188,7 +236,52 @@ export type SendToWestoreArgs = OrderRef & {
 };
 
 const POLL_EVERY_MS = 3_000;
-const POLL_FOR_MS = 60_000;
+/**
+ * The whole call, including a confirm POST that may wait for another send in the cabinet queue,
+ * must answer well inside claude.ai's 240 s tool limit (hostmcp.py allows 230 s).
+ */
+const SEND_BUDGET_MS = 150_000;
+
+/** What a confirm reply that isn't "accepted" means — only some of them are sure nothing was sent. */
+const NOT_ACCEPTED: Record<string, string> = {
+  changed:
+    "Something changed since the preview (order edited, new duplicate or different city). Nothing was sent. " +
+    "Show the owner the fresh preview and confirm again with its new confirmToken.",
+  disabled: "Sending to Westore is switched off on this server. Nothing was sent.",
+  duplicate_decision_needed:
+    "Westore may already have this order. Nothing was sent: show the owner the duplicates and confirm again with " +
+    'duplicateDecision "send_anyway" or "link:<westoreOrderId>".',
+  busy: "A send for this order is already running. Do NOT send again; check get_westore_shipment in a minute.",
+  blocked:
+    "Westore refused to start this send — read the error: if it says the order is already at Westore or may " +
+    "already have been sent, do NOT send again and check get_westore_shipment.",
+};
+
+/** Only a clean preview may lead the model to ask the owner for confirm:true. */
+function previewNote(preview: Json): string {
+  if (preview.status !== "preview") {
+    return `Nothing was sent to Westore (${String(preview.status)}): ${String(preview.error ?? "see the reply")}`;
+  }
+  const blockers = Array.isArray(preview.blockers) ? preview.blockers : [];
+  if (blockers.length > 0) {
+    return (
+      "PREVIEW — nothing was sent. It can't be sent as it stands: show the owner the blockers; " +
+      "don't call confirm until they are fixed."
+    );
+  }
+  const sending = preview.sending as { enabled?: boolean; reason?: string | null } | undefined;
+  if (sending?.enabled === false) {
+    return `PREVIEW — nothing was sent. Sending is off right now${sending.reason ? `: ${sending.reason}` : ""}; don't call confirm.`;
+  }
+  const duplicates = Array.isArray(preview.duplicates) ? preview.duplicates : [];
+  return (
+    "PREVIEW ONLY — nothing was sent to Westore. Show the owner the form, warnings" +
+    (duplicates.length > 0
+      ? ' and the possible duplicates (they choose: duplicateDecision "send_anyway", or "link:<westoreOrderId>" when it is already there)'
+      : "") +
+    "; once they approve, call again with confirm:true, this confirmToken and the same cityId/shippingType."
+  );
+}
 
 /**
  * Two steps, like the order page's button. Without confirm: the route's preview (prefilled
@@ -203,16 +296,11 @@ export async function sendOrderToWestoreTool(args: SendToWestoreArgs) {
 
   if (!args.confirm) {
     const preview = await westoreRequest("POST", orderId, "", { confirm: false, form });
-    return {
-      applied: false,
-      note:
-        "PREVIEW ONLY — nothing was sent to Westore. Show the owner the form, blockers, warnings and duplicates; " +
-        "once they approve, call again with confirm:true, this confirmToken and the same cityId/shippingType.",
-      ...preview,
-    };
+    return { applied: false, note: previewNote(preview), ...preview };
   }
   if (!args.confirmToken) throw new Error("confirm:true needs the confirmToken from the preview the owner approved.");
 
+  const deadline = Date.now() + SEND_BUDGET_MS;
   const reply = await westoreRequest("POST", orderId, "", {
     confirm: true,
     confirmToken: args.confirmToken,
@@ -220,48 +308,93 @@ export async function sendOrderToWestoreTool(args: SendToWestoreArgs) {
     ...(args.duplicateDecision ? { duplicateDecision: args.duplicateDecision } : {}),
   });
   if (reply.status !== "accepted") {
+    const sure = reply.status === "changed" || reply.status === "disabled" || reply.status === "duplicate_decision_needed";
     return {
-      applied: false,
+      applied: sure ? false : "not_started",
       note:
-        reply.status === "changed"
-          ? "Something changed since the preview (order edited, new duplicate or different city). Nothing was sent. Show the owner the fresh preview and confirm again with its new confirmToken."
-          : "Westore sending did not start. Nothing was sent.",
+        NOT_ACCEPTED[String(reply.status)] ??
+        `Westore sending did not start (${String(reply.status)}). Check get_westore_shipment before trying again.`,
       ...reply,
     };
   }
 
-  const deadline = Date.now() + POLL_FOR_MS;
+  // Accepted: the send now runs in the dashboard whatever happens here, so a failed status read
+  // must never come back as an error the model could read as "nothing happened".
   let latest: { shipment: ShipmentDto | null; events?: unknown[] } = { shipment: null };
+  let readError: string | null = null;
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, POLL_EVERY_MS));
-    latest = (await westoreRequest("GET", orderId, "")) as typeof latest;
+    try {
+      latest = (await westoreRequest("GET", orderId, "")) as typeof latest;
+      readError = null;
+    } catch (err) {
+      readError = err instanceof Error ? err.message : String(err);
+      continue;
+    }
     if (latest.shipment && latest.shipment.state !== "sending") break;
   }
 
   const state = latest.shipment?.state ?? "sending";
   if ((state === "sent" || state === "delivered") && latest.shipment?.westoreOrderId) {
-    return { applied: true, note: `Westore order #${latest.shipment.westoreOrderId} was created and read back.`, ...latest };
+    const linked = typeof latest.shipment.source === "string" && latest.shipment.source.endsWith("link");
+    return {
+      applied: true,
+      note: linked
+        ? `Linked to Westore order #${latest.shipment.westoreOrderId}, which already existed; nothing new was created at Westore.`
+        : `Westore order #${latest.shipment.westoreOrderId} was created and read back.`,
+      ...latest,
+    };
   }
   if (state === "failed") {
-    return { applied: false, note: "Not sent — it stopped before anything was posted to Westore. Fix the reason and try again.", ...latest };
+    return {
+      applied: false,
+      note: "Not sent — it stopped before anything was posted to Westore. Fix the reason and try again.",
+      ...latest,
+    };
   }
   if (state === "unknown") {
     return {
       applied: "unknown",
       note:
-        "The order was posted but could not be read back yet. Do NOT send it again: the sync keeps checking the cabinet. " +
-        "Ask the owner to look in the Westore cabinet.",
+        "The order was posted but could not be read back yet, so it may already be at Westore. Do NOT send it again; " +
+        "ask the owner to look in the Westore cabinet.",
       ...latest,
     };
   }
   return {
     applied: "in_progress",
-    note: "Still sending after a minute. Do not send again; check with get_westore_shipment in a minute.",
+    note:
+      `The send was accepted and is still running${readError ? ` (its state couldn't be read: ${readError})` : ""}. ` +
+      "Do NOT send again; check get_westore_shipment in a minute.",
     ...latest,
   };
 }
 
-export async function listWestoreShipmentsTool(args: { state?: string; limit?: number }) {
+const WESTORE_TABLES_MISSING =
+  "Westore delivery isn't on this server yet: its tables arrive with the Westore release. Nothing to show.";
+
+/**
+ * The Westore tables ship with their own release, after this MCP: until then the Prisma client
+ * has no delegate (a TypeError on first use) or the database has no table (P2021).
+ */
+async function withWestoreTables<T>(read: () => Promise<T>): Promise<T> {
+  const client = prisma as unknown as Record<string, { findMany?: unknown } | undefined>;
+  if (typeof client.westoreShipment?.findMany !== "function" || typeof client.westoreSnapshot?.findMany !== "function") {
+    throw new Error(WESTORE_TABLES_MISSING);
+  }
+  try {
+    return await read();
+  } catch (err) {
+    if ((err as { code?: string } | null)?.code === "P2021") throw new Error(WESTORE_TABLES_MISSING);
+    throw err;
+  }
+}
+
+export function listWestoreShipmentsTool(args: { state?: string; limit?: number }) {
+  return withWestoreTables(() => listWestoreShipments(args));
+}
+
+async function listWestoreShipments(args: { state?: string; limit?: number }) {
   const rows = await prisma.westoreShipment.findMany({
     where: args.state ? { state: args.state } : undefined,
     orderBy: { updatedAt: "desc" },
@@ -293,16 +426,20 @@ export async function listWestoreShipmentsTool(args: { state?: string; limit?: n
   }));
 }
 
-export async function getWestoreFinanceTool() {
-  const snapshot = await prisma.westoreSnapshot.findFirst({ where: { kind: "finance" }, orderBy: { capturedAt: "desc" } });
-  if (!snapshot) return { snapshot: null, note: "No Westore finance snapshot yet — the Westore sync has not read the cabinet." };
-  return { capturedAt: snapshot.capturedAt, ...(snapshot.data as Json) };
+export function getWestoreFinanceTool() {
+  return withWestoreTables(async () => {
+    const snapshot = await prisma.westoreSnapshot.findFirst({ where: { kind: "finance" }, orderBy: { capturedAt: "desc" } });
+    if (!snapshot) return { snapshot: null, note: "No Westore finance snapshot yet — the Westore sync has not read the cabinet." };
+    return { capturedAt: snapshot.capturedAt, ...(snapshot.data as Json) };
+  });
 }
 
 // --- Catalog ---------------------------------------------------------------------------------
 
 export async function getProductTool(ref: ProductRef) {
   const product = await resolveProduct(ref);
+  // An offer's stock and contents come from its parts; the products route shows only the bundle row.
+  if (product.kind === "bundle") return dashboardRequest("GET", `/api/offers/${product.id}`);
   return dashboardRequest("GET", `/api/products/${product.id}`);
 }
 
@@ -359,33 +496,79 @@ export async function updateOfferTool(args: ProductRef & OfferFields & { newSku?
 
 export async function deleteOfferTool(args: ProductRef & { confirm?: boolean }) {
   const offer = await resolveProduct(args);
+  if (offer.kind !== "bundle") {
+    throw new Error(
+      `${offer.sku} is a product, not an offer — delete_offer only removes offers. To stop selling it, update_product isActive:false.`,
+    );
+  }
   if (!args.confirm) return { status: "preview", wouldDelete: { sku: offer.sku, kind: offer.kind } };
   return { status: "success", ...((await dashboardRequest("POST", `/api/offers/${offer.id}`, { action: "delete" })) as Json) };
 }
 
 // --- Purchasing ------------------------------------------------------------------------------
 
-type PoLine =
-  | { sku: string; quantity: number; unitCostGel: number }
-  | {
-      newProduct: { sku: string; name: string; nameKa?: string; category?: string; salePriceGel: number };
-      quantity: number;
-      unitCostGel: number;
-    };
+type NewProductLine = {
+  newProduct: { sku: string; name: string; nameKa?: string; category?: string; salePriceGel: number };
+  quantity: number;
+  unitCostGel: number;
+};
+
+type PoLine = { sku: string; quantity: number; unitCostGel: number } | NewProductLine;
+
+/** A change to a PO's lines: the sku's line gets this quantity/cost, quantity 0 removes it. */
+export type PoLineChange = { sku: string; quantity: number; unitCostGel?: number } | NewProductLine;
+
+/** The route keeps money to the tetri; a cost converted at the NBG rate (23.80 × 2.618) has more decimals. */
+const money = (gel: number) => Math.round(gel * 100) / 100;
+
+function newProductInput(line: NewProductLine) {
+  return {
+    kind: "new",
+    newProduct: { ...line.newProduct, salePriceGel: money(line.newProduct.salePriceGel) },
+    quantity: line.quantity,
+    unitCostGel: money(line.unitCostGel),
+  };
+}
 
 async function poLinesToInput(lines: PoLine[]) {
   return Promise.all(
     lines.map(async (line) =>
       "newProduct" in line
-        ? { kind: "new", newProduct: line.newProduct, quantity: line.quantity, unitCostGel: line.unitCostGel }
+        ? newProductInput(line)
         : {
             kind: "existing",
             productId: (await resolveProduct({ sku: line.sku })).id,
             quantity: line.quantity,
-            unitCostGel: line.unitCostGel,
+            unitCostGel: money(line.unitCostGel),
           },
     ),
   );
+}
+
+/** Applies line changes by sku onto the PO's current lines; lines not mentioned stay as they are. */
+async function mergePoLines(current: PoDto["items"], changes: PoLineChange[]) {
+  const lines = new Map<string, { kind: string; productId: string; quantity: number; unitCostGel: number }>(
+    current.map((item) => [
+      item.productId,
+      { kind: "existing", productId: item.productId, quantity: item.quantity, unitCostGel: item.unitCostGel },
+    ]),
+  );
+  const added: ReturnType<typeof newProductInput>[] = [];
+  for (const change of changes) {
+    if ("newProduct" in change) {
+      added.push(newProductInput(change));
+      continue;
+    }
+    const product = await resolveProduct({ sku: change.sku });
+    if (change.quantity === 0) {
+      if (!lines.delete(product.id)) throw new Error(`${change.sku} is not on this purchase order, so there is nothing to remove.`);
+      continue;
+    }
+    const unitCostGel = change.unitCostGel ?? lines.get(product.id)?.unitCostGel;
+    if (unitCostGel === undefined) throw new Error(`${change.sku} is new on this purchase order — pass its unitCostGel.`);
+    lines.set(product.id, { kind: "existing", productId: product.id, quantity: change.quantity, unitCostGel: money(unitCostGel) });
+  }
+  return [...lines.values(), ...added];
 }
 
 async function resolveSupplierId(ref: { supplierId?: string; supplierName?: string }) {
@@ -418,13 +601,29 @@ export type PoFields = {
   lines?: PoLine[];
 };
 
-export async function createPurchaseOrderTool(args: PoFields) {
-  const { supplierName, lines, ...fields } = args;
-  return dashboardRequest("POST", "/api/purchasing/orders", {
-    ...defined(fields),
+const roundCosts = (fields: Pick<PoFields, "shippingCostGel" | "customsCostGel" | "otherCostGel">) => ({
+  shippingCostGel: fields.shippingCostGel === undefined ? undefined : money(fields.shippingCostGel),
+  customsCostGel: fields.customsCostGel === undefined ? undefined : money(fields.customsCostGel),
+  otherCostGel: fields.otherCostGel === undefined ? undefined : money(fields.otherCostGel),
+});
+
+/**
+ * A PO starts as a draft, which the restock plan does not count as on the way; status moves it
+ * on in the same call when the owner has already paid (ordered) or it is already travelling.
+ */
+export async function createPurchaseOrderTool(args: PoFields & { status?: "ordered" | "shipped" }) {
+  const { supplierName, lines, status, ...fields } = args;
+  const created = (await dashboardRequest("POST", "/api/purchasing/orders", {
+    ...defined({ ...fields, ...roundCosts(fields) }),
     supplierId: (await resolveSupplierId(args)) ?? null,
     lines: await poLinesToInput(lines ?? []),
-  });
+  })) as { order: { id: string } };
+  if (!status) return created;
+  let latest: unknown = created;
+  for (const step of status === "shipped" ? (["ordered", "shipped"] as const) : (["ordered"] as const)) {
+    latest = await dashboardRequest("POST", `/api/purchasing/orders/${created.order.id}`, { action: "set_status", status: step });
+  }
+  return latest;
 }
 
 type PoDto = {
@@ -443,68 +642,109 @@ type PoDto = {
 
 const dateOnly = (iso: string | null) => (iso ? iso.slice(0, 10) : null);
 
+type PoArgs = { poId?: string; poNumber?: number; action: string; status?: "ordered" | "shipped"; confirm?: boolean } & Omit<
+  PoFields,
+  "lines"
+> & { lines?: PoLineChange[] };
+
+const PO_FIELDS = [
+  "supplierId",
+  "supplierName",
+  "orderedAt",
+  "expectedAt",
+  "shippingCostGel",
+  "customsCostGel",
+  "otherCostGel",
+  "trackingNumber",
+  "invoiceNumber",
+  "lines",
+] as const;
+
+/** Which statuses each confirm-gated action accepts (lib/purchasing/status.ts, orders.ts). */
+const ACTION_ALLOWED: Record<string, { from: readonly string[]; effect: string }> = {
+  receive: {
+    from: [...RECEIVABLE_STATUSES],
+    effect: "Adds every line's quantity to stock now (the bot starts offering it). Only receive goods that are physically here.",
+  },
+  cancel: { from: [...CANCELLABLE_STATUSES], effect: "Marks the PO cancelled; stock does not change." },
+  delete: { from: ["draft"], effect: "Deletes the PO record." },
+};
+
 /**
  * One tool for the PO page's buttons. "update" replaces the whole PO in the route (an omitted
- * lines list would empty it), so fields left out are copied from the current PO here.
- * receive moves stock into the shelf and is confirm-gated, like cancel and delete.
+ * lines list would empty it), so fields left out are copied from the current PO here and line
+ * changes are merged by sku. receive moves stock into the shelf and is confirm-gated, like
+ * cancel and delete. Fields the chosen action can't save are refused, never silently dropped.
  */
-export async function updatePurchaseOrderTool(
-  args: { poId?: string; poNumber?: number; action: string; status?: "ordered" | "shipped"; confirm?: boolean } & PoFields,
-) {
+export async function updatePurchaseOrderTool(args: PoArgs) {
   const poId = await resolvePoId(args);
   const path = `/api/purchasing/orders/${poId}`;
+  const fieldsPassed = PO_FIELDS.filter((key) => args[key] !== undefined);
 
-  if (["receive", "cancel", "delete"].includes(args.action) && !args.confirm) {
+  const gate = ACTION_ALLOWED[args.action];
+  if (gate) {
+    if (fieldsPassed.length > 0 || args.notes !== undefined) {
+      throw new Error(
+        `${args.action} doesn't save ${[...fieldsPassed, ...(args.notes !== undefined ? ["notes"] : [])].join(", ")}. ` +
+          "Save those with action update first. Nothing was changed.",
+      );
+    }
     const { order } = (await dashboardRequest("GET", path)) as { order: PoDto & { poNumber: number } };
-    return {
-      status: "preview",
-      action: args.action,
-      purchaseOrder: { poNumber: order.poNumber, status: order.status, items: order.items },
-      effect:
-        args.action === "receive"
-          ? "Adds every line's quantity to stock now (the bot starts offering it). Only receive goods that are physically here."
-          : args.action === "cancel"
-            ? "Marks the PO cancelled; stock does not change."
-            : "Deletes the PO record.",
-    };
+    if (!gate.from.includes(order.status)) {
+      throw new Error(
+        `PO #${order.poNumber} is ${order.status}; ${args.action} works only on ${gate.from.join("/")} orders.` +
+          (args.action === "delete" ? " Cancel it instead." : ""),
+      );
+    }
+    if (!args.confirm) {
+      return {
+        status: "preview",
+        action: args.action,
+        purchaseOrder: { poNumber: order.poNumber, status: order.status, items: order.items },
+        effect: gate.effect,
+      };
+    }
+    return { status: "success", ...((await dashboardRequest("POST", path, { action: args.action })) as Json) };
   }
 
   switch (args.action) {
-    case "set_status":
-      return dashboardRequest("POST", path, { action: "set_status", status: args.status });
-    case "update_notes":
-      return dashboardRequest("POST", path, { action: "update_notes", notes: args.notes ?? null });
-    case "receive":
-    case "cancel":
-    case "delete":
-      return { status: "success", ...((await dashboardRequest("POST", path, { action: args.action })) as Json) };
-    case "update": {
-      const { order } = (await dashboardRequest("GET", path)) as { order: PoDto };
-      const supplierId = await resolveSupplierId(args);
-      return dashboardRequest("POST", path, {
-        action: "update",
-        supplierId: supplierId ?? order.supplierId,
-        orderedAt: args.orderedAt ?? dateOnly(order.orderedAt),
-        expectedAt: args.expectedAt ?? dateOnly(order.expectedAt),
-        shippingCostGel: args.shippingCostGel ?? order.shippingCostGel,
-        customsCostGel: args.customsCostGel ?? order.customsCostGel,
-        otherCostGel: args.otherCostGel ?? order.otherCostGel,
-        trackingNumber: args.trackingNumber ?? order.trackingNumber,
-        invoiceNumber: args.invoiceNumber ?? order.invoiceNumber,
-        notes: args.notes ?? order.notes,
-        lines: args.lines
-          ? await poLinesToInput(args.lines)
-          : order.items.map((item) => ({
-              kind: "existing",
-              productId: item.productId,
-              quantity: item.quantity,
-              unitCostGel: item.unitCostGel,
-            })),
-      });
+    case "set_status": {
+      if (!args.status) throw new Error("set_status needs status: ordered or shipped.");
+      // "Shipped, tracking LP123…, here by the 20th": save the fields first, then move the status.
+      const updated = fieldsPassed.length > 0 || args.notes !== undefined ? await updatePoFields(path, args) : undefined;
+      const moved = await dashboardRequest("POST", path, { action: "set_status", status: args.status });
+      return updated ? { updated, ...(moved as Json) } : moved;
     }
+    case "update_notes":
+      if (args.notes === undefined) {
+        throw new Error("update_notes replaces the whole notes text — pass notes (read get_purchase_order first to add to it).");
+      }
+      if (fieldsPassed.length > 0) throw new Error(`update_notes saves only notes; use action update for ${fieldsPassed.join(", ")}.`);
+      return dashboardRequest("POST", path, { action: "update_notes", notes: args.notes });
+    case "update":
+      return updatePoFields(path, args);
     default:
       throw new Error("action must be one of: update, update_notes, set_status, receive, cancel, delete.");
   }
+}
+
+async function updatePoFields(path: string, args: PoArgs) {
+  const { order } = (await dashboardRequest("GET", path)) as { order: PoDto };
+  const supplierId = await resolveSupplierId(args);
+  const costs = roundCosts(args);
+  return dashboardRequest("POST", path, {
+    action: "update",
+    supplierId: supplierId ?? order.supplierId,
+    orderedAt: args.orderedAt ?? dateOnly(order.orderedAt),
+    expectedAt: args.expectedAt ?? dateOnly(order.expectedAt),
+    shippingCostGel: costs.shippingCostGel ?? order.shippingCostGel,
+    customsCostGel: costs.customsCostGel ?? order.customsCostGel,
+    otherCostGel: costs.otherCostGel ?? order.otherCostGel,
+    trackingNumber: args.trackingNumber ?? order.trackingNumber,
+    invoiceNumber: args.invoiceNumber ?? order.invoiceNumber,
+    notes: args.notes ?? order.notes,
+    lines: await mergePoLines(order.items, args.lines ?? []),
+  });
 }
 
 export type SupplierFields = {
@@ -591,14 +831,21 @@ export type UpdateBotArgs = {
 export async function updateBotSettingsTool(args: UpdateBotArgs) {
   const current = (await dashboardRequest("GET", "/api/settings/bot")) as BotSettings;
 
+  // What each FAQ instruction actually did: a question worded differently from the stored one is
+  // ADDED next to it, and the owner must see that rather than a bare "applied".
+  const faqReport = { replaced: [] as string[], added: [] as string[], removed: [] as string[], notFound: [] as string[] };
   let faqs = args.faqs ?? current.faqs;
   if (args.upsertFaqs) {
     for (const faq of args.upsertFaqs) {
       const index = faqs.findIndex((existing) => existing.q.trim() === faq.q.trim());
+      (index >= 0 ? faqReport.replaced : faqReport.added).push(faq.q);
       faqs = index >= 0 ? faqs.map((existing, i) => (i === index ? faq : existing)) : [...faqs, faq];
     }
   }
   if (args.removeFaqs) {
+    for (const q of args.removeFaqs) {
+      (faqs.some((faq) => faq.q.trim() === q.trim()) ? faqReport.removed : faqReport.notFound).push(q);
+    }
     const remove = new Set(args.removeFaqs.map((q) => q.trim()));
     faqs = faqs.filter((faq) => !remove.has(faq.q.trim()));
   }
@@ -621,13 +868,21 @@ export async function updateBotSettingsTool(args: UpdateBotArgs) {
     };
   }
 
+  const changed = (Object.keys(next) as (keyof BotSettings)[]).filter((key) => JSON.stringify(next[key]) !== JSON.stringify(current[key]));
+  if (changed.length === 0) {
+    return { status: "unchanged", note: "Nothing to change — these settings already hold those values.", faqs: faqReport };
+  }
   const saved = (await dashboardRequest("POST", "/api/settings/bot", next)) as Json;
+  // Replaced texts come back so a wrong edit can be undone with one more call.
+  const previous = Object.fromEntries(
+    changed.filter((key) => key !== "faqs" && key !== "enabled").map((key) => [key, current[key]]),
+  );
   return {
     status: "success",
-    changed: Object.keys(next).filter(
-      (key) => JSON.stringify(next[key as keyof BotSettings]) !== JSON.stringify(current[key as keyof BotSettings]),
-    ),
+    changed,
+    ...(args.faqs || args.upsertFaqs || args.removeFaqs ? { faqs: faqReport } : {}),
     faqCount: faqs.length,
+    ...(Object.keys(previous).length > 0 ? { previous } : {}),
     enabled: saved.enabled,
   };
 }
@@ -639,9 +894,18 @@ export async function setConversationBotTool(args: { conversationId: string; ena
     select: { conversationId: true },
   });
   if (!conversation) throw new Error(`No conversation ${args.conversationId}. list_conversations shows the ids.`);
-  return dashboardRequest("POST", `/api/conversations/${encodeURIComponent(args.conversationId)}/bot-toggle`, {
+  const result = (await dashboardRequest("POST", `/api/conversations/${encodeURIComponent(args.conversationId)}/bot-toggle`, {
     enabled: args.enabled,
-  });
+  })) as Json;
+  const notes: string[] = [];
+  if (args.conversationId.startsWith("web:")) {
+    notes.push("Website chat sessions don't read this switch; the website bot answers regardless.");
+  }
+  const global = await prisma.appSetting.findUnique({ where: { key: "bot_enabled_global" } });
+  if (args.enabled && global?.value !== true) {
+    notes.push("The bot is switched off for everyone (get_bot_settings enabled:false), so this chat gets no bot replies until it is on.");
+  }
+  return notes.length > 0 ? { ...result, note: notes.join(" ") } : result;
 }
 
 // --- Competitor analysis jobs ----------------------------------------------------------------
@@ -671,14 +935,54 @@ function need<T>(value: T | undefined, what: string): T {
   return value;
 }
 
+/** Jobs that call paid models from the OpenRouter credit the customer bot's safety net shares. */
+const PAID_JOBS = new Set<CompetitorJob>([
+  "analyze_ad",
+  "teardown_ad",
+  "market_report",
+  "label_customer_voice",
+  "refresh_profile",
+  "write_ad_ideas",
+]);
+
+/** write_ad_ideas does all its work inside the request; answer before claude.ai's 240 s limit. */
+const IDEAS_WAIT_MS = 200_000;
+
 export async function startCompetitorJobTool(args: CompetitorJobArgs) {
+  // Bad input first, with its own message — before the credit check or any paid call.
+  if (args.job === "analyze_ad" || args.job === "teardown_ad") {
+    const adId = need(args.adId, "adId");
+    if (!(await prisma.competitorAd.findUnique({ where: { id: adId }, select: { id: true } }))) {
+      throw new Error(`Ad not found: no competitor ad ${adId} (competitor_search_ads lists them). Nothing was started.`);
+    }
+  }
+  if (args.job === "write_ad_ideas") need(args.productSku, "productSku");
+  if (args.job === "refresh_profile" && !args.allDueProfiles) need(args.pageId, "pageId (or allDueProfiles:true)");
+  if (PAID_JOBS.has(args.job)) {
+    // Several job routes turn a credit-floor stop into "try again in a minute"; say the real reason
+    // up front, and don't let a failing re-analysis hide an ad's existing reading.
+    const remaining = await remainingCredit({ fresh: true });
+    if (remaining !== null && remaining < MIN_CREDIT_USD()) throw new CreditFloorError(remaining);
+  }
   switch (args.job) {
     case "analyze_ad":
       return dashboardRequest("POST", `/api/competitors/ads/${need(args.adId, "adId")}/analyze`, {});
     case "teardown_ad":
       return dashboardRequest("POST", `/api/competitors/ads/${need(args.adId, "adId")}/teardown`, {});
     case "market_report":
-      return dashboardRequest("POST", "/api/competitors/insights", { segment: args.segment ?? null });
+      try {
+        return await dashboardRequest("POST", "/api/competitors/insights", { segment: args.segment ?? null });
+      } catch (err) {
+        // One report per segment at a time; hand back the running one's id so it can be polled.
+        if (err instanceof DashboardApiError && err.status === 409 && typeof err.body.id === "string") {
+          return {
+            status: "already_running",
+            id: err.body.id,
+            note: `${err.message} Poll it with competitor_job_status reportId ${err.body.id}.`,
+          };
+        }
+        throw err;
+      }
     case "scan":
       return dashboardRequest("POST", "/api/competitors/scan", {});
     case "label_customer_voice":
@@ -690,25 +994,69 @@ export async function startCompetitorJobTool(args: CompetitorJobArgs) {
         args.allDueProfiles ? { all: true } : { pageId: need(args.pageId, "pageId (or allDueProfiles:true)") },
       );
     case "write_ad_ideas": {
-      const reply = (await dashboardRequest("POST", "/api/competitors/ideas", {
-        productSku: need(args.productSku, "productSku"),
+      const productSku = need(args.productSku, "productSku");
+      const startedAt = new Date();
+      const request = dashboardRequest("POST", "/api/competitors/ideas", {
+        productSku,
         sourceAdId: args.sourceAdId ?? null,
         instructions: args.instructions ?? null,
-      })) as { id?: string };
+      }) as Promise<{ id?: string }>;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const reply = await Promise.race([
+        request,
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), IDEAS_WAIT_MS);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (!reply) {
+        request.catch(() => {}); // the route stores the drafts when it finishes
+        return {
+          status: "running",
+          productSku,
+          startedAt,
+          note:
+            "Still writing. Call competitor_job_status {job: write_ad_ideas, productSku} in a minute; " +
+            "drafts created after startedAt are these.",
+        };
+      }
       const idea = reply.id ? await prisma.competitorAdIdea.findUnique({ where: { id: reply.id } }) : null;
       return { ok: true, id: reply.id, variants: idea?.variants ?? null };
     }
   }
 }
 
-export async function competitorJobStatusTool(args: { job: CompetitorJob; adId?: string; pageId?: string; reportId?: string }) {
+export async function competitorJobStatusTool(args: {
+  job: CompetitorJob;
+  adId?: string;
+  pageId?: string;
+  reportId?: string;
+  productSku?: string;
+}) {
   switch (args.job) {
+    case "write_ad_ideas": {
+      const idea = await prisma.competitorAdIdea.findFirst({
+        where: { productSku: need(args.productSku, "productSku") },
+        orderBy: { createdAt: "desc" },
+      });
+      if (!idea) return { status: "none", note: "No drafts for that product yet — still writing, or none were ever made." };
+      return { status: "done", id: idea.id, createdAt: idea.createdAt, variants: idea.variants };
+    }
     case "analyze_ad":
       return dashboardRequest("GET", `/api/competitors/ads/${need(args.adId, "adId")}/analyze`);
     case "teardown_ad":
       return dashboardRequest("GET", `/api/competitors/ads/${need(args.adId, "adId")}/teardown`);
-    case "market_report":
-      return dashboardRequest("GET", `/api/competitors/insights?id=${encodeURIComponent(need(args.reportId, "reportId"))}`);
+    case "market_report": {
+      const reportId = need(args.reportId, "reportId");
+      const status = (await dashboardRequest("GET", `/api/competitors/insights?id=${encodeURIComponent(reportId)}`)) as Json;
+      if (status.status !== "done") return status;
+      // competitor_latest_report shows only the newest report of any segment; return this one.
+      const row = await prisma.competitorInsight.findUnique({
+        where: { id: reportId },
+        select: { createdAt: true, model: true, report: true },
+      });
+      return { ...status, createdAt: row?.createdAt, model: row?.model, report: row?.report ?? null };
+    }
     case "scan":
       return dashboardRequest("GET", "/api/competitors/scan");
     case "refresh_profile":
@@ -726,6 +1074,7 @@ export async function manageCompetitorsTool(args: {
   term?: string;
   keywordId?: string;
   pageId?: string;
+  confirm?: boolean;
 }) {
   const keywordId = async () => {
     if (args.keywordId) return args.keywordId;
@@ -741,8 +1090,19 @@ export async function manageCompetitorsTool(args: {
       return dashboardRequest("PATCH", `/api/competitors/keywords/${await keywordId()}`, {
         enabled: args.action === "enable_keyword",
       });
-    case "delete_keyword":
-      return dashboardRequest("DELETE", `/api/competitors/keywords/${await keywordId()}`);
+    case "delete_keyword": {
+      const id = await keywordId();
+      if (!args.confirm) {
+        const row = await prisma.competitorKeyword.findUnique({ where: { id } });
+        if (!row) throw new Error(`No search term with id ${id}.`);
+        return {
+          status: "preview",
+          wouldDelete: { term: row.term, enabled: row.enabled, competitorHits: row.competitorHits, lastRunAt: row.lastRunAt },
+          hint: "Deleting loses the term's yield history; disable_keyword stops it but keeps the history.",
+        };
+      }
+      return { status: "success", ...((await dashboardRequest("DELETE", `/api/competitors/keywords/${id}`)) as Json) };
+    }
     case "mark_competitor":
     case "ignore_advertiser":
       return dashboardRequest("PATCH", `/api/competitors/pages/${need(args.pageId, "pageId")}`, {

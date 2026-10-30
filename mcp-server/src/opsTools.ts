@@ -1,15 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import * as ops from "./ops.js";
-
-function textResult(data: unknown) {
-  return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
-}
-
-function errorResult(err: unknown) {
-  const message = err instanceof Error ? err.message : String(err);
-  return { content: [{ type: "text" as const, text: message }], isError: true };
-}
+import { errorResult, textResult } from "./result.js";
+import { PRODUCT_LABEL, SEGMENT_FAMILIES } from "../../src/lib/competitors/labels";
 
 const PREVIEW_NOTE = "PREVIEW ONLY — nothing was changed. Call this tool again with confirm:true to apply it.";
 
@@ -57,24 +50,46 @@ const productFields = {
     .describe("What the bot knows and tells customers about the product (facts, specs, what's in the box)."),
   salePriceGel: z.number().positive().optional().describe("Price the bot quotes, in ₾."),
   aliases: z.array(z.string()).optional().describe("Other names customers use; replaces the whole list."),
-  isActive: z.boolean().optional().describe("false hides it from the bot and the order form."),
+  isActive: z
+    .boolean()
+    .optional()
+    .describe("false hides it from the bot and the order form; offers that contain it keep selling — switch those off too."),
 };
+
+const newSku = z
+  .string()
+  .optional()
+  .describe("Rename the sku. Personal prices for chats (special offers) are keyed by sku and stop applying to it.");
 
 const offerPart = z.object({ sku: z.string().describe("An item sku (not an offer)."), quantity: z.number().int().positive() });
 
+const newProductLine = z.object({
+  newProduct: z.object({
+    sku: z
+      .string()
+      .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "lowercase letters, digits and single hyphens, e.g. solar-5g")
+      .describe("New sku: lowercase letters, digits and single hyphens, e.g. solar-5g."),
+    name: z.string(),
+    nameKa: z.string().optional(),
+    category: z.string().optional(),
+    salePriceGel: z.number().positive(),
+  }),
+  quantity: z.number().int().positive(),
+  unitCostGel: z.number().min(0),
+});
+
 const poLine = z.union([
   z.object({ sku: z.string(), quantity: z.number().int().positive(), unitCostGel: z.number().min(0) }),
+  newProductLine,
+]);
+
+const poLineChange = z.union([
   z.object({
-    newProduct: z.object({
-      sku: z.string(),
-      name: z.string(),
-      nameKa: z.string().optional(),
-      category: z.string().optional(),
-      salePriceGel: z.number().positive(),
-    }),
-    quantity: z.number().int().positive(),
-    unitCostGel: z.number().min(0),
+    sku: z.string(),
+    quantity: z.number().int().min(0).describe("The line's new quantity; 0 removes the line."),
+    unitCostGel: z.number().min(0).optional().describe("Omit to keep the line's cost; needed for a sku new on this PO."),
   }),
+  newProductLine,
 ]);
 
 const poFields = {
@@ -93,6 +108,17 @@ const poFields = {
     .optional()
     .describe("Each line: {sku, quantity, unitCostGel} for a product we sell, or {newProduct, quantity, unitCostGel}."),
 };
+
+/** Report segments the insights route resolves; anything else silently became "All cameras". */
+const SEGMENTS = [...Object.keys(SEGMENT_FAMILIES), ...Object.keys(PRODUCT_LABEL).filter((type) => type !== "not_camera")] as [
+  string,
+  ...string[],
+];
+
+const pageId = z
+  .string()
+  .regex(/^\d+$/, "the advertiser's numeric Facebook page id")
+  .describe("The advertiser's numeric Facebook page id (get_competitor_coverage lists them), not its name.");
 
 const competitorJob = z.enum([
   "analyze_ad",
@@ -149,11 +175,19 @@ export function registerOpsTools(server: McpServer) {
     {
       description:
         "Edit an order: the customer's name, phone, address, notes, or the basket. Fields you leave out keep their " +
-        "current values. items, if passed, replaces the whole basket; stock moves by the difference. Refused once " +
-        "the order is with Westore.",
+        "current values. items, if passed, replaces the whole basket; stock moves by the difference. A line without " +
+        "unitPriceGel keeps the price it was agreed at (a new line gets the catalog or the chat's personal price). " +
+        "Only pending orders' baskets can change. Refused once the order is with Westore.",
       inputSchema: {
         ...orderRef,
-        items: z.array(orderLine).min(1).optional(),
+        items: z
+          .array(
+            orderLine.extend({
+              unitPriceGel: z.number().min(0).optional().describe("Omit to keep the line's agreed price; pass to set a new one."),
+            }),
+          )
+          .min(1)
+          .optional(),
         customerName: z.string().optional(),
         customerPhone: z.string().optional(),
         deliveryAddress: z.string().optional(),
@@ -244,8 +278,8 @@ export function registerOpsTools(server: McpServer) {
     "get_product",
     {
       description:
-        "Everything about one product: price, stock, description (what the bot tells customers), aliases, photos, " +
-        "and for an offer its contents.",
+        "Everything about one product: price, stock, description (what the bot tells customers), aliases, photos. " +
+        "For an offer (bundle): its contents and how many can be sold from the parts in stock.",
       inputSchema: productRef,
     },
     handler(ops.getProductTool),
@@ -262,7 +296,7 @@ export function registerOpsTools(server: McpServer) {
         ...productRef,
         ...productFields,
         category: z.string().nullable().optional(),
-        newSku: z.string().optional().describe("Rename the sku."),
+        newSku: newSku,
       },
     },
     handler(ops.updateProductTool),
@@ -328,7 +362,7 @@ export function registerOpsTools(server: McpServer) {
         ...productFields,
         parts: z.array(offerPart).min(1).optional(),
         freeDelivery: z.boolean().optional(),
-        newSku: z.string().optional(),
+        newSku: newSku,
       },
     },
     handler(ops.updateOfferTool),
@@ -350,9 +384,13 @@ export function registerOpsTools(server: McpServer) {
     {
       description:
         "Record goods ordered from a supplier (e.g. an Alibaba order): lines with unit cost in ₾, plus shipping, " +
-        "customs and other costs. Those are spread over the lines as landed cost. It starts as a draft. Stock only " +
-        "moves when it is received (update_purchase_order action receive).",
-      inputSchema: poFields,
+        "customs and other costs. Those are spread over the lines as landed cost; money is rounded to the tetri. " +
+        "It starts as a draft, which the restock plan does not count as on the way — pass status ordered once it " +
+        "is paid (or shipped). Stock only moves when it is received (update_purchase_order action receive).",
+      inputSchema: {
+        ...poFields,
+        status: z.enum(["ordered", "shipped"]).optional().describe("Start it as ordered (paid) or shipped instead of draft."),
+      },
     },
     handler(ops.createPurchaseOrderTool),
   );
@@ -362,13 +400,15 @@ export function registerOpsTools(server: McpServer) {
     {
       description:
         "Act on a purchase order (poNumber or poId). Actions:\n" +
-        "- update: edit fields or lines; omitted ones keep their values; allowed while not received.\n" +
-        "- update_notes\n" +
-        "- set_status: status ordered or shipped.\n" +
-        "- receive: the goods are physically here; adds the stock.\n" +
+        "- update: change fields or lines; fields you omit keep their values. lines are changes by sku: a listed " +
+        "sku's line takes the new quantity (and unitCostGel if given), quantity 0 removes it, a new sku or " +
+        "newProduct is added, and lines you don't list stay. Allowed while not received.\n" +
+        "- update_notes: replaces the whole notes text with notes (read get_purchase_order first to add to it).\n" +
+        "- set_status: status ordered or shipped; other fields passed with it (trackingNumber, expectedAt…) are saved too.\n" +
+        "- receive: the goods are physically here; adds the stock. Draft, ordered or shipped POs.\n" +
         "- cancel: stock does not change.\n" +
         "- delete: drafts only; cancel any other PO instead.\n" +
-        "receive, cancel and delete preview unless confirm:true.",
+        "receive, cancel and delete preview unless confirm:true, and take no other fields.",
       inputSchema: {
         poNumber: z.number().int().positive().optional(),
         poId: z.string().uuid().optional(),
@@ -376,6 +416,10 @@ export function registerOpsTools(server: McpServer) {
         status: z.enum(["ordered", "shipped"]).optional(),
         confirm: z.boolean().optional(),
         ...poFields,
+        lines: z
+          .array(poLineChange)
+          .optional()
+          .describe("Changes by sku: {sku, quantity, unitCostGel?} (quantity 0 removes) or {newProduct, quantity, unitCostGel}."),
       },
     },
     handler(ops.updatePurchaseOrderTool, gatedResult),
@@ -434,10 +478,13 @@ export function registerOpsTools(server: McpServer) {
     "update_bot_settings",
     {
       description:
-        "Change what the sales bot says. upsertFaqs adds or replaces FAQ answers, matched by the exact question. " +
-        "removeFaqs deletes them by question. faqs replaces the whole list. Also systemPrompt, greetings (up to 5) and " +
-        "commentAckReply. Untouched settings keep their values. enabled switches the bot on or off for ALL customers " +
-        "and needs confirm:true. Product facts and prices belong in update_product, not FAQs.",
+        "Change what the sales bot says. upsertFaqs adds or replaces FAQ answers, matched by the exact question text " +
+        "(read get_bot_settings first: a question worded differently is ADDED as a new FAQ). removeFaqs deletes them " +
+        "by question. faqs replaces the whole list. systemPrompt, greetings (up to 5) and commentAckReply each REPLACE " +
+        "the stored value: to add a greeting or a prompt line, send the full new list/text. Untouched settings keep " +
+        "their values; the result lists what was replaced, added, removed or not found, and the previous values. " +
+        "enabled switches the bot on or off for ALL customers and needs confirm:true. Product facts and prices belong " +
+        "in update_product, not FAQs.",
       inputSchema: {
         upsertFaqs: z.array(z.object({ q: z.string(), a: z.string() })).optional(),
         removeFaqs: z.array(z.string()).optional(),
@@ -456,8 +503,8 @@ export function registerOpsTools(server: McpServer) {
     "set_conversation_bot",
     {
       description:
-        "Switch the bot on or off for one customer chat (conversationId from list_conversations): off when the owner " +
-        "takes over the conversation by hand.",
+        "Switch the bot on or off for one Messenger chat (conversationId from list_conversations): off when the owner " +
+        "takes over the conversation by hand. It only has an effect while the bot is on for everyone (get_bot_settings).",
       inputSchema: { conversationId: z.string(), enabled: z.boolean() },
     },
     handler(ops.setConversationBotTool),
@@ -473,19 +520,23 @@ export function registerOpsTools(server: McpServer) {
         "credit the bot's safety net also uses, so start them only when the owner asks.\n" +
         "- analyze_ad (adId): re-watch and analyse one competitor ad; 30-120 s; poll with competitor_job_status.\n" +
         "- teardown_ad (adId): deep 'why it wins' teardown, 1-3 min; poll.\n" +
-        "- market_report (segment optional): winners-vs-others report, 30-90 s; returns an id to poll as reportId. " +
-        "Read it with competitor_latest_report.\n" +
+        "- market_report (segment optional, default all cameras): winners-vs-others report, 30-90 s; returns an id. " +
+        "Poll competitor_job_status {job: market_report, reportId: id}; when done it returns the report itself.\n" +
         "- scan: walk Meta's Ad Library for new competitor ads; several minutes; poll.\n" +
         "- label_customer_voice: label up to 200 more customer chats; ~15 s.\n" +
         "- refresh_profile (pageId, or allDueProfiles:true): rewrite advertiser profiles; poll.\n" +
         "- write_ad_ideas (productSku, sourceAdId and instructions optional): 3 ad drafts scored against our facts; " +
-        "30-90 s; returns the drafts.",
+        "1-3 min; returns the drafts, or status running with how to fetch them.\n" +
+        "Paid jobs are refused while the OpenRouter credit is under the floor kept for the bot; the error says so.",
       inputSchema: {
         job: competitorJob,
         adId: z.string().uuid().optional(),
-        pageId: z.string().optional(),
+        pageId: pageId.optional(),
         allDueProfiles: z.boolean().optional(),
-        segment: z.string().optional(),
+        segment: z
+          .enum(SEGMENTS)
+          .optional()
+          .describe("A product type (e.g. solar_4g) or family (autonomous_outdoor, wifi, car, kits, all)."),
         productSku: z.string().optional(),
         sourceAdId: z.string().uuid().optional(),
         instructions: z.string().max(1_000).optional(),
@@ -499,12 +550,15 @@ export function registerOpsTools(server: McpServer) {
     {
       description:
         "Progress of a job started with start_competitor_job: analyze_ad / teardown_ad (adId), market_report " +
-        "(reportId), scan, refresh_profile (pageId; without it, which profiles are due).",
+        "(reportId; the finished report comes with status done), scan, refresh_profile (pageId; without it, which " +
+        "profiles are due), write_ad_ideas (productSku: the newest drafts for it, with createdAt). " +
+        "label_customer_voice finishes inside the start call.",
       inputSchema: {
         job: competitorJob,
         adId: z.string().uuid().optional(),
-        pageId: z.string().optional(),
+        pageId: pageId.optional(),
         reportId: z.string().uuid().optional(),
+        productSku: z.string().optional(),
       },
     },
     handler(ops.competitorJobStatusTool),
@@ -515,16 +569,18 @@ export function registerOpsTools(server: McpServer) {
     {
       description:
         "Steer the competitor collector. Keyword actions: add_keyword (term) adds an Ad Library search term, which " +
-        "runs first in the next scan; enable_keyword, disable_keyword and delete_keyword take the term or keywordId. " +
-        "Advertiser actions take pageId: mark_competitor counts an advertiser as a competitor, ignore_advertiser drops " +
-        "it. The owner's choice sticks across scans.",
+        "runs first in the next scan; enable_keyword, disable_keyword and delete_keyword take the term or keywordId " +
+        "(delete previews unless confirm:true; disable keeps the term's history). Advertiser actions take pageId: " +
+        "mark_competitor counts an advertiser as a competitor, ignore_advertiser drops it. The owner's choice sticks " +
+        "across scans.",
       inputSchema: {
         action: z.enum(["add_keyword", "enable_keyword", "disable_keyword", "delete_keyword", "mark_competitor", "ignore_advertiser"]),
         term: z.string().optional(),
         keywordId: z.string().uuid().optional(),
-        pageId: z.string().optional(),
+        pageId: pageId.optional(),
+        confirm: z.boolean().optional(),
       },
     },
-    handler(ops.manageCompetitorsTool),
+    handler(ops.manageCompetitorsTool, gatedResult),
   );
 }

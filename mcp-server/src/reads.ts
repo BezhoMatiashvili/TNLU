@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../src/lib/db";
 import { listAllProducts } from "../../src/lib/sales/catalog";
 import { PO_INCLUDE, toPurchaseOrderDto } from "../../src/lib/purchasing/dto";
@@ -5,6 +6,7 @@ import { listPurchaseOrders, getPurchaseOrder } from "../../src/lib/purchasing/o
 import { listSuppliers } from "../../src/lib/purchasing/suppliers";
 import { isPoStatus } from "../../src/lib/purchasing/status";
 import { getRestockPlan } from "../../src/lib/purchasing/restock";
+import { estimateTokens } from "./result.js";
 
 /**
  * Every Prisma-mapped table. Dedicated tools cover the usual questions;
@@ -242,7 +244,48 @@ const TABLE_CATALOG: TableSpec[] = [
     defaultOrder: { id: "desc" },
     delegate: () => asDelegate(prisma.purchaseOrderItem),
   },
+  {
+    table: "bundle_component",
+    module: "sales",
+    description: "What each offer (bundle product) contains: quantity units of productId per offer sold.",
+    bulkyFields: [],
+    defaultOrder: { bundleId: "asc" },
+    delegate: () => asDelegate(prisma.bundleComponent),
+  },
+  {
+    table: "ad_insight_demographic",
+    module: "ads",
+    description:
+      "Daily ad results by age×gender (publisherPlatform 'all') or by platform (ageRange/gender 'all') — two views of " +
+      "the same spend, never add them. Prefer get_ad_demographics.",
+    bulkyFields: ["rawJson"],
+    defaultOrder: { date: "desc" },
+    delegate: () => asDelegate(prisma.adInsightDemographic),
+  },
+  {
+    table: "westore_shipment",
+    module: "ops",
+    description: "Each hand-over of an order to Westore (state, Westore order id/status, tracking, COD). Prefer list_westore_shipments.",
+    bulkyFields: ["payload", "cartAdded"],
+    defaultOrder: { updatedAt: "desc" },
+    delegate: () => asDelegate(westoreDelegate("westoreShipment")),
+  },
+  {
+    table: "westore_shipment_event",
+    module: "ops",
+    description: "Full history of every Westore shipment: state and status changes, links, attention flags.",
+    bulkyFields: ["detail"],
+    defaultOrder: { at: "desc" },
+    delegate: () => asDelegate(westoreDelegate("westoreShipmentEvent")),
+  },
 ];
+
+/** The Westore tables arrive with their own release; until then say so instead of a TypeError. */
+function westoreDelegate(model: "westoreShipment" | "westoreShipmentEvent"): object {
+  const delegate = (prisma as unknown as Record<string, object | undefined>)[model];
+  if (!delegate) throw new Error("The Westore tables aren't on this server yet (they arrive with the Westore release).");
+  return delegate;
+}
 
 const TABLES_BY_NAME = new Map(TABLE_CATALOG.map((spec) => [spec.table, spec]));
 
@@ -268,6 +311,9 @@ function jsonSafe(value: unknown): unknown {
   return value;
 }
 
+/** where/orderBy take Prisma's camelCase field names, not the Postgres columns' — list them. */
+const MODEL_BY_TABLE = new Map(Prisma.dmmf.datamodel.models.map((model) => [model.dbName ?? model.name, model]));
+
 export function listDbSchema() {
   const byModule = new Map<TableModule, TableSpec[]>();
   for (const spec of TABLE_CATALOG) {
@@ -282,6 +328,9 @@ export function listDbSchema() {
       tables: tables.map((spec) => ({
         table: spec.table,
         description: spec.description,
+        fields: MODEL_BY_TABLE.get(spec.table)
+          ?.fields.filter((field) => field.kind !== "object")
+          .map((field) => `${field.name}:${field.type}`),
         bulkyFieldsOmittedByDefault: spec.bulkyFields,
       })),
     })),
@@ -308,7 +357,12 @@ export async function queryTable(opts: {
     !opts.includeBulkyJson && spec.bulkyFields.length > 0
       ? Object.fromEntries(spec.bulkyFields.map((field) => [field, true]))
       : undefined;
-  const orderBy = opts.orderBy ? { [opts.orderBy]: opts.order ?? "desc" } : spec.defaultOrder;
+  // order alone flips the table's default sort ("the earliest messages": order asc, no orderBy).
+  const orderBy = opts.orderBy
+    ? { [opts.orderBy]: opts.order ?? "desc" }
+    : opts.order
+      ? Object.fromEntries(Object.keys(spec.defaultOrder).map((field) => [field, opts.order]))
+      : spec.defaultOrder;
 
   const delegate = spec.delegate();
   const where = opts.where && Object.keys(opts.where).length > 0 ? opts.where : undefined;
@@ -347,98 +401,210 @@ export async function listCampaigns(opts: { adAccountId?: string } = {}) {
   });
 }
 
-export async function getAdPerformance(opts: { campaignId?: string; days?: number } = {}) {
-  const days = opts.days ?? 30;
-  const since = new Date();
-  since.setDate(since.getDate() - days);
+/** Meta's count of Messenger conversations an ad started: the result TNLU's ads are bought for. */
+const CHAT_ACTION = "onsite_conversion.messaging_conversation_started_7d";
 
-  const rows = await prisma.adInsightDaily.findMany({
-    where: {
-      date: { gte: since },
-      ...(opts.campaignId ? { campaignId: opts.campaignId } : {}),
-    },
-    select: {
-      date: true,
-      campaignId: true,
-      adId: true,
-      spend: true,
-      impressions: true,
-      clicks: true,
-      leadsCount: true,
-      costPerLead: true,
-    },
-    orderBy: { date: "desc" },
-  });
-
-  const totals = rows.reduce(
-    (acc, r) => {
-      acc.spend += Number(r.spend);
-      acc.impressions += r.impressions;
-      acc.clicks += r.clicks;
-      acc.leads += r.leadsCount ?? 0;
-      return acc;
-    },
-    { spend: 0, impressions: 0, clicks: 0, leads: 0 },
-  );
-
-  return { windowDays: days, rowCount: rows.length, totals, rows };
+function actionValue(actionsJson: unknown, type: string): number {
+  if (!Array.isArray(actionsJson)) return 0;
+  let total = 0;
+  for (const action of actionsJson as { action_type?: unknown; value?: unknown }[]) {
+    if (action?.action_type === type) total += Number(action.value) || 0;
+  }
+  return total;
 }
 
+type AdScope = "tnlu" | "other" | "unattributed";
+
 /**
- * Meta's own aggregate demographic performance (age/gender/platform), from
- * AdInsightDemographic — real served-impression data, not an inference. Grouped
- * by bucket rather than returned as flat daily rows, since "which segment
- * performs best" is the actual ad-optimization question this answers.
+ * The ad account is shared with other businesses — the same rule as Home (lib/dashboard/ads.ts):
+ * a campaign's manualOverride is the owner's call; otherwise an ad is TNLU's when the post it
+ * promotes is on TNLU's Page (META_PAGE_ID), another business's when it is another Page's, and
+ * unattributed when it promotes no post.
  */
-export async function getAdDemographics(opts: { campaignId?: string; days?: number } = {}) {
+async function adScopeResolver() {
+  const pageId = process.env.META_PAGE_ID?.trim() || null;
+  const [campaigns, ads] = await Promise.all([
+    prisma.campaign.findMany({ select: { campaignId: true, name: true, manualOverride: true } }),
+    prisma.ad.findMany({ select: { adId: true, postId: true } }),
+  ]);
+  const campaignById = new Map(campaigns.map((c) => [c.campaignId, c]));
+  const postByAd = new Map(ads.map((a) => [a.adId, a.postId]));
+  const scopeOf = (campaignId: string, adId: string): AdScope => {
+    const override = campaignById.get(campaignId)?.manualOverride;
+    if (override === true) return "tnlu";
+    if (override === false) return "other";
+    const post = postByAd.get(adId);
+    if (!post || !pageId) return "unattributed";
+    return post.split("_")[0] === pageId ? "tnlu" : "other";
+  };
+  return { scopeOf, campaignName: (id: string) => campaignById.get(id)?.name ?? null, pageIdKnown: pageId !== null };
+}
+
+type Tally = { spend: number; impressions: number; clicks: number; chats: number; leadForms: number };
+const emptyTally = (): Tally => ({ spend: 0, impressions: 0, clicks: 0, chats: 0, leadForms: 0 });
+
+function addRow(t: Tally, r: { spend: unknown; impressions: number; clicks: number; leadsCount: number | null; actionsJson: unknown }) {
+  t.spend += Number(r.spend);
+  t.impressions += r.impressions;
+  t.clicks += r.clicks;
+  t.chats += actionValue(r.actionsJson, CHAT_ACTION);
+  t.leadForms += r.leadsCount ?? 0;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+function finish(t: Tally) {
+  return {
+    spend: round2(t.spend),
+    impressions: t.impressions,
+    clicks: t.clicks,
+    chats: t.chats,
+    costPerChat: t.chats > 0 ? round2(t.spend / t.chats) : null,
+    ctrPct: t.impressions > 0 ? round2((t.clicks / t.impressions) * 100) : null,
+    leadForms: t.leadForms,
+  };
+}
+
+async function accountCurrencies(adAccountIds: string[]) {
+  const accounts = await prisma.adAccount.findMany({ where: { adAccountId: { in: adAccountIds } }, select: { currency: true } });
+  return [...new Set(accounts.map((a) => a.currency).filter(Boolean))];
+}
+
+const SCOPE_NOTE =
+  "Spend is in the ad account's currency (see currency), not lari. chats = Messenger conversations started " +
+  "(Meta's messaging_conversation_started_7d), the result these ads are bought for; leadForms counts lead-form " +
+  "submissions only. The account is shared with other businesses: scope tnlu keeps TNLU's ads (campaign override, " +
+  "else the promoted post is on TNLU's Page); totals shows every scope so they reconcile with the account.";
+
+export async function getAdPerformance(opts: { campaignId?: string; days?: number; scope?: "tnlu" | "all" } = {}) {
   const days = opts.days ?? 30;
+  const scope = opts.scope ?? "tnlu";
   const since = new Date();
   since.setDate(since.getDate() - days);
 
-  const rows = await prisma.adInsightDemographic.findMany({
-    where: {
-      date: { gte: since },
-      ...(opts.campaignId ? { campaignId: opts.campaignId } : {}),
-    },
-    select: {
-      ageRange: true,
-      gender: true,
-      publisherPlatform: true,
-      spend: true,
-      impressions: true,
-      clicks: true,
-      leadsCount: true,
-    },
-  });
+  const [rows, { scopeOf, campaignName, pageIdKnown }] = await Promise.all([
+    prisma.adInsightDaily.findMany({
+      where: { date: { gte: since }, ...(opts.campaignId ? { campaignId: opts.campaignId } : {}) },
+      select: {
+        date: true,
+        campaignId: true,
+        adId: true,
+        adAccountId: true,
+        spend: true,
+        impressions: true,
+        clicks: true,
+        leadsCount: true,
+        actionsJson: true,
+      },
+      orderBy: { date: "desc" },
+    }),
+    adScopeResolver(),
+  ]);
 
-  const buckets = new Map<
-    string,
-    { ageRange: string; gender: string; publisherPlatform: string; spend: number; impressions: number; clicks: number; leads: number }
-  >();
+  const totals: Record<AdScope | "account", Tally> = {
+    tnlu: emptyTally(),
+    other: emptyTally(),
+    unattributed: emptyTally(),
+    account: emptyTally(),
+  };
+  const byCampaign = new Map<string, Tally & { scope: AdScope }>();
+  const byDay = new Map<string, Tally>();
   for (const r of rows) {
-    const key = `${r.ageRange}|${r.gender}|${r.publisherPlatform}`;
-    const bucket = buckets.get(key) ?? {
-      ageRange: r.ageRange,
-      gender: r.gender,
-      publisherPlatform: r.publisherPlatform,
-      spend: 0,
-      impressions: 0,
-      clicks: 0,
-      leads: 0,
-    };
-    bucket.spend += Number(r.spend);
-    bucket.impressions += r.impressions;
-    bucket.clicks += r.clicks;
-    bucket.leads += r.leadsCount ?? 0;
-    buckets.set(key, bucket);
+    const rowScope = scopeOf(r.campaignId, r.adId);
+    addRow(totals[rowScope], r);
+    addRow(totals.account, r);
+    if (scope === "tnlu" && rowScope !== "tnlu") continue;
+    const key = `${r.campaignId}|${rowScope}`;
+    const campaign = byCampaign.get(key) ?? { ...emptyTally(), scope: rowScope };
+    addRow(campaign, r);
+    byCampaign.set(key, campaign);
+    const day = r.date.toISOString().slice(0, 10);
+    const dayTally = byDay.get(day) ?? emptyTally();
+    addRow(dayTally, r);
+    byDay.set(day, dayTally);
   }
 
   return {
     windowDays: days,
-    rowCount: rows.length,
-    buckets: [...buckets.values()]
-      .map((b) => ({ ...b, costPerLead: b.leads > 0 ? Math.round((b.spend / b.leads) * 100) / 100 : null }))
+    scope,
+    currency: await accountCurrencies([...new Set(rows.map((r) => r.adAccountId))]),
+    ...(pageIdKnown
+      ? {}
+      : { warning: "META_PAGE_ID is not set, so ads can't be told apart by Page: only campaign overrides count as TNLU." }),
+    totals: {
+      tnlu: finish(totals.tnlu),
+      other: finish(totals.other),
+      unattributed: finish(totals.unattributed),
+      account: finish(totals.account),
+    },
+    campaigns: [...byCampaign.entries()]
+      .map(([key, t]) => ({ campaignId: key.split("|")[0], name: campaignName(key.split("|")[0]), scope: t.scope, ...finish(t) }))
       .sort((a, b) => b.spend - a.spend),
+    daily: [...byDay.entries()].map(([date, t]) => ({ date, ...finish(t) })).sort((a, b) => b.date.localeCompare(a.date)),
+    note: SCOPE_NOTE,
+  };
+}
+
+/**
+ * Meta's own demographic performance from AdInsightDemographic — real served-impression data,
+ * not an inference. The sync stores two separate breakdowns of the same spend (age × gender with
+ * platform "all", and platform with age/gender "all"), so they are reported apart: adding them
+ * together would count every lari twice.
+ */
+export async function getAdDemographics(opts: { campaignId?: string; days?: number; scope?: "tnlu" | "all" } = {}) {
+  const days = opts.days ?? 30;
+  const scope = opts.scope ?? "tnlu";
+  const since = new Date();
+  since.setDate(since.getDate() - days);
+
+  const [rows, { scopeOf }] = await Promise.all([
+    prisma.adInsightDemographic.findMany({
+      where: { date: { gte: since }, ...(opts.campaignId ? { campaignId: opts.campaignId } : {}) },
+      select: {
+        adId: true,
+        campaignId: true,
+        adAccountId: true,
+        ageRange: true,
+        gender: true,
+        publisherPlatform: true,
+        spend: true,
+        impressions: true,
+        clicks: true,
+        leadsCount: true,
+        actionsJson: true,
+      },
+    }),
+    adScopeResolver(),
+  ]);
+
+  const ageGender = new Map<string, Tally & { ageRange: string; gender: string }>();
+  const platform = new Map<string, Tally & { publisherPlatform: string }>();
+  let used = 0;
+  for (const r of rows) {
+    if (scope === "tnlu" && scopeOf(r.campaignId, r.adId) !== "tnlu") continue;
+    used += 1;
+    if (r.publisherPlatform === "all") {
+      const key = `${r.ageRange}|${r.gender}`;
+      const bucket = ageGender.get(key) ?? { ...emptyTally(), ageRange: r.ageRange, gender: r.gender };
+      addRow(bucket, r);
+      ageGender.set(key, bucket);
+    } else if (r.ageRange === "all" && r.gender === "all") {
+      const bucket = platform.get(r.publisherPlatform) ?? { ...emptyTally(), publisherPlatform: r.publisherPlatform };
+      addRow(bucket, r);
+      platform.set(r.publisherPlatform, bucket);
+    }
+  }
+  const out = <T extends Tally>(m: Map<string, T>, label: (t: T) => Record<string, string>) =>
+    [...m.values()].map((t) => ({ ...label(t), ...finish(t) })).sort((a, b) => b.spend - a.spend);
+
+  return {
+    windowDays: days,
+    scope,
+    currency: await accountCurrencies([...new Set(rows.map((r) => r.adAccountId))]),
+    rowsUsed: used,
+    byAgeGender: out(ageGender, (t) => ({ ageRange: t.ageRange, gender: t.gender })),
+    byPlatform: out(platform, (t) => ({ publisherPlatform: t.publisherPlatform })),
+    note: "Two views of the same spend — each adds up to the total on its own; never add them together. " + SCOPE_NOTE,
   };
 }
 
@@ -465,7 +631,7 @@ export async function listConversations(opts: { limit?: number } = {}) {
   });
 }
 
-export async function getConversation(conversationId: string) {
+export async function getConversation(conversationId: string, opts: { limit?: number; before?: string } = {}) {
   const conversation = await prisma.conversation.findUnique({
     where: { conversationId },
     select: {
@@ -495,16 +661,50 @@ export async function getConversation(conversationId: string) {
       },
     },
   });
-  if (!conversation) return null;
+  if (!conversation) throw new Error(`No conversation with id "${conversationId}". list_conversations shows the ids.`);
 
-  const messages = await prisma.message.findMany({
-    where: { conversationId },
-    select: { senderType: true, senderName: true, messageText: true, createdTime: true },
-    orderBy: { createdTime: "asc" },
-  });
+  // The newest messages first: a long chat (500+ messages) is far more than one tool reply can
+  // carry, and what was said last is what matters. Older ones are paged with `before`.
+  const take = Math.min(Math.max(opts.limit ?? 150, 1), 500);
+  const before = opts.before ? new Date(opts.before) : null;
+  if (before && Number.isNaN(before.getTime())) throw new Error(`before must be an ISO date-time, got "${opts.before}".`);
+  const [totalMessages, newest] = await Promise.all([
+    prisma.message.count({ where: { conversationId } }),
+    prisma.message.findMany({
+      where: { conversationId, ...(before ? { createdTime: { lt: before } } : {}) },
+      select: { senderType: true, senderName: true, messageText: true, createdTime: true },
+      orderBy: { createdTime: "desc" },
+      take,
+    }),
+  ]);
+  const messages: typeof newest = [];
+  let tokens = 0;
+  for (const message of newest) {
+    const cost = estimateTokens(JSON.stringify(message));
+    if (messages.length > 0 && tokens + cost > MESSAGE_TOKENS) break;
+    messages.push(message);
+    tokens += cost;
+  }
+  messages.reverse();
 
-  return { ...conversation, messages };
+  const oldestShown = messages[0]?.createdTime;
+  const olderMessages = oldestShown
+    ? await prisma.message.count({ where: { conversationId, createdTime: { lt: oldestShown } } })
+    : 0;
+  return {
+    ...conversation,
+    totalMessages,
+    shownMessages: messages.length,
+    olderMessages,
+    ...(olderMessages > 0 && oldestShown
+      ? { nextBefore: oldestShown.toISOString(), note: "Older messages exist: call again with before=nextBefore." }
+      : {}),
+    messages,
+  };
 }
+
+/** Room for the messages inside one result (MAX_RESULT_TOKENS), next to the chat's analysis. */
+const MESSAGE_TOKENS = 15_000;
 
 function asStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
@@ -542,9 +742,12 @@ export async function summarizeConversations() {
     }),
   ]);
 
-  const extras = await prisma.conversationAnalysis.findMany({
-    select: { objectionsJson: true, unmetNeedsJson: true, priceGel: true, outcomeTier: true },
-  });
+  const [extras, analyzedRange] = await Promise.all([
+    prisma.conversationAnalysis.findMany({
+      select: { objectionsJson: true, unmetNeedsJson: true, priceGel: true, outcomeTier: true },
+    }),
+    prisma.conversationAnalysis.aggregate({ _min: { analyzedAt: true }, _max: { analyzedAt: true } }),
+  ]);
 
   const objections = new Map<string, number>();
   const unmetNeeds = new Map<string, number>();
@@ -563,6 +766,7 @@ export async function summarizeConversations() {
     totalConversations,
     analyzed,
     notAnalyzed: totalConversations - analyzed,
+    analyzedBetween: { first: analyzedRange._min.analyzedAt, last: analyzedRange._max.analyzedAt },
     byOutcomeTier: Object.fromEntries(byTier.map((row) => [row.outcomeTier, row._count._all])),
     byProduct: byProduct
       .filter((row) => row.productModel)
@@ -573,7 +777,8 @@ export async function summarizeConversations() {
     averageQuotedPriceGel: priced > 0 ? Math.round((priceSum / priced) * 100) / 100 : null,
     pricedConversations: priced,
     note:
-      "These rows come from the offline LLM pass in scripts/analyze-conversations.ts. " +
+      "These rows come from the offline LLM pass in scripts/analyze-conversations.ts, which runs only by hand " +
+      "(see analyzedBetween); chats newer than that are in notAnalyzed — read them with search_messages or get_conversation. " +
       "confirmed_order means the customer committed in chat (cash-on-delivery) — not that cash was collected. " +
       "ageRange is an LLM guess from chat tone/content, not a stated fact.",
   };
@@ -724,7 +929,16 @@ export async function getPageInsights(opts: { days?: number } = {}) {
     select: { date: true, metric: true, period: true, value: true },
     orderBy: { date: "desc" },
   });
-  return { windowDays: days, rowCount: rows.length, rows };
+  return rows.length > 0
+    ? { windowDays: days, rowCount: rows.length, rows }
+    : {
+        windowDays: days,
+        rowCount: 0,
+        rows,
+        note:
+          "No Page insights are stored: the page sync skips them (Meta needs 2FA on the page for that endpoint). " +
+          "get_page_stats has the follower/fan counts.",
+      };
 }
 
 export async function listSuppliersTool(opts: { activeOnly?: boolean } = {}) {
@@ -742,13 +956,18 @@ export async function listPurchaseOrdersTool(opts: { status?: string; supplierId
 }
 
 export async function getPurchaseOrderTool(opts: { id?: string; poNumber?: number }) {
-  if (opts.id) return getPurchaseOrder(opts.id);
+  if (opts.id) {
+    const order = await getPurchaseOrder(opts.id);
+    if (!order) throw new Error(`No purchase order with id ${opts.id}. list_purchase_orders shows them.`);
+    return order;
+  }
   if (opts.poNumber != null) {
     const row = await prisma.purchaseOrder.findUnique({
       where: { poNumber: opts.poNumber },
       include: PO_INCLUDE,
     });
-    return row ? toPurchaseOrderDto(row) : null;
+    if (!row) throw new Error(`There is no purchase order #${opts.poNumber}. list_purchase_orders shows them.`);
+    return toPurchaseOrderDto(row);
   }
   throw new Error("Pass id or poNumber.");
 }
@@ -786,13 +1005,23 @@ export async function getPageStats() {
 export async function getSyncStatus() {
   const types = ["page", "ads", "leads", "conversations", "comments", "westore"];
   const latest = await Promise.all(
-    types.map((syncType) =>
-      prisma.syncRun.findFirst({
-        where: { syncType },
-        orderBy: { startedAt: "desc" },
-        select: { syncType: true, status: true, startedAt: true, finishedAt: true, recordsSynced: true, errorMessage: true },
-      }),
-    ),
+    types.map(async (syncType) => {
+      const [run, lastSuccess] = await Promise.all([
+        prisma.syncRun.findFirst({
+          where: { syncType },
+          orderBy: { startedAt: "desc" },
+          select: { syncType: true, status: true, startedAt: true, finishedAt: true, recordsSynced: true, errorMessage: true },
+        }),
+        // The newest run is often still "running" (the conversations walk takes ~40 min) or an
+        // error; freshness is when data last landed.
+        prisma.syncRun.findFirst({
+          where: { syncType, status: "success" },
+          orderBy: { startedAt: "desc" },
+          select: { finishedAt: true },
+        }),
+      ]);
+      return run ? { ...run, lastSuccessAt: lastSuccess?.finishedAt ?? null } : null;
+    }),
   );
   return latest.filter(Boolean);
 }
@@ -861,9 +1090,23 @@ export async function getStock() {
 }
 
 export async function getStockMovements(opts: { sku?: string; limit?: number } = {}) {
+  const where = opts.sku ? { product: { sku: opts.sku } } : undefined;
+  const take = Math.min(Math.max(opts.limit ?? 50, 1), 500);
+  const [total, movements] = await Promise.all([prisma.stockMovement.count({ where }), listStockMovements(where, take)]);
+  return {
+    total,
+    shown: movements.length,
+    ...(total > movements.length
+      ? { note: `The newest ${movements.length} of ${total}; pass a larger limit (max 500) for older ones.` }
+      : {}),
+    movements,
+  };
+}
+
+function listStockMovements(where: { product: { sku: string } } | undefined, take: number) {
   return prisma.stockMovement.findMany({
-    where: opts.sku ? { product: { sku: opts.sku } } : undefined,
-    take: opts.limit ?? 50,
+    where,
+    take,
     orderBy: { createdAt: "desc" },
     select: {
       delta: true,
@@ -952,7 +1195,9 @@ export async function getRestockPlanTool(opts: { sku?: string; adSpendUsdPerDay?
   const plan = await getRestockPlan({ whatIf });
   const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
   const lines = plan.lines
-    .filter((line) => !opts.sku || line.sku === opts.sku)
+    // A part that is only sold inside an offer is ordered with its main item (orderWith): asking
+    // about the camera must still show the card that has to come in the same box.
+    .filter((line) => !opts.sku || line.sku === opts.sku || line.orderWith === opts.sku)
     .map(({ runsOutOn, orderBy, arrivesAround, ...line }) => ({
       ...line,
       runsOutOn: day(runsOutOn),

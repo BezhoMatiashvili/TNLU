@@ -1,3 +1,4 @@
+import { prisma } from "../../src/lib/db";
 import { graphRequest } from "../../src/lib/meta/client";
 import { pauseAdTool } from "./writes.js";
 
@@ -21,6 +22,8 @@ type LiveObject = {
   effective_status: string;
   campaign_id?: string;
   adset_id?: string;
+  /** effective_object_story_id is "{pageId}_{postId}": the Page the ad runs for. */
+  creative?: { effective_object_story_id?: string };
 };
 
 type Page = { data: LiveObject[]; paging?: { next?: string; cursors?: { after?: string } } };
@@ -28,8 +31,32 @@ type Page = { data: LiveObject[]; paging?: { next?: string; cursors?: { after?: 
 const FIELDS = {
   campaigns: "id,name,status,effective_status",
   adsets: "id,name,status,effective_status,campaign_id",
-  ads: "id,name,status,effective_status,campaign_id,adset_id",
+  ads: "id,name,status,effective_status,campaign_id,adset_id,creative{effective_object_story_id}",
 } as const;
+
+type AdScope = "tnlu" | "other" | "unattributed";
+
+/**
+ * The ad account is shared with other businesses, so "all ads" means TNLU's — the same rule as
+ * Home and get_ad_performance: a campaign's manualOverride is the owner's call; otherwise an ad is
+ * TNLU's when it runs for TNLU's Page (META_PAGE_ID), another business's when it runs for another.
+ */
+async function liveScopeResolver() {
+  const pageId = process.env.META_PAGE_ID?.trim() || null;
+  const campaigns = await prisma.campaign.findMany({ select: { campaignId: true, manualOverride: true } });
+  const override = new Map(campaigns.map((c) => [c.campaignId, c.manualOverride]));
+  return (ad: LiveObject): AdScope => {
+    const owner = ad.campaign_id ? override.get(ad.campaign_id) : undefined;
+    if (owner === true) return "tnlu";
+    if (owner === false) return "other";
+    const story = ad.creative?.effective_object_story_id;
+    if (!story || !pageId) return "unattributed";
+    return story.split("_")[0] === pageId ? "tnlu" : "other";
+  };
+}
+
+/** Why a switched-on ad isn't delivering: a paused parent is only one of several reasons. */
+const PARENT_OFF = new Set(["CAMPAIGN_PAUSED", "ADSET_PAUSED"]);
 
 function dedicatedAccountId(): string {
   const id = process.env.META_DEDICATED_AD_ACCOUNT_ID;
@@ -61,6 +88,16 @@ function brief(row: LiveObject) {
   return { id: row.id, name: row.name, status: row.status, effectiveStatus: row.effective_status };
 }
 
+/**
+ * A campaign's own ads, live: resuming a campaign after pause_all_ads leaves every ad in it off,
+ * so "the campaign is on" alone would read as "the ads are running" when nothing delivers.
+ */
+export async function campaignAdSwitches(campaignId: string) {
+  const page = await graphRequest<Page>(`${campaignId}/ads`, { params: { fields: "id,status", limit: 200 } });
+  const on = page.data.filter((ad) => ad.status === "ACTIVE").length;
+  return { adsOn: on, adsOff: page.data.length - on };
+}
+
 /** One object's live status — used to confirm a single write actually landed on Meta. */
 export async function readLiveStatus(objectId: string) {
   return graphRequest<{ id: string; status: string; effective_status: string }>(objectId, {
@@ -69,28 +106,52 @@ export async function readLiveStatus(objectId: string) {
 }
 
 export async function getDeliveryStatus() {
-  const [campaigns, adSets, ads] = await Promise.all([listLive("campaigns"), listLive("adsets"), listLive("ads")]);
+  const [campaigns, adSets, allAds, scopeOf] = await Promise.all([
+    listLive("campaigns"),
+    listLive("adsets"),
+    listLive("ads"),
+    liveScopeResolver(),
+  ]);
+  const ads = allAds.filter((ad) => scopeOf(ad) === "tnlu");
+  const others = allAds.filter((ad) => scopeOf(ad) !== "tnlu");
   const delivering = ads.filter((ad) => ad.effective_status === "ACTIVE");
   const switchedOn = ads.filter((ad) => ad.status === "ACTIVE");
+  const heldBack = switchedOn.filter((ad) => ad.effective_status !== "ACTIVE");
+  const byParent = heldBack.filter((ad) => PARENT_OFF.has(ad.effective_status));
+  const otherReasons = countBy(heldBack.filter((ad) => !PARENT_OFF.has(ad.effective_status)), "effective_status");
   const activeCampaigns = campaigns.filter((campaign) => campaign.status === "ACTIVE");
 
   return {
     adAccountId: dedicatedAccountId(),
     source: "live Meta Graph API (not the synced DB mirror)",
     summary:
-      `${delivering.length} of ${ads.length} ads are delivering right now. ${switchedOn.length} ads have their ` +
+      `TNLU: ${delivering.length} of ${ads.length} ads are delivering right now. ${switchedOn.length} have their ` +
       `own status ACTIVE, so their toggle shows ON in Ads Manager` +
-      (switchedOn.length > delivering.length
-        ? ` — ${switchedOn.length - delivering.length} of those are not delivering only because a parent ` +
-          `campaign or ad set is off. To turn the ads themselves off, use pause_all_ads.`
+      (heldBack.length > 0
+        ? ` — ${heldBack.length} of those aren't delivering: ${byParent.length} because their campaign or ad set ` +
+          `is off` +
+          (Object.keys(otherReasons).length > 0
+            ? `, the rest for: ${Object.entries(otherReasons).map(([reason, n]) => `${reason} ${n}`).join(", ")} ` +
+              "(review, rejection, issues or billing — not a parent switch)"
+            : "") +
+          ". To turn the ads themselves off, use pause_all_ads."
         : ".") +
-      ` ${activeCampaigns.length} of ${campaigns.length} campaigns are switched on.`,
+      ` ${activeCampaigns.length} of ${campaigns.length} campaigns in the account are switched on.` +
+      (others.length > 0
+        ? ` The account also has ${others.length} ads of other businesses (or not attributable), ` +
+          `${others.filter((ad) => ad.effective_status === "ACTIVE").length} delivering — see otherBusinesses.`
+        : ""),
     ads: {
       total: ads.length,
       byStatus: countBy(ads, "status"),
       byEffectiveStatus: countBy(ads, "effective_status"),
       delivering: delivering.map(brief),
-      switchedOnButNotDelivering: switchedOn.filter((ad) => ad.effective_status !== "ACTIVE").map(brief),
+      switchedOnButNotDelivering: heldBack.map(brief),
+    },
+    otherBusinesses: {
+      total: others.length,
+      delivering: others.filter((ad) => ad.effective_status === "ACTIVE").map(brief),
+      switchedOn: others.filter((ad) => ad.status === "ACTIVE").length,
     },
     adSets: { total: adSets.length, byStatus: countBy(adSets, "status"), byEffectiveStatus: countBy(adSets, "effective_status") },
     campaigns: {
@@ -119,12 +180,17 @@ const SYSTEMIC_FAILURE =
  * still shows ON in Ads Manager, and that is exactly the ad the owner means by "still active".
  * Success is decided by re-reading Meta afterwards, not by counting this loop's own calls.
  */
-export async function pauseAllAds(confirm: boolean) {
+export async function pauseAllAds(confirm: boolean, scope: "tnlu" | "all" = "tnlu") {
   const adAccountId = dedicatedAccountId();
   const startedAt = Date.now();
   let targets: LiveObject[];
+  let leftAlone: LiveObject[] = [];
+  let scopeOf: (ad: LiveObject) => AdScope;
   try {
-    targets = (await listLive("ads")).filter((ad) => ad.status === "ACTIVE");
+    const switchedOn = (await listLive("ads")).filter((ad) => ad.status === "ACTIVE");
+    scopeOf = await liveScopeResolver();
+    targets = scope === "all" ? switchedOn : switchedOn.filter((ad) => scopeOf(ad) === "tnlu");
+    leftAlone = scope === "all" ? [] : switchedOn.filter((ad) => scopeOf(ad) !== "tnlu");
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(
@@ -139,8 +205,15 @@ export async function pauseAllAds(confirm: boolean) {
       applied: false,
       note: "PREVIEW ONLY — nothing was changed on Meta. Call pause_all_ads again with confirm:true to pause these ads.",
       adAccountId,
+      scope,
       wouldPause: targets.length,
       ads: targets.map(brief),
+      ...(leftAlone.length > 0
+        ? {
+            leftAlone: leftAlone.map((ad) => ({ ...brief(ad), owner: scopeOf(ad) })),
+            leftAloneNote: "Switched-on ads of other businesses (or not attributable) are left on; scope all pauses them too.",
+          }
+        : {}),
     };
   }
 
@@ -200,8 +273,9 @@ export async function pauseAllAds(confirm: boolean) {
       verifyError,
     };
   }
-  const stillOn = after.filter((ad) => ad.status === "ACTIVE");
-  const delivering = after.filter((ad) => ad.effective_status === "ACTIVE");
+  const inScope = scope === "all" ? after : after.filter((ad) => scopeOf(ad) === "tnlu");
+  const stillOn = inScope.filter((ad) => ad.status === "ACTIVE");
+  const delivering = inScope.filter((ad) => ad.effective_status === "ACTIVE");
   const verified = stillOn.length === 0;
 
   return {
@@ -209,8 +283,9 @@ export async function pauseAllAds(confirm: boolean) {
     applied: paused.length > 0,
     verified,
     summary: verified
-      ? `Verified live on Meta: none of the ${after.length} ads has status ACTIVE any more ` +
-        `(${paused.length} switched off just now), and ${delivering.length} are delivering.`
+      ? `Verified live on Meta: none of the ${inScope.length} ${scope === "all" ? "" : "TNLU "}ads has status ACTIVE ` +
+        `any more (${paused.length} switched off just now), and ${delivering.length} are delivering.` +
+        (leftAlone.length > 0 ? ` ${leftAlone.length} ads of other businesses were left on.` : "")
       : `NOT DONE — verified live on Meta: ${stillOn.length} ads still have status ACTIVE and show ON in ` +
         `Ads Manager. Do not tell the owner the ads are off. ` +
         (abortReason
@@ -222,8 +297,9 @@ export async function pauseAllAds(confirm: boolean) {
     pausedNow: paused.length,
     failed,
     notAttempted: notAttempted.length,
+    scope,
     liveAfter: {
-      adsTotal: after.length,
+      adsTotal: inScope.length,
       byStatus: countBy(after, "status"),
       delivering: delivering.length,
       stillSwitchedOn: stillOn.map(brief),

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { duplicateAd } from "@/lib/meta/ads";
+import { AdDuplicationError, duplicateAd } from "@/lib/meta/ads";
 import { ScopeViolationError } from "@/lib/meta/scopeGuard";
 import { WritesDisabledError } from "@/lib/meta/writeGate";
 import { MetaApiError } from "@/lib/meta/client";
@@ -41,6 +41,9 @@ export async function POST(request: NextRequest) {
     );
     return NextResponse.json(result);
   } catch (err) {
+    if (err instanceof AdDuplicationError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
     if (err instanceof ScopeViolationError) {
       return NextResponse.json({ error: err.message }, { status: 403 });
     }

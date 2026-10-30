@@ -16,13 +16,16 @@ type CampaignSnapshot = {
   name: string;
   status: string;
   daily_budget?: string;
+  lifetime_budget?: string;
+  budget_remaining?: string;
   objective?: string;
   account_id?: string;
 };
 
 async function fetchCampaign(campaignId: string): Promise<CampaignSnapshot> {
   return graphRequest<CampaignSnapshot>(campaignId, {
-    params: { fields: "id,name,status,daily_budget,objective,account_id" },
+    // Both budget kinds, so a lifetime-budget preview (and its audit row) shows what it replaces.
+    params: { fields: "id,name,status,daily_budget,lifetime_budget,budget_remaining,objective,account_id" },
   });
 }
 
@@ -115,7 +118,7 @@ async function writeCampaignField(
 
   try {
     const metaResponse = await graphRequest(campaignId, { method: "POST", params: payload });
-    await logWriteAction({
+    await logSuccess({
       actor: opts.actor,
       actionType,
       targetType: "campaign",
@@ -208,6 +211,22 @@ export async function updateCampaignLifetimeBudget(
 // POST a new Ad in the target ad set pointing at that new creative. The new
 // ad is always created PAUSED, same reasoning as createCampaign.
 
+/**
+ * The success row of the audit log. It is written after Meta already applied the change, so a
+ * failing insert must not turn the reply into an error: the caller would report "nothing
+ * changed" for a campaign that is live and spending.
+ */
+async function logSuccess(entry: Parameters<typeof logWriteAction>[0]): Promise<void> {
+  try {
+    await logWriteAction(entry);
+  } catch (err) {
+    console.error("[meta/ads] write applied on Meta, but its audit-log row failed:", err instanceof Error ? err.message : err);
+  }
+}
+
+/** A source ad this workflow can't copy — the caller's choice of ad, not a failure (HTTP 400). */
+export class AdDuplicationError extends Error {}
+
 type CallToAction = { type: string; value?: Record<string, unknown> };
 
 type ObjectStorySpec = {
@@ -236,6 +255,9 @@ type AdCreativeSnapshot = {
   name?: string;
   account_id?: string;
   object_story_spec?: ObjectStorySpec;
+  effective_object_story_id?: string;
+  body?: string;
+  title?: string;
 };
 
 type AdSnapshot = {
@@ -256,7 +278,8 @@ async function fetchAd(adId: string): Promise<AdSnapshot> {
 
 async function fetchAdCreative(creativeId: string): Promise<AdCreativeSnapshot> {
   return graphRequest<AdCreativeSnapshot>(creativeId, {
-    params: { fields: "id,name,account_id,object_story_spec" },
+    // effective_object_story_id names the post an ad promotes when it has no object_story_spec.
+    params: { fields: "id,name,account_id,object_story_spec,effective_object_story_id,body,title" },
   });
 }
 
@@ -273,7 +296,10 @@ async function fetchAdSetAccount(adsetId: string): Promise<{ id: string; account
  */
 function cloneObjectStorySpecWithNewCopy(spec: ObjectStorySpec | undefined, bodyText: string): ObjectStorySpec {
   if (!spec) {
-    throw new Error("Source ad's creative has no object_story_spec — nothing to duplicate.");
+    throw new AdDuplicationError(
+      "Source ad's creative has no object_story_spec — it promotes an existing post, so there is no copy to " +
+        "swap. Pick an ad whose creative was made in Ads Manager (inspect_ad shows object_story_spec for those).",
+    );
   }
   const cloned = structuredClone(spec);
   if (cloned.video_data) {
@@ -288,7 +314,7 @@ function cloneObjectStorySpecWithNewCopy(spec: ObjectStorySpec | undefined, body
   } else if (cloned.link_data) {
     cloned.link_data.message = bodyText;
   } else {
-    throw new Error(
+    throw new AdDuplicationError(
       "Source creative's object_story_spec has neither video_data nor link_data — don't know which " +
         "field holds the ad copy for this creative type, refusing to guess.",
     );
@@ -349,7 +375,7 @@ export async function duplicateAd(params: DuplicateAdParams, opts: WriteOpts): P
   }
 
   if (!sourceAd.creative?.id) {
-    throw new Error(`Ad ${params.sourceAdId} has no creative attached — nothing to duplicate.`);
+    throw new AdDuplicationError(`Ad ${params.sourceAdId} has no creative attached — nothing to duplicate.`);
   }
   const sourceCreative = await fetchAdCreative(sourceAd.creative.id);
 
@@ -417,7 +443,7 @@ export async function duplicateAd(params: DuplicateAdParams, opts: WriteOpts): P
       params: { ...adPayload, creative: JSON.stringify({ creative_id: creativeResponse.id }) },
     });
     const metaResponse = { creative: creativeResponse, ad: adResponse };
-    await logWriteAction({
+    await logSuccess({
       actor: opts.actor,
       actionType: "duplicate_ad",
       targetType: "ad",
@@ -450,6 +476,12 @@ export async function duplicateAd(params: DuplicateAdParams, opts: WriteOpts): P
         ? `${errorMessage} (creative ${creativeResponse.id} was created on Meta before the ad creation failed — orphaned, needs manual cleanup)`
         : errorMessage,
     });
+    // Tell the caller too, or a retry leaves a second orphaned creative behind.
+    if (creativeResponse && err instanceof Error) {
+      err.message =
+        `${err.message} (creative ${creativeResponse.id} was already created and is now unused — ` +
+        "delete it in Ads Manager before retrying)";
+    }
     throw err;
   }
 }
@@ -511,7 +543,7 @@ async function writeAdStatus(
 
   try {
     const metaResponse = await graphRequest(adId, { method: "POST", params: payload });
-    await logWriteAction({
+    await logSuccess({
       actor: opts.actor,
       actionType,
       targetType: "ad",
@@ -615,7 +647,7 @@ export async function createCampaign(params: CreateCampaignParams, opts: WriteOp
       method: "POST",
       params: payload,
     });
-    await logWriteAction({
+    await logSuccess({
       actor: opts.actor,
       actionType: "create_campaign",
       targetType: "campaign",

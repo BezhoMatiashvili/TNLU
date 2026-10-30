@@ -1,11 +1,15 @@
 const DASHBOARD_URL = process.env.DASHBOARD_URL ?? "http://127.0.0.1:3000";
 
-/** A non-2xx dashboard reply. `status` lets a tool tell "route not deployed here" (404) from a refusal. */
+/**
+ * A non-2xx dashboard reply. `status` lets a tool tell "route not deployed here" (404) from a
+ * refusal; `body` keeps whatever else the route answered (e.g. the id of a job already running).
+ */
 export class DashboardApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
     readonly hasErrorBody: boolean,
+    readonly body: Record<string, unknown> = {},
   ) {
     super(message);
   }
@@ -43,9 +47,9 @@ export async function dashboardRequest(
     );
   }
 
-  const json = (await response.json().catch(() => ({}))) as { error?: string };
+  const json = (await response.json().catch(() => ({}))) as { error?: string } & Record<string, unknown>;
   if (!response.ok) {
-    throw new DashboardApiError(json.error ?? `Dashboard returned HTTP ${response.status}`, response.status, Boolean(json.error));
+    throw new DashboardApiError(json.error ?? `Dashboard returned HTTP ${response.status}`, response.status, Boolean(json.error), json);
   }
   return json;
 }
