@@ -784,7 +784,7 @@ export async function getPageStats() {
 }
 
 export async function getSyncStatus() {
-  const types = ["page", "ads", "leads", "conversations", "comments"];
+  const types = ["page", "ads", "leads", "conversations", "comments", "westore"];
   const latest = await Promise.all(
     types.map((syncType) =>
       prisma.syncRun.findFirst({

@@ -1,6 +1,8 @@
 import type { BotTool } from "@/lib/bot/llm";
 import { searchProducts } from "@/lib/sales/catalog";
 import { getOpenOrderForConversation, recordOrder, setOrderStatus } from "@/lib/sales/orders";
+import { prisma } from "@/lib/db";
+import { flagShipmentAttention, lockingWestoreShipment } from "@/lib/westore/guard";
 
 export type SalesToolContext = {
   /** Null only for channels with no persistent thread — such an order gets no dedupe. */
@@ -186,6 +188,27 @@ export function salesTools(ctx: SalesToolContext): BotTool[] {
           return { sku: String(record.sku ?? ""), quantity: Number(record.quantity ?? 0) };
         });
 
+        // Already with the courier: the parcel's contents and cash amount are fixed at Westore, so
+        // the bot must not rebook — the owner gets the request instead (To-do + order card).
+        const open = conversationId ? await getOpenOrderForConversation(conversationId) : null;
+        const shipment = open ? await lockingWestoreShipment(prisma, open.id) : null;
+        if (open && shipment) {
+          await flagShipmentAttention(prisma, shipment.id, "customer_change_request", actor, {
+            requestedItems: items,
+            customerQuote: typeof args.customerQuote === "string" ? args.customerQuote : null,
+          });
+          return {
+            content: {
+              ok: false,
+              withCourier: true,
+              orderNumber: open.orderNumber,
+              instruction:
+                `Order #${open.orderNumber} is already with the courier company, so it cannot be changed here. ` +
+                "Do not record another order. Tell the customer that a colleague will contact them shortly about the change.",
+            },
+          };
+        }
+
         const result = await recordOrder({
           items,
           conversationId,
@@ -256,6 +279,22 @@ export function salesTools(ctx: SalesToolContext): BotTool[] {
         if (!open) {
           return {
             content: { error: "No open order exists in this conversation — there is nothing to cancel." },
+          };
+        }
+        const shipment = await lockingWestoreShipment(prisma, open.id);
+        if (shipment) {
+          await flagShipmentAttention(prisma, shipment.id, "customer_cancel_request", actor, {
+            reason: typeof args.reason === "string" ? args.reason : null,
+          });
+          return {
+            content: {
+              ok: false,
+              withCourier: true,
+              orderNumber: open.orderNumber,
+              instruction:
+                `Order #${open.orderNumber} is already with the courier company, so it cannot be cancelled here. ` +
+                "Tell the customer that a colleague will contact them shortly to arrange the cancellation.",
+            },
           };
         }
         const result = await setOrderStatus(open.id, "cancelled", actor);

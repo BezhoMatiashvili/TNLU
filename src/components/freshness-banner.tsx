@@ -15,7 +15,10 @@ const LABELS: Record<string, string> = {
   leads: "Leads",
   conversations: "Conversations",
   comments: "Comments",
+  westore: "Westore",
 };
+// Westore syncs every 10 minutes, so an hour without a run already means it has stopped.
+const STALE_AFTER_HOURS_BY_TYPE: Record<string, number> = { westore: 1 };
 // Which problem the one-line phone summary names first; 0 = not a problem (a sync still inside
 // RUNNING_TOO_LONG_HOURS is fine).
 const SEVERITY = { error: 3, stale: 2, never: 1, running: 0, fresh: 0 } as const;
@@ -24,7 +27,7 @@ export async function FreshnessBanner() {
   const statuses = await getSyncStatusByType();
   const now = new Date();
 
-  const rows = statuses.map((s, i) => {
+  const allRows = statuses.map((s, i) => {
     const type = SYNC_TYPES[i];
     if (!s) return { type, state: "never" as const, run: null };
     const hoursOld = (now.getTime() - s.startedAt.getTime()) / 3_600_000;
@@ -33,9 +36,12 @@ export async function FreshnessBanner() {
       if (hoursOld > RUNNING_TOO_LONG_HOURS) return { type, state: "stale" as const, run: s };
       return { type, state: "running" as const, run: s };
     }
-    if (hoursOld > STALE_AFTER_HOURS) return { type, state: "stale" as const, run: s };
+    if (hoursOld > (STALE_AFTER_HOURS_BY_TYPE[type] ?? STALE_AFTER_HOURS)) return { type, state: "stale" as const, run: s };
     return { type, state: "fresh" as const, run: s };
   });
+
+  // Westore is optional: a sync that has never run just means it isn't connected, not a problem.
+  const rows = allRows.filter((r) => r.type !== "westore" || r.run !== null);
 
   const issues = rows
     .filter((r) => SEVERITY[r.state] > 0)

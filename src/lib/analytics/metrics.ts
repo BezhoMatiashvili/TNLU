@@ -173,7 +173,10 @@ export type SyncTypeStatus = {
   errorMessage: string | null;
 };
 
-export const SYNC_TYPES = ["page", "ads", "leads", "conversations", "comments"];
+/** The Meta syncs run by runAllSyncs. */
+export const META_SYNC_TYPES = ["page", "ads", "leads", "conversations", "comments"];
+/** Every sync type with SyncRun rows; "westore" runs on its own scheduler (lib/westore/scheduler.ts). */
+export const SYNC_TYPES = [...META_SYNC_TYPES, "westore"];
 
 /** Latest SyncRun per sync type (page/ads/leads/conversations), null where a type has never run. */
 export async function getSyncStatusByType(): Promise<(SyncTypeStatus | null)[]> {

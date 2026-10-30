@@ -8,6 +8,7 @@ import {
   type RecordOrderResult,
 } from "@/lib/sales/orders";
 import { prisma } from "@/lib/db";
+import { lockingWestoreShipment } from "@/lib/westore/guard";
 import type { ChatTurn } from "@/lib/bot/llm";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -186,6 +187,9 @@ export async function recordSaleIfMissed(args: {
   if (openOrder?.customerPhone && openOrder.deliveryAddress) {
     return null; // already booked with everything needed — nothing to add, and no LLM call needed
   }
+  // An order already with Westore can't be rebooked (recordOrder refuses it); the bot's own
+  // tools hand change requests to the owner, so classifying here would only cost a call.
+  if (openOrder && (await lockingWestoreShipment(prisma, openOrder.id))) return null;
 
   // There is deliberately NO matching early return for an already-recorded LOST sale.
   // The obvious one — "this conversation has a complete lost row, stop classifying" —

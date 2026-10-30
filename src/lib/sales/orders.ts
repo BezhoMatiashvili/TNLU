@@ -9,6 +9,7 @@ import {
   loadBundleContents,
 } from "@/lib/sales/bundles";
 import { ORDER_CHANNELS, type OrderDto, type OrderProductPick } from "@/lib/sales/orderDto";
+import { lockingWestoreShipment, westoreLockMessage } from "@/lib/westore/guard";
 
 export { ORDER_CHANNELS, type OrderChannel, type OrderDto, type OrderItemDto, type OrderProductPick } from "@/lib/sales/orderDto";
 
@@ -266,6 +267,13 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
         include: { items: true },
         orderBy: { createdAt: "desc" },
       });
+    }
+
+    // A parcel registered with Westore carries exactly these items and collects exactly this
+    // total; changing them here would make the order disagree with what the courier hands over.
+    if (existing) {
+      const shipment = await lockingWestoreShipment(tx, existing.id);
+      if (shipment) throw new SalesError(westoreLockMessage(existing.orderNumber, shipment, "edit"));
     }
 
     const previous = new Map<string, { quantity: number; unitPriceGel: number }>();
@@ -731,7 +739,8 @@ export async function setOrderStatus(
   orderId: string,
   status: OrderStatus,
   actor = "dashboard-ui",
-): Promise<{ orderId: string; orderNumber: number; status: string; stockRestored: boolean }> {
+  opts: { onlyFrom?: OrderStatus[]; allowLiveShipment?: boolean; at?: Date } = {},
+): Promise<{ orderId: string; orderNumber: number; status: string; stockRestored: boolean; skipped?: boolean }> {
   if (!VALID_STATUSES.includes(status)) {
     throw new SalesError(`Status must be one of: ${VALID_STATUSES.join(", ")}.`);
   }
@@ -750,6 +759,15 @@ export async function setOrderStatus(
     const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, include: { items: true } });
     if (order.status === status) {
       return { orderId: order.id, orderNumber: order.orderNumber, status, stockRestored: false };
+    }
+    // The Westore sync only moves an order nobody has closed yet — a compare-and-set, so a
+    // repeated run or the owner's own change in between is left alone instead of overridden.
+    if (opts.onlyFrom && !opts.onlyFrom.includes(order.status as OrderStatus)) {
+      return { orderId: order.id, orderNumber: order.orderNumber, status: order.status, stockRestored: false, skipped: true };
+    }
+    if ((status === "cancelled" || status === "lost") && !opts.allowLiveShipment) {
+      const shipment = await lockingWestoreShipment(tx, order.id);
+      if (shipment) throw new SalesError(westoreLockMessage(order.orderNumber, shipment, "cancel"));
     }
 
     const wasCommitted = STOCK_COMMITTED.has(order.status);
@@ -787,8 +805,10 @@ export async function setOrderStatus(
       where: { id: order.id },
       data: {
         status,
-        deliveredAt: status === "delivered" ? new Date() : order.deliveredAt,
-        cancelledAt: status === "cancelled" ? new Date() : order.cancelledAt,
+        // Westore's own completion time when the sync applies it, so revenue lands on the
+        // day the courier collected the cash rather than the day we noticed.
+        deliveredAt: status === "delivered" ? (opts.at ?? new Date()) : order.deliveredAt,
+        cancelledAt: status === "cancelled" ? (opts.at ?? new Date()) : order.cancelledAt,
       },
     });
 
@@ -912,11 +932,13 @@ export async function getOrder(orderId: string): Promise<OrderDto | null> {
  */
 export async function deleteOrder(orderId: string): Promise<void> {
   await prisma.$transaction(async (tx) => {
-    const locked = await tx.$queryRaw<{ id: string; status: string }[]>`
-      SELECT "id", "status" FROM "customer_order" WHERE "id" = ${orderId} FOR UPDATE
+    const locked = await tx.$queryRaw<{ id: string; status: string; orderNumber: number }[]>`
+      SELECT "id", "status", "orderNumber" FROM "customer_order" WHERE "id" = ${orderId} FOR UPDATE
     `;
     if (locked.length === 0) throw new SalesError(`No order with id ${orderId}.`);
     const status = locked[0].status;
+    const shipment = await lockingWestoreShipment(tx, orderId);
+    if (shipment) throw new SalesError(westoreLockMessage(locked[0].orderNumber, shipment, "delete"));
     if (status === "pending" || status === "delivered") {
       throw new SalesError(
         "Cancel the order first so its units return to stock, then delete it. Delivered and pending orders cannot be removed.",

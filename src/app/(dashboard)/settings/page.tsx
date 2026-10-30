@@ -8,12 +8,13 @@ import { SyncNowButton } from "@/components/sync-now-button";
 import { BotSettingsForm } from "@/components/bot-settings-form";
 import { MessengerLoginForm } from "@/components/messenger-login-form";
 import { WestoreSettings } from "@/components/westore-settings";
-import { getSyncStatusByType } from "@/lib/analytics/metrics";
+import { getSyncStatusByType, SYNC_TYPES } from "@/lib/analytics/metrics";
 
 export default async function SettingsPage() {
   const [statuses, recentRuns] = await Promise.all([
     getSyncStatusByType(),
-    prisma.syncRun.findMany({ orderBy: { startedAt: "desc" }, take: 20 }),
+    // Westore syncs every 10 min and would push the Meta history out of this list.
+    prisma.syncRun.findMany({ where: { syncType: { not: "westore" } }, orderBy: { startedAt: "desc" }, take: 20 }),
   ]);
 
   return (
@@ -34,7 +35,7 @@ export default async function SettingsPage() {
           ) : (
             <ul className="divide-y divide-border text-sm">
               {statuses.map((s, i) => {
-                const type = ["page", "ads", "leads", "conversations", "comments"][i];
+                const type = SYNC_TYPES[i];
                 return (
                   // Below sm the timestamp takes its own line: name, badge and time don't fit one
                   // row on a 360px phone, and with justify-between alone they ran into each other.
