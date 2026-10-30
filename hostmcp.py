@@ -22,6 +22,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -47,6 +48,12 @@ DEFAULT_SERVER = next(iter(SERVERS))
 # minutes (an ad-advisor turn, a competitor ad analysis), so a tool call may run until just
 # before that; every other request keeps the short wait.
 TOOL_CALL_TIMEOUT = 230.0
+# Every session is its own Node process (~300 MB) and claude.ai rarely ends sessions with DELETE.
+# On the 2 GB droplet unreaped sessions would starve the shop app and Postgres, so idle ones are
+# closed and the count is capped (oldest idle first). A client whose session is gone gets 404 and,
+# as the MCP spec requires, simply starts a new one.
+MAX_SESSIONS = int(os.environ.get("MCP_MAX_SESSIONS", "3"))
+SESSION_IDLE_SECONDS = float(os.environ.get("MCP_SESSION_IDLE_SECONDS", "600"))
 SESSION_HEADER = "Mcp-Session-Id"
 PROTOCOL_HEADER = "Mcp-Protocol-Version"
 
@@ -64,6 +71,13 @@ _OAUTH_PATHS = {
     "/token",
     "/register",
 }
+
+
+_PROCESS_EXITED: dict[str, Any] = {}
+
+
+class SessionGone(Exception):
+    """The session id is unknown, expired or its process died: the client must re-initialize."""
 
 
 class StdioBridge:
@@ -89,6 +103,8 @@ class StdioBridge:
         self._lock = threading.Lock()
         self._pending: dict[str, Queue] = {}
         self._alive = True
+        self.last_used = time.monotonic()
+        self.in_flight = 0
         threading.Thread(target=self._read_stdout, daemon=True).start()
         threading.Thread(target=self._read_stderr, daemon=True).start()
 
@@ -117,8 +133,27 @@ class StdioBridge:
                 waiter = self._pending.get(key)
             if waiter is not None:
                 waiter.put(message)
+        # EOF: the process is gone. Fail the calls waiting on it now, not after their timeout.
+        with self._lock:
+            waiters = list(self._pending.values())
+        for waiter in waiters:
+            waiter.put(_PROCESS_EXITED)
+
+    def is_dead(self) -> bool:
+        return self.proc.poll() is not None
 
     def exchange(self, message: dict[str, Any], timeout: float = 120.0) -> dict[str, Any] | None:
+        with self._lock:
+            self.in_flight += 1
+            self.last_used = time.monotonic()
+        try:
+            return self._exchange(message, timeout)
+        finally:
+            with self._lock:
+                self.in_flight -= 1
+                self.last_used = time.monotonic()
+
+    def _exchange(self, message: dict[str, Any], timeout: float) -> dict[str, Any] | None:
         if self.proc.poll() is not None:
             raise RuntimeError(f"MCP process exited with code {self.proc.returncode}")
         msg_id = message.get("id")
@@ -135,7 +170,10 @@ class StdioBridge:
         if waiter is None:
             return None
         try:
-            return waiter.get(timeout=timeout)
+            reply = waiter.get(timeout=timeout)
+            if reply is _PROCESS_EXITED:
+                raise RuntimeError("The MCP process exited during this call; start a new session.")
+            return reply
         except Empty as exc:
             raise TimeoutError(f"Timed out waiting for MCP response id={msg_id}") from exc
         finally:
@@ -160,15 +198,51 @@ class SessionStore:
 
     def get_or_create(self, server: str, session_id: str | None, is_initialize: bool) -> tuple[str, StdioBridge]:
         spec = SERVERS[server]
+        doomed: list[StdioBridge] = []
+        try:
+            with self._lock:
+                if session_id and not is_initialize:
+                    bridge = self._sessions.get(session_id)
+                    if bridge is not None and not bridge.is_dead():
+                        return session_id, bridge
+                    if bridge is not None:
+                        doomed.append(self._sessions.pop(session_id))
+                    # An unknown session never spawns a process: the client re-initializes on 404.
+                    raise SessionGone(session_id)
+                if session_id and session_id in self._sessions:
+                    doomed.append(self._sessions.pop(session_id))
+                doomed.extend(self._evict_for_new())
+                new_id = session_id or uuid.uuid4().hex
+                bridge = StdioBridge(spec)
+                self._sessions[new_id] = bridge
+                return new_id, bridge
+        finally:
+            for old in doomed:
+                old.close()
+
+    def _evict_for_new(self) -> list[StdioBridge]:
+        """Under the lock: make room for one more session by dropping the least recently used idle ones."""
+        evicted: list[StdioBridge] = []
+        idle = sorted(
+            (sid for sid, b in self._sessions.items() if b.in_flight == 0),
+            key=lambda sid: self._sessions[sid].last_used,
+        )
+        while len(self._sessions) >= MAX_SESSIONS and idle:
+            evicted.append(self._sessions.pop(idle.pop(0)))
+        return evicted
+
+    def reap(self) -> None:
+        """Close sessions idle longer than SESSION_IDLE_SECONDS, and any whose process died."""
+        now = time.monotonic()
         with self._lock:
-            if session_id and session_id in self._sessions and not is_initialize:
-                return session_id, self._sessions[session_id]
-            if session_id and session_id in self._sessions and is_initialize:
-                self._sessions.pop(session_id).close()
-            new_id = session_id or uuid.uuid4().hex
-            bridge = StdioBridge(spec)
-            self._sessions[new_id] = bridge
-            return new_id, bridge
+            stale = [
+                sid
+                for sid, b in self._sessions.items()
+                if b.is_dead() or (b.in_flight == 0 and now - b.last_used > SESSION_IDLE_SECONDS)
+            ]
+            bridges = [self._sessions.pop(sid) for sid in stale]
+        for bridge in bridges:
+            bridge.close()
 
     def close(self, session_id: str) -> None:
         with self._lock:
@@ -223,7 +297,11 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "hostmcp/1.0"
 
     def log_message(self, fmt: str, *args: Any) -> None:
-        sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+        # Request lines carry the token in the path; journald must never hold it.
+        line = fmt % args
+        if PUBLIC_TOKEN:
+            line = line.replace(PUBLIC_TOKEN, "<token>")
+        sys.stderr.write("%s - %s\n" % (self.address_string(), line))
 
     # Only 127.0.0.1/localhost/::1 are ever legitimate callers of this bridge (it
     # forwards straight to the project's stdio MCP tools with no auth). Checking
@@ -340,6 +418,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             session_id, bridge = SESSIONS.get_or_create(server, session_id, is_initialize)
             reply = bridge.exchange(message, timeout=timeout)
+        except SessionGone:
+            self._send(404, b'{"error":"session not found or expired; start a new session"}', "application/json")
+            return
         except Exception as exc:
             err = {
                 "jsonrpc": "2.0",
@@ -391,7 +472,8 @@ def main() -> None:
     global PUBLIC_TOKEN
     PUBLIC_TOKEN = args.token
     base = f"http://{args.host}:{args.port}"
-    url = f"{base}/mcp/{PUBLIC_TOKEN}" if PUBLIC_TOKEN else f"{base}/mcp"
+    # Never print the token: under systemd this banner lands in journald.
+    url = f"{base}/mcp/<token>" if PUBLIC_TOKEN else f"{base}/mcp"
 
     for name, spec in SERVERS.items():
         command = spec["command"]
@@ -415,6 +497,13 @@ def main() -> None:
 
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
+
+    def _reaper() -> None:
+        stop = threading.Event()
+        while not stop.wait(30):
+            SESSIONS.reap()
+
+    threading.Thread(target=_reaper, daemon=True).start()
 
     print(f"Hosting {', '.join(SERVERS)} at {url}", flush=True)
     if PUBLIC_TOKEN:

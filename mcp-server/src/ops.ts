@@ -47,6 +47,16 @@ async function resolvePoId(ref: { poId?: string; poNumber?: number }): Promise<s
   return row.id;
 }
 
+/**
+ * Argument names a tool doesn't know are dropped before it runs (phone for customerPhone), so an
+ * edit carrying none of the real fields would re-save the record unchanged and report success.
+ */
+function requireSomeField(fields: Json, names: string): void {
+  if (!Object.values(fields).some((value) => value !== undefined)) {
+    throw new Error(`Nothing to change — pass at least one of: ${names}. Nothing was changed.`);
+  }
+}
+
 function defined<T extends Json>(fields: T): Partial<T> {
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Partial<T>;
 }
@@ -119,6 +129,11 @@ const EDITABLE_CHANNELS = ["messenger", "phone", "walk-in"] as const;
  * Kept lines keep their agreed price; a line passed without unitPriceGel gets the catalog price.
  */
 export async function updateOrderTool(args: UpdateOrderArgs) {
+  const { items, customerName, customerPhone, deliveryAddress, notes, channel, allowBackorder } = args;
+  requireSomeField(
+    { items, customerName, customerPhone, deliveryAddress, notes, channel, allowBackorder },
+    "items, customerName, customerPhone, deliveryAddress, notes, channel, allowBackorder",
+  );
   const orderId = await resolveOrderId(args);
   const current = await fetchOrder(orderId);
   if (!args.channel && !(EDITABLE_CHANNELS as readonly string[]).includes(current.channel)) {
@@ -494,6 +509,7 @@ export function createProductTool(args: ProductFields & { sku: string; name: str
 
 export async function updateProductTool(args: ProductRef & ProductFields & { newSku?: string }) {
   const { productId, sku, newSku, ...fields } = args;
+  requireSomeField({ ...fields, newSku }, "name, nameKa, description, salePriceGel, aliases, isActive, category, newSku");
   const product = await resolveProduct({ productId, sku });
   return dashboardRequest("POST", `/api/products/${product.id}`, {
     action: "update",
@@ -522,6 +538,7 @@ export async function createOfferTool(args: OfferFields & { sku: string; name: s
 
 export async function updateOfferTool(args: ProductRef & OfferFields & { newSku?: string }) {
   const { productId, sku, newSku, parts, ...fields } = args;
+  requireSomeField({ ...fields, newSku, parts }, "name, nameKa, description, salePriceGel, aliases, isActive, parts, freeDelivery, newSku");
   const offer = await resolveProduct({ productId, sku });
   return dashboardRequest("POST", `/api/offers/${offer.id}`, {
     action: "update",
@@ -757,6 +774,10 @@ export async function updatePurchaseOrderTool(args: PoArgs) {
       if (fieldsPassed.length > 0) throw new Error(`update_notes saves only notes; use action update for ${fieldsPassed.join(", ")}.`);
       return dashboardRequest("POST", path, { action: "update_notes", notes: args.notes });
     case "update":
+      requireSomeField(
+        Object.fromEntries([...PO_FIELDS, "notes"].map((key) => [key, args[key as keyof PoArgs]])),
+        `${PO_FIELDS.join(", ")}, notes`,
+      );
       return updatePoFields(path, args);
     default:
       throw new Error("action must be one of: update, update_notes, set_status, receive, cancel, delete.");
@@ -799,6 +820,7 @@ export async function saveSupplierTool(args: SupplierFields & { supplierId?: str
     if (!fields.name) throw new Error("A new supplier needs a name.");
     return dashboardRequest("POST", "/api/purchasing/suppliers", defined(fields));
   }
+  requireSomeField({ ...fields, active }, "name, contactName, phone, email, wechat, website, notes, active");
   const path = `/api/purchasing/suppliers/${supplierId}`;
   const results: Json = {};
   if (Object.values(fields).some((value) => value !== undefined)) {
@@ -822,6 +844,7 @@ export async function saveSupplierTool(args: SupplierFields & { supplierId?: str
 }
 
 export async function updateRestockSettingsTool(args: { excludeConversationIds?: string[]; leadTimeDays?: number | null }) {
+  requireSomeField(args, "excludeConversationIds, leadTimeDays");
   const row = await prisma.appSetting.findUnique({ where: { key: "restock_settings" } });
   const current = parseRestockSettings(row?.value);
   const saved = {
@@ -893,6 +916,21 @@ export async function updateBotSettingsTool(args: UpdateBotArgs) {
     greetings: args.greetings ?? current.greetings,
   };
 
+  // Dropping FAQ answers or replacing the prompt changes what every customer is told, and a chat
+  // the model read in this session could have asked for it: those preview until confirm:true.
+  const dropped = current.faqs.filter((faq) => !faqs.some((kept) => kept.q.trim() === faq.q.trim()));
+  const promptChanges = args.systemPrompt !== undefined && args.systemPrompt !== current.systemPrompt;
+  if ((dropped.length > 0 || promptChanges) && !args.confirm) {
+    return {
+      status: "preview",
+      ...(dropped.length > 0 ? { wouldRemoveFaqs: dropped.map((faq) => faq.q) } : {}),
+      ...(promptChanges
+        ? { systemPrompt: { currentLength: current.systemPrompt.length, newLength: next.systemPrompt.length, newText: next.systemPrompt } }
+        : {}),
+      faqs: faqReport,
+    };
+  }
+
   if (next.enabled !== current.enabled && !args.confirm) {
     return {
       status: "preview",
@@ -910,7 +948,15 @@ export async function updateBotSettingsTool(args: UpdateBotArgs) {
   const saved = (await dashboardRequest("POST", "/api/settings/bot", next)) as Json;
   // Replaced texts come back so a wrong edit can be undone with one more call.
   const previous = Object.fromEntries(
-    changed.filter((key) => key !== "faqs" && key !== "enabled").map((key) => [key, current[key]]),
+    changed
+      .filter((key) => key !== "enabled")
+      // For FAQs only what was replaced or removed — enough to put them back.
+      .map((key) =>
+        key === "faqs"
+          ? [key, current.faqs.filter((faq) => !faqs.some((now) => now.q.trim() === faq.q.trim() && now.a === faq.a))]
+          : [key, current[key]],
+      )
+      .filter(([key, value]) => key !== "faqs" || (value as unknown[]).length > 0),
   );
   return {
     status: "success",

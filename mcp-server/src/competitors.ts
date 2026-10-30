@@ -12,19 +12,32 @@ import { prisma } from "../../src/lib/db";
  * reopen it at /competitors/advisor.
  */
 
+/**
+ * The advisor's texts name its tools as the in-app model knows them (list_products, offer_facts…);
+ * over MCP they are competitor_list_products and so on, and a model told to call a missing tool
+ * just fails.
+ */
+const ADVISOR_TOOL_NAMES =
+  /(?<!competitor_)\b(list_products|market_overview|search_ads|get_ad|winning_patterns|own_ad_performance|customer_voice|latest_report|offer_facts|check_copy)\b/g;
+
+export function mcpToolNames(text: string): string {
+  return text.replace(ADVISOR_TOOL_NAMES, "competitor_$1");
+}
+
 /** Runs one of the advisor's tools; its output is already compact JSON meant for a model. */
 export async function competitorTool(name: string, args: Record<string, unknown>) {
   const run = await runTool(name, JSON.stringify(args));
-  if (!run.ok) throw new Error(run.output);
+  if (!run.ok) throw new Error(mcpToolNames(run.output));
+  const output = mcpToolNames(run.output);
   try {
-    return JSON.parse(run.output) as unknown;
+    return JSON.parse(output) as unknown;
   } catch {
     // runTool cuts its JSON at 16,000 characters for the in-app model; say so instead of passing
     // half a JSON document off as the answer.
     return {
       cut: true,
       note: "This answer was longer than 16,000 characters and was cut — ask for less (one ad, a smaller limit).",
-      text: run.output,
+      text: output,
     };
   }
 }
