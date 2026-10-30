@@ -1,0 +1,188 @@
+
+<!doctype html>
+<html lang="ka" dir="ltr">
+<head>
+
+    <title>ავტორიზაცია - Westore</title>
+
+</head>
+
+<body>
+
+<a href="https://westore.ge" class="back-home" aria-label="Back to home">
+    <i class="uil uil-arrow-left"></i>
+</a>
+
+<span class="bg-soft-icon one">📦</span>
+<span class="bg-soft-icon two">🚚</span>
+<span class="bg-soft-icon three">🏷️</span>
+
+<main class="page">
+    <section class="login-card">
+
+        <div class="logo-box">
+            <a href="https://westore.ge">
+                <img src="https://westore.ge/wp-content/uploads/2025/04/westore-logo-with-bg-small.png" alt="Westore">
+            </a>
+        </div>
+
+        <h1 class="login-title">ავტორიზაცია</h1>
+
+        <p class="login-subtitle">
+            შედით თქვენს კაბინეტში
+        </p>
+
+        <div id="clientError" class="client-error"></div>
+
+        <form method="post" id="clientLoginForm" action="">
+            <input type="hidden" name="client-login" value="1">
+
+            <div class="mb-3">
+                <label for="idnumber" class="form-label">საიდენტიფიკაციო ნომერი</label>
+
+                <input
+                    type="text"
+                    class="form-control"
+                    name="idnumber"
+                    id="idnumber"
+                    placeholder="მაგ: 123456789"
+                    value=""
+                    autocomplete="username"
+                    inputmode="numeric"
+                >
+            </div>
+
+            <div class="mb-2">
+                <label for="password" class="form-label">პაროლი</label>
+
+                <div class="password-wrap">
+                    <input
+                        type="password"
+                        class="form-control"
+                        name="password"
+                        id="password"
+                        placeholder="პაროლი"
+                        autocomplete="current-password"
+                    >
+
+                    <button type="button" class="show-pass-btn" id="togglePassword">
+                        Show
+                    </button>
+                </div>
+
+                <div class="caps-warning" id="capsWarning">
+                    Caps Lock ჩართულია
+                </div>
+            </div>
+
+            <div class="forgot-row">
+                <a href="#">დაგავიწყდათ პაროლი?</a>
+            </div>
+
+            <button class="login-btn" type="submit" id="loginButton">
+                შესვლა
+            </button>
+        </form>
+
+        <div class="register-row">
+            არ გაქვთ ანგარიში?
+            <a href="/register.php">რეგისტრაცია</a>
+        </div>
+
+        <div class="security-note">
+            უსაფრთხოებისთვის არავის გაუზიაროთ თქვენი პაროლი.
+        </div>
+
+    </section>
+</main>
+
+<div class="loading-overlay" id="loadingOverlay">
+    <div class="loading-card">
+        <img src="https://westore.ge/wp-content/uploads/2025/04/westore-logo-with-bg-small.png" alt="Westore">
+        <div class="loading-text">მოწმდება...</div>
+    </div>
+</div>
+
+<script>
+(function () {
+    var form = document.getElementById('clientLoginForm');
+    var idnumberInput = document.getElementById('idnumber');
+    var passwordInput = document.getElementById('password');
+    var togglePassword = document.getElementById('togglePassword');
+    var capsWarning = document.getElementById('capsWarning');
+    var clientError = document.getElementById('clientError');
+    var loginButton = document.getElementById('loginButton');
+    var loadingOverlay = document.getElementById('loadingOverlay');
+
+    togglePassword.addEventListener('click', function () {
+        if (passwordInput.type === 'password') {
+            passwordInput.type = 'text';
+            togglePassword.innerText = 'Hide';
+        } else {
+            passwordInput.type = 'password';
+            togglePassword.innerText = 'Show';
+        }
+
+        passwordInput.focus();
+    });
+
+    function checkCaps(event) {
+        if (event.getModifierState && event.getModifierState('CapsLock')) {
+            capsWarning.style.display = 'block';
+        } else {
+            capsWarning.style.display = 'none';
+        }
+    }
+
+    passwordInput.addEventListener('keyup', checkCaps);
+    passwordInput.addEventListener('keydown', checkCaps);
+
+    passwordInput.addEventListener('blur', function () {
+        capsWarning.style.display = 'none';
+    });
+
+    idnumberInput.addEventListener('input', function () {
+        clientError.style.display = 'none';
+        clientError.innerText = '';
+    });
+
+    passwordInput.addEventListener('input', function () {
+        clientError.style.display = 'none';
+        clientError.innerText = '';
+    });
+
+    form.addEventListener('submit', function (event) {
+        clientError.style.display = 'none';
+        clientError.innerText = '';
+
+        var idnumber = idnumberInput.value.trim();
+        var password = passwordInput.value.trim();
+
+        if (idnumber === '' || password === '') {
+            event.preventDefault();
+
+            clientError.innerText = 'გთხოვთ შეავსოთ საიდენტიფიკაციო ნომერი და პაროლი.';
+            clientError.style.display = 'block';
+
+            return false;
+        }
+
+        loginButton.innerText = 'მოწმდება...';
+
+        if (loadingOverlay) {
+            loadingOverlay.classList.add('show');
+        }
+
+        return true;
+    });
+
+    if (idnumberInput.value.trim() === '') {
+        idnumberInput.focus();
+    } else {
+        passwordInput.focus();
+    }
+})();
+</script>
+
+</body>
+</html>

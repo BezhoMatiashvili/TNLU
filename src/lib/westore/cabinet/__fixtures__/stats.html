@@ -1,0 +1,1178 @@
+<!doctype html>
+<html lang="ka"
+      data-layout="vertical"
+      data-topbar="light"
+      data-sidebar="dark"
+      data-sidebar-size="lg"
+      data-sidebar-image="none"
+      data-preloader="disable">
+<head>
+    
+    <title>Westore.ge - სტატისტიკა</title>
+
+</head>
+<body>
+
+<div id="layout-wrapper">
+    
+<header id="page-topbar">
+    <div class="layout-width">
+        <div class="navbar-header">
+            <div class="d-flex">
+                <!-- LOGO -->
+                <div class="navbar-brand-box horizontal-logo">
+                    <a href="index.html" class="logo logo-dark">
+                        <span class="logo-sm">
+                            <img src="../admin/assets/images/logo-sm.png" alt="" height="22">
+                        </span>
+                        <span class="logo-lg">
+                            <img src="../admin/assets/images/logo-dark.png" alt="" height="17">
+                        </span>
+                    </a>
+
+                    <a href="index.html" class="logo logo-light">
+                        <span class="logo-sm">
+                            <img src="../admin/assets/images/logo-sm.png" alt="" height="22">
+                        </span>
+                        <span class="logo-lg">
+                            <img src="../admin/assets/images/logo-light.png" alt="" height="17">
+                        </span>
+                    </a>
+                </div>
+
+                <button type="button" class="btn btn-sm px-3 fs-16 header-item vertical-menu-btn topnav-hamburger" id="topnav-hamburger-icon">
+                    <span class="hamburger-icon">
+                        <span></span>
+                        <span></span>
+                        <span></span>
+                    </span>
+                </button>
+            </div>
+
+            <div class="d-flex align-items-center">
+
+                <div class="dropdown d-md-none topbar-head-dropdown header-item">
+                    <button type="button" class="btn btn-icon btn-topbar btn-ghost-secondary rounded-circle" id="page-header-search-dropdown" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                        <i class="bx bx-search fs-22"></i>
+                    </button>
+                </div>
+
+                <div class="ms-1 header-item d-none d-sm-flex">
+                    <button type="button" class="btn btn-icon btn-topbar btn-ghost-secondary rounded-circle" data-toggle="fullscreen">
+                        <i class='bx bx-fullscreen fs-22'></i>
+                    </button>
+                </div>
+
+                <div class="ms-1 header-item d-none d-sm-flex">
+                    <button type="button" class="btn btn-icon btn-topbar btn-ghost-secondary rounded-circle light-dark-mode">
+                        <i class='bx bx-moon fs-22'></i>
+                    </button>
+                </div>
+
+                <!-- 🔽 Language switcher (now preserves id & all other params) -->
+                <div class="dropdown ms-1 header-item">
+                    <button type="button"
+                            class="btn btn-icon btn-topbar btn-ghost-secondary rounded-circle dropdown-toggle"
+                            data-bs-toggle="dropdown" aria-expanded="false">
+                                                    🇬🇪 KA
+                                            </button>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <li>
+                            <a class="dropdown-item" href="/platform/stats.php?lang=ge">
+                                🇬🇪 ქართული                            </a>
+                        </li>
+                        <li>
+                            <a class="dropdown-item" href="/platform/stats.php?lang=en">
+                                🇬🇧 English                            </a>
+                        </li>
+                    </ul>
+                </div>
+                <!-- 🔼 Language switcher -->
+
+                <div class="dropdown topbar-head-dropdown ms-1 header-item" id="notificationDropdown">
+                    <button type="button" class="btn btn-icon btn-topbar btn-ghost-secondary rounded-circle" id="page-header-notifications-dropdown" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-haspopup="true" aria-expanded="false">
+                        <i class='bx bx-bell fs-22'></i>
+
+                                            </button>
+                    <div class="dropdown-menu dropdown-menu-lg dropdown-menu-end p-0" aria-labelledby="page-header-notifications-dropdown">
+
+                        <div class="dropdown-head bg-primary bg-pattern rounded-top">
+                            <div class="p-3">
+                                <div class="row align-items-center">
+                                    <div class="col">
+                                        <h6 class="m-0 fs-16 fw-semibold text-white">
+                                            შეტყობინებები                                        </h6>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="px-2 pt-2">
+                                <ul class="nav nav-tabs dropdown-tabs nav-tabs-custom" data-dropdown-tabs="true" id="notificationItemsTab" role="tablist">
+                                    <li class="nav-item waves-effect waves-light">
+                                        <a class="nav-link active" data-bs-toggle="tab" href="#all-noti-tab" role="tab" aria-selected="true">
+                                            შეტყობინებები                                        </a>
+                                    </li>
+                                </ul>
+                            </div>
+
+                        </div>
+
+                        <div class="tab-content position-relative" id="notificationItemsTabContent">
+                            <div class="tab-pane fade show active py-2 ps-2" id="all-noti-tab" role="tabpanel">
+                                <div data-simplebar style="max-height: 300px;" class="pe-2">
+
+                                    <div class="text-reset notification-item d-block dropdown-item position-relative">
+                                        <div class="d-flex">
+                                            <div class="avatar-xs me-3">
+                                                <span class="avatar-title bg-soft-info text-info rounded-circle fs-16">
+                                                    <i class="bx bx-badge-check"></i>
+                                                </span>
+                                            </div>
+                                            <div class="flex-1">
+                                                <a href="view-message.php?id=3" class="stretched-link">
+                                                    <h6 class="mt-0 mb-2 lh-base">ჩაბარების ვადები</h6>
+                                                </a>
+                                                <p class="mb-0 fs-11 fw-medium text-uppercase text-muted">
+                                                    <span><i class="mdi mdi-clock-outline"></i> 2025-12-06</span>
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                     
+                                    <div class="text-reset notification-item d-block dropdown-item position-relative">
+                                        <div class="d-flex">
+                                            <div class="avatar-xs me-3">
+                                                <span class="avatar-title bg-soft-info text-info rounded-circle fs-16">
+                                                    <i class="bx bx-badge-check"></i>
+                                                </span>
+                                            </div>
+                                            <div class="flex-1">
+                                                <a href="view-message.php?id=2" class="stretched-link">
+                                                    <h6 class="mt-0 mb-2 lh-base">დეკემბრის ბოლო სამუშაო კვირის გრაფიკი.</h6>
+                                                </a>
+                                                <p class="mb-0 fs-11 fw-medium text-uppercase text-muted">
+                                                    <span><i class="mdi mdi-clock-outline"></i> 2023-12-27</span>
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                     
+                                    <div class="text-reset notification-item d-block dropdown-item position-relative">
+                                        <div class="d-flex">
+                                            <div class="avatar-xs me-3">
+                                                <span class="avatar-title bg-soft-info text-info rounded-circle fs-16">
+                                                    <i class="bx bx-badge-check"></i>
+                                                </span>
+                                            </div>
+                                            <div class="flex-1">
+                                                <a href="view-message.php?id=1" class="stretched-link">
+                                                    <h6 class="mt-0 mb-2 lh-base">დღეიდან დაგვემატა შეტყობინებების გვერდი.</h6>
+                                                </a>
+                                                <p class="mb-0 fs-11 fw-medium text-uppercase text-muted">
+                                                    <span><i class="mdi mdi-clock-outline"></i> 2023-11-29</span>
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    
+                                    <div class="my-3 text-center view-all">
+                                        <button type="button" onclick="window.location.href='messages.php';" class="btn btn-soft-success waves-effect waves-light">
+                                            ყველა შეტყობინება                                            <i class="ri-arrow-right-line align-middle"></i>
+                                        </button>
+                                    </div>
+
+                                </div>
+
+                            </div>
+                          
+                        </div>
+                    </div>
+                </div>
+
+                <div class="dropdown ms-sm-3 header-item topbar-user">
+                    <button type="button" class="btn" id="page-header-user-dropdown" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                        <span class="d-flex align-items-center">
+                            <img class="rounded-circle header-profile-user" src="../admin/assets/images/users/avatar-1.jpg" alt="Header Avatar">
+                            <span class="text-start ms-xl-2">
+                                <span class="d-none d-xl-inline-block ms-1 fw-medium user-name-text">
+                                                                    </span>
+                            </span>
+                        </span>
+                    </button>
+
+                    <div class="dropdown-menu dropdown-menu-end">
+                        <!-- item-->
+                        <h6 class="dropdown-header">
+                                                    </h6>
+                        <a class="dropdown-item" href="profile.php">
+                            <i class="mdi mdi-account-circle text-muted fs-16 align-middle me-1"></i>
+                            <span class="align-middle">
+                                პროფილი                            </span>
+                        </a>
+                        <a class="dropdown-item" href="messages.php">
+                            <i class="mdi mdi-message-text-outline text-muted fs-16 align-middle me-1"></i>
+                            <span class="align-middle">
+                                შეტყობინებები                            </span>
+                        </a>
+                        <!--
+                        <a class="dropdown-item" href="help.php">
+                            <i class="mdi mdi-lifebuoy text-muted fs-16 align-middle me-1"></i>
+                            <span class="align-middle">
+                                დახმარება                            </span>
+                        </a>
+                        -->
+                        <div class="dropdown-divider"></div>
+                        <a class="dropdown-item" href="logout.php?logout">
+                            <i class="mdi mdi-logout text-muted fs-16 align-middle me-1"></i>
+                            <span class="align-middle" data-key="t-logout">
+                                გამოსვლა                            </span>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</header>    <!-- ========== App Menu ========== -->
+        <div class="app-menu navbar-menu">
+            <!-- LOGO -->
+            <div class="navbar-brand-box">
+                <!-- Dark Logo-->
+                <a href="dashboard.php" class="logo logo-dark">
+                    <span class="logo-sm">
+                        <img src="../admin/assets/images/logo-sm.png" alt="" height="22">
+                    </span>
+                    <span class="logo-lg">
+                        <img src="../admin/assets/images/logo-dark.png" alt="" height="17">
+                    </span>
+                </a>
+                <!-- Light Logo-->
+                <a href="dashboard.php" class="logo logo-light">
+                    <span class="logo-sm">
+                        <img src="assets/images/logo-sm.png" alt="" height="22">
+                    </span>
+                    <span class="logo-lg">
+                        <img src="../admin/assets/images/logo-light.png" alt="" height="17">
+                    </span>
+                </a>
+                <button type="button" class="btn btn-sm p-0 fs-20 header-item float-end btn-vertical-sm-hover" id="vertical-hover">
+                    <i class="ri-record-circle-line"></i>
+                </button>
+            </div>
+
+            <div id="scrollbar">
+                <div class="container-fluid">
+
+                    <div id="two-column-menu">
+                    </div>
+                    <ul class="navbar-nav" id="navbar-nav">
+                        <li class="menu-title"><span data-key="t-menu">ნავიგაცია</span></li>
+
+                        <li class="nav-item">
+                            <a class="nav-link" href="dashboard.php" aria-expanded="false">
+                                <i class="ri-home-smile-fill"></i> <span data-key="t-home">დაშბორდი</span>
+                            </a>
+                        </li> <!-- end Dashboard Menu -->
+
+                        <li class="nav-item">
+                            <a class="nav-link menu-link" href="#sidebarDashboards" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="sidebarDashboards">
+                                <i class="ri-list-unordered"></i> <span data-key="t-dashboards">შეკვეთები</span>
+                            </a>
+                            <div class="collapse menu-dropdown" id="sidebarDashboards">
+                                <ul class="nav nav-sm flex-column">
+                                    <li class="nav-item">
+                                        <a href="add-order.php" class="nav-link" data-key="t-analytics"> შეკვეთის დამატება </a>
+                                    </li>
+                                    <!--<li class="nav-item">
+                                        <a href="return-create.php" class="nav-link" data-key="t-analytics"> მობრუნების მოთხოვნა </a>
+                                    </li>
+                                    <li class="nav-item">
+                                        <a href="return-requests.php" class="nav-link" data-key="t-analytics"> მობრუნებების სია</a>
+                                    </li>-->
+                                </ul>
+                            </div>
+                        </li> <!-- end Dashboard Menu -->
+
+                         <li class="nav-item">
+                            <a class="nav-link menu-link" href="#members" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="members">
+                                <i class="ri-store-3-fill"></i> <span data-key="t-dashboards">საწყობი</span>
+                            </a>
+                            <div class="collapse menu-dropdown" id="members">
+                                <ul class="nav nav-sm flex-column">
+                                    <li class="nav-item">
+                                        <a href="storage.php" class="nav-link" data-key="t-crm"> მარაგების სია </a>
+                                    </li>
+                                    <li class="nav-item">
+                                        <a href="get-product-list.php" class="nav-link" data-key="t-crm"> მიღების რეესტრი </a>
+                                    </li>
+                                    <li class="nav-item">
+                                        <a href="get-sent-list.php" class="nav-link" data-key="t-crm"> გაცემის რეესტრი </a>
+                                    </li>
+                                </ul>
+                            </div>
+                        </li> <!-- end Dashboard Menu -->
+
+                        <li class="nav-item">
+                            <a class="nav-link" href="stats.php" aria-expanded="false">
+                                <i class=" ri-bar-chart-2-fill"></i> <span data-key="t-stats">სტატისტიკა</span>
+                            </a>
+                        </li> <!-- end Dashboard Menu -->
+
+                        <li class="menu-title"><i class="ri-more-fill"></i> <span data-key="t-pages">ფინანსები</span></li>
+
+                       <li class="nav-item">
+                            <a class="nav-link menu-link" href="#settings" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="settings">
+                                <i class="ri-bill-fill"></i> <span data-key="t-dashboards">ინვოისები</span>
+                            </a>
+                            <div class="collapse menu-dropdown" id="settings">
+                                <ul class="nav nav-sm flex-column">
+                                    <li class="nav-item">
+                                        <a href="invoices.php" class="nav-link" data-key="t-analytics"> ინვოისები </a>
+                                    </li>
+                                </ul>
+                            </div>
+                        </li> <!-- end Dashboard Menu -->
+
+                    </ul>
+                </div>
+                <!-- Sidebar -->
+            </div>
+
+            <div class="sidebar-background"></div>
+        </div>
+        <!-- Left Sidebar End -->
+        <!-- Vertical Overlay-->
+        <div class="vertical-overlay"></div>
+    <div class="main-content">
+        <div class="page-content">
+            <div class="container-fluid">
+
+                <div class="row">
+                    <div class="col-12">
+                        <div class="page-title-box d-sm-flex align-items-center justify-content-between">
+                            <h4 class="mb-sm-0">სტატისტიკა</h4>
+                            <div class="page-title-right">
+                                <ol class="breadcrumb m-0">
+                                    <li class="breadcrumb-item">
+                                        <a href="javascript:void(0);">სტატისტიკა</a>
+                                    </li>
+                                    <li class="breadcrumb-item active">ანგარიში</li>
+                                </ol>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="stats-hero">
+                    <div class="row align-items-center">
+                        <div class="col-lg-8">
+                            <h2 class="text-white">შეკვეთების და გაყიდვების ანალიზი</h2>
+                            <p>აქ შეგიძლიათ ნახოთ არჩეული პერიოდის შედეგები — რამდენი შეკვეთა დასრულდა, რა პროდუქცია გაიყიდა, რამდენი იყო COD და რომელ ქალაქებში იყო ყველაზე მეტი მიწოდება.</p>
+                        </div>
+                        <div class="col-lg-4 text-lg-end mt-3 mt-lg-0">
+                            <div class="rate-badge text-white">
+                                პერიოდი: 2026-10-01 — 2026-10-30                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card filter-card mb-4">
+                    <div class="card-body">
+                        <form action="" method="post" id="statsFilterForm">
+                            <input type="hidden" name="range_type" id="range_type" value="">
+                            <input type="hidden" name="month_pick" id="month_pick" value="">
+
+                            <div class="row g-3 align-items-end">
+                                <div class="col-lg-4">
+                                    <label class="filter-label">დაწყების თარიღი</label>
+                                    <div class="date-input-wrap">
+                                        <i class="ri-calendar-line calendar-icon"></i>
+                                        <input type="text"
+                                               class="date-input"
+                                               name="start_date"
+                                               id="start_date"
+                                               value="2026-10-01"
+                                               autocomplete="off"
+                                               placeholder="აირჩიეთ თარიღი">
+                                    </div>
+                                </div>
+
+                                <div class="col-lg-4">
+                                    <label class="filter-label">დასრულების თარიღი</label>
+                                    <div class="date-input-wrap">
+                                        <i class="ri-calendar-line calendar-icon"></i>
+                                        <input type="text"
+                                               class="date-input"
+                                               name="end_date"
+                                               id="end_date"
+                                               value="2026-10-30"
+                                               autocomplete="off"
+                                               placeholder="აირჩიეთ თარიღი">
+                                    </div>
+                                </div>
+
+                                <div class="col-lg-4">
+                                    <button type="submit" class="btn btn-primary w-100 py-2">
+                                        <i class="ri-bar-chart-grouped-line me-1"></i>
+                                        ანგარიშის განახლება                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="quick-range">
+                                <button type="button" class="range-btn" data-range="today">დღეს</button>
+                                <button type="button" class="range-btn" data-range="yesterday">გუშინ</button>
+                                <button type="button" class="range-btn" data-range="last7">ბოლო 7 დღე</button>
+                                <button type="button" class="range-btn" data-range="this_month">ეს თვე</button>
+                                <button type="button" class="range-btn" data-range="last_month">წინა თვე</button>
+                            </div>
+
+                            <div class="month-cards">
+                                                                    <button type="button"
+                                            class="month-card-btn "
+                                            data-month="2026-10">
+                                        <div class="month-card-year">2026</div>
+                                        <div class="month-card-label">ოქტომბერი</div>
+                                        <div class="month-card-count">
+                                            1 შეკვეთა                                        </div>
+                                    </button>
+                                                                    <button type="button"
+                                            class="month-card-btn "
+                                            data-month="2026-09">
+                                        <div class="month-card-year">2026</div>
+                                        <div class="month-card-label">სექტემბერი</div>
+                                        <div class="month-card-count">
+                                            0 შეკვეთა                                        </div>
+                                    </button>
+                                                                    <button type="button"
+                                            class="month-card-btn "
+                                            data-month="2026-08">
+                                        <div class="month-card-year">2026</div>
+                                        <div class="month-card-label">აგვისტო</div>
+                                        <div class="month-card-count">
+                                            0 შეკვეთა                                        </div>
+                                    </button>
+                                                                    <button type="button"
+                                            class="month-card-btn "
+                                            data-month="2026-07">
+                                        <div class="month-card-year">2026</div>
+                                        <div class="month-card-label">ივლისი</div>
+                                        <div class="month-card-count">
+                                            0 შეკვეთა                                        </div>
+                                    </button>
+                                                                    <button type="button"
+                                            class="month-card-btn "
+                                            data-month="2026-06">
+                                        <div class="month-card-year">2026</div>
+                                        <div class="month-card-label">ივნისი</div>
+                                        <div class="month-card-count">
+                                            0 შეკვეთა                                        </div>
+                                    </button>
+                                                                    <button type="button"
+                                            class="month-card-btn "
+                                            data-month="2026-05">
+                                        <div class="month-card-year">2026</div>
+                                        <div class="month-card-label">მაისი</div>
+                                        <div class="month-card-count">
+                                            0 შეკვეთა                                        </div>
+                                    </button>
+                                                            </div>
+                        </form>
+                    </div>
+                </div>
+
+                <div class="row g-3 mb-4">
+                    <div class="col-xl col-md-6">
+                        <div class="card kpi-card">
+                            <div class="card-body">
+                                <div class="kpi-title">სულ შეკვეთები</div>
+                                <div class="kpi-value">1</div>
+                                <div class="small-note mt-2">არჩეული პერიოდის ყველა შეკვეთა</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-xl col-md-6">
+                        <div class="card kpi-card">
+                            <div class="card-body">
+                                <div class="kpi-title">
+                                    პროდუქტები შეკვეთებში                                </div>
+                                <div class="kpi-value">1</div>
+                                <div class="small-note mt-2">
+                                    პროდუქტების ჯამური რაოდენობა ყველა შეკვეთიდან                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-xl col-md-6">
+                        <div class="card kpi-card">
+                            <div class="card-body">
+                                <div class="kpi-title">დასრულებული</div>
+                                <div class="kpi-value">0</div>
+                                <div class="small-note mt-2">წარმატებით ჩაბარებული შეკვეთები</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-xl col-md-6">
+                        <div class="card kpi-card">
+                            <div class="card-body">
+                                <div class="kpi-title">დასრულების პროცენტი</div>
+                                <div class="kpi-value">0.0%</div>
+                                <div class="small-note mt-2">დასრულებული / ყველა შეკვეთა</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-xl col-md-6">
+                        <div class="card kpi-card">
+                            <div class="card-body">
+                                <div class="kpi-title">
+                                    გაყიდული პროდუქტები                                </div>
+                                <div class="kpi-value">0</div>
+                                <div class="small-note mt-2">
+                                    მხოლოდ დასრულებული შეკვეთები                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card section-card mb-4">
+                    <div class="card-body">
+                        <h5 class="section-title">შეკვეთების სტატუსები</h5>
+                        <div class="section-subtitle">მარტივად გასაგები განაწილება არჩეული პერიოდისთვის</div>
+
+                        <div class="status-list mt-3">
+                            <div class="soft-box">
+                                <div class="mini-title">დასრულებული</div>
+                                <div class="mini-value">0</div>
+                            </div>
+                            <div class="soft-box">
+                                <div class="mini-title">უკან დაბრუნებული</div>
+                                <div class="mini-value">0</div>
+                            </div>
+                            <div class="soft-box">
+                                <div class="mini-title">გაუქმებული</div>
+                                <div class="mini-value">0</div>
+                            </div>
+                            <div class="soft-box">
+                                <div class="mini-title">სხვა სტატუსები</div>
+                                <div class="mini-value">1</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row g-4 mb-4">
+                    <div class="col-xl-6">
+                        <div class="card section-card h-100">
+                            <div class="card-body">
+                                <h5 class="section-title">COD შეჯამება</h5>
+                                <div class="section-subtitle">მხოლოდ დასრულებული შეკვეთები</div>
+
+                                <div class="metric-grid mt-3">
+                                    <div class="soft-box">
+                                        <div class="mini-title">სულ COD</div>
+                                        <div class="mini-value">0.00 ₾</div>
+                                    </div>
+                                    <div class="soft-box">
+                                        <div class="mini-title">Westore საკომისიო 3%</div>
+                                        <div class="mini-value text-danger">0.00 ₾</div>
+                                    </div>
+                                    <div class="soft-box">
+                                        <div class="mini-title">ჩასარიცხი თანხა</div>
+                                        <div class="mini-value text-success">0.00 ₾</div>
+                                    </div>
+                                </div>
+
+                                <p class="small-note mt-3 mb-0">
+                                    ეს მონაცემები არის საანგარიშო მაჩვენებლები დასრულებული შეკვეთების მიხედვით.                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-xl-6">
+                        <div class="card section-card h-100">
+                            <div class="card-body">
+                                <h5 class="section-title">მიწოდების ტიპები</h5>
+                                <div class="section-subtitle">დასრულებული და დაბრუნებული შეკვეთები</div>
+
+                                <div class="metric-grid mt-3">
+                                    <div class="soft-box">
+                                        <div class="mini-title">სტანდარტული</div>
+                                        <div class="mini-value">0</div>
+                                    </div>
+                                    <div class="soft-box">
+                                        <div class="mini-title">სწრაფი</div>
+                                        <div class="mini-value">0</div>
+                                    </div>
+                                    <div class="soft-box">
+                                        <div class="mini-title">იმავე დღეში</div>
+                                        <div class="mini-value">0</div>
+                                    </div>
+                                    <div class="soft-box">
+                                        <div class="mini-title">გატანა საწყობიდან</div>
+                                        <div class="mini-value">0</div>
+                                    </div>
+                                    <div class="soft-box">
+                                        <div class="mini-title">მიწოდების ღირებულება</div>
+                                        <div class="mini-value">0.00 ₾</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row g-4 mb-4">
+                    <div class="col-xl-5">
+                        <div class="card section-card h-100">
+                            <div class="card-body">
+                                <h5 class="section-title">ყველაზე გაყიდვადი პროდუქტები</h5>
+                                <div class="section-subtitle">არჩეული პერიოდის მიხედვით</div>
+
+                                <div class="mt-3">
+                                                                            <div class="small-note">ამ პერიოდში გაყიდული პროდუქტები ვერ მოიძებნა.</div>
+                                                                    </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-xl-7">
+                        <div class="card chart-card h-100">
+                            <div class="card-body">
+                                <h5 class="section-title">დასრულებული შეკვეთები დღეების მიხედვით</h5>
+                                <div class="section-subtitle">გრაფიკი არჩეული პერიოდისთვის</div>
+                                <div class="mt-3">
+                                    <canvas id="dailyOrdersChart" height="130"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row g-4 mb-4">
+                    <div class="col-xl-6">
+                        <div class="card chart-card h-100">
+                            <div class="card-body">
+                                <h5 class="section-title">TOP ქალაქები</h5>
+                                <div class="section-subtitle">დასრულებული შეკვეთების მიხედვით</div>
+                                <div class="mt-3">
+                                    <canvas id="topCitiesChart" height="130"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-xl-6">
+                        <div class="card chart-card h-100">
+                            <div class="card-body">
+                                <h5 class="section-title">საქართველოს რუკა</h5>
+                                <div class="section-subtitle">სად იყო ყველაზე მეტი დასრულებული შეკვეთა</div>
+                                <div id="geoMap" style="height: 320px;" class="mt-3"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card section-card mb-4">
+                    <div class="card-body">
+                        <h5 class="section-title">ამ პერიოდში გაყიდული პროდუქტები</h5>
+                        <div class="section-subtitle">რომელი პროდუქტები გაიყიდა და რა რაოდენობით</div>
+
+                        <div class="table-responsive mt-3">
+                            <table id="productsTable" class="table table-hover table-bordered align-middle w-100">
+                                <thead>
+                                    <tr>
+                                        <th>კოდი</th>
+                                        <th>პროდუქტი</th>
+                                        <th class="text-center">გაყიდული რაოდენობა</th>
+                                        <th class="text-center">შეკვეთების რაოდენობა</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                                                    </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card section-card">
+                    <div class="card-body">
+                        <h5 class="section-title">შეკვეთების ამონაწერი</h5>
+                        <div class="section-subtitle">დასრულებული და დაბრუნებული შეკვეთები არჩეული პერიოდიდან</div>
+
+                        <div class="table-responsive mt-3">
+                            <table id="ordersTable" class="table table-hover table-bordered align-middle w-100">
+                                <thead>
+                                    <tr>
+                                        <th>შეკვეთა #</th>
+                                        <th>თარიღი</th>
+                                        <th>სტატუსი</th>
+                                        <th>მიწოდების მეთოდი</th>
+                                        <th>მიწოდების ღირებულება</th>
+                                        <th>COD</th>
+                                        <th>მიმღები</th>
+                                        <th>ქალაქი</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                                                    </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+                    <footer class="footer">
+                <div class="container-fluid">
+                    <div class="row">
+                        <div class="col-sm-6">
+                            2026 © Westore.ge
+                        </div>
+                        <div class="col-sm-6">
+                            <div class="text-sm-end d-none d-sm-block">
+                                საავტორო უფლება დაცულია
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </footer>    </div>
+</div>
+
+<!-- PRODUCT ORDERS MODAL -->
+<div class="modal fade" id="productOrdersModal" tabindex="-1" aria-labelledby="productOrdersModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content border-0" style="border-radius: 18px;">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title mb-1" id="productOrdersModalLabel">პროდუქტის შეკვეთები</h5>
+                    <div id="productOrdersSummary" class="small-note"></div>
+                </div>
+
+                <div class="d-flex align-items-center gap-2">
+                    <button type="button" class="btn btn-success btn-sm" id="exportProductOrdersExcelBtn">
+                        <i class="ri-file-excel-2-line me-1"></i>
+                        Excel-ში ექსპორტი                    </button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="გაუქმება"></button>
+                </div>
+            </div>
+
+            <div class="modal-body">
+                <div class="table-responsive">
+                    <table class="table table-hover table-bordered align-middle w-100 mb-0" id="productOrdersExportTable">
+                        <thead>
+                            <tr>
+                                <th>შეკვეთა #</th>
+                                <th>თარიღი</th>
+                                <th>მიმღები</th>
+                                <th>ქალაქი</th>
+                                <th class="text-center">რაოდენობა</th>
+                                <th>სტატუსი</th>
+                                <th>მიწოდების ღირებულება</th>
+                                <th>COD</th>
+                                <th>გახსნა</th>
+                            </tr>
+                        </thead>
+                        <tbody id="productOrdersModalBody">
+                            <tr>
+                                <td colspan="9" class="text-center text-muted">მონაცემები არ არის</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<button onclick="topFunction()" class="btn btn-danger btn-icon" id="back-to-top">
+    <i class="ri-arrow-up-line"></i>
+</button>
+
+<div id="preloader">
+    <div id="status">
+        <div class="spinner-border text-primary avatar-sm" role="status">
+            <span class="visually-hidden">იტვირთება...</span>
+        </div>
+    </div>
+</div>
+
+<script>
+const T_STATS = {
+    search: "ძებნა:",
+    productSearchPlaceholder: "მოძებნე პროდუქტი ან კოდი...",
+    orderSearchPlaceholder: "მოძებნე შეკვეთა, მიმღები ან ქალაქი...",
+    lengthMenu: "აჩვენე _MENU_ ჩანაწერი",
+    info: "_TOTAL_ ჩანაწერიდან ნაჩვენებია _START_ - _END_",
+    infoEmpty: "ჩანაწერები არ არის",
+    infoFiltered: "(გაფილტრულია _MAX_ ჩანაწერიდან)",
+    zeroRecords: "მონაცემები ვერ მოიძებნა",
+    first: "პირველი",
+    last: "ბოლო",
+    next: "შემდეგი",
+    previous: "წინა",
+
+    completedOrders: "დასრულებული შეკვეთები",
+    date: "თარიღი",
+    orders: "შეკვეთები",
+    orderWord: "შეკვეთა",
+
+    productFallback: "პროდუქტი",
+    productOrdersSuffix: "შეკვეთების სია",
+    totalOrders: "სულ შეკვეთები",
+    productOrdersNotFound: "ამ პროდუქტზე შეკვეთები ვერ მოიძებნა",
+    view: "ნახვა",
+
+    noDataTitle: "მონაცემები არ არის",
+    noExportText: "ექსპორტისთვის შეკვეთები ვერ მოიძებნა.",
+
+    exportSheetTitle: "შეკვეთების სია",
+    orderNo: "შეკვეთა #",
+    receiver: "მიმღები",
+    city: "ქალაქი",
+    quantity: "რაოდენობა",
+    status: "სტატუსი",
+    shippingCost: "მიწოდების ღირებულება",
+    cod: "COD"};
+
+$(function() {
+    flatpickr("#start_date", {
+        dateFormat: "Y-m-d",
+        allowInput: true
+    });
+
+    flatpickr("#end_date", {
+        dateFormat: "Y-m-d",
+        allowInput: true
+    });
+
+    $('.range-btn').on('click', function() {
+        $('#range_type').val($(this).data('range'));
+        $('#month_pick').val('');
+        $('#statsFilterForm').submit();
+    });
+
+    $('.month-card-btn').on('click', function() {
+        $('#month_pick').val($(this).data('month'));
+        $('#range_type').val('');
+        $('#statsFilterForm').submit();
+    });
+
+    $('#productsTable').DataTable({
+        responsive: true,
+        pageLength: 10,
+        order: [[2, 'desc']],
+        language: {
+            search: T_STATS.search,
+            searchPlaceholder: T_STATS.productSearchPlaceholder,
+            lengthMenu: T_STATS.lengthMenu,
+            info: T_STATS.info,
+            infoEmpty: T_STATS.infoEmpty,
+            infoFiltered: T_STATS.infoFiltered,
+            zeroRecords: T_STATS.zeroRecords,
+            paginate: {
+                first: T_STATS.first,
+                last: T_STATS.last,
+                next: T_STATS.next,
+                previous: T_STATS.previous
+            }
+        }
+    });
+
+    $('#ordersTable').DataTable({
+        responsive: true,
+        pageLength: 10,
+        order: [[1, 'desc']],
+        language: {
+            search: T_STATS.search,
+            searchPlaceholder: T_STATS.orderSearchPlaceholder,
+            lengthMenu: T_STATS.lengthMenu,
+            info: T_STATS.info,
+            infoEmpty: T_STATS.infoEmpty,
+            infoFiltered: T_STATS.infoFiltered,
+            zeroRecords: T_STATS.zeroRecords,
+            paginate: {
+                first: T_STATS.first,
+                last: T_STATS.last,
+                next: T_STATS.next,
+                previous: T_STATS.previous
+            }
+        }
+    });
+});
+</script>
+
+<script>
+const dailyLabels   = [];
+const dailyCounts   = [];
+const topCities     = [];
+const topCityCounts = [];
+const productOrderMap = [];
+
+let currentProductOrders = [];
+let currentProductNameForExport = '';
+
+if (document.getElementById('dailyOrdersChart')) {
+    const ctxDaily = document.getElementById('dailyOrdersChart').getContext('2d');
+    new Chart(ctxDaily, {
+        type: 'line',
+        data: {
+            labels: dailyLabels,
+            datasets: [{
+                label: T_STATS.completedOrders,
+                data: dailyCounts,
+                fill: false,
+                tension: 0.3
+            }]
+        },
+        options: {
+            responsive: true,
+            plugins: { legend: { display: true } },
+            scales: {
+                x: { title: { display: true, text: T_STATS.date } },
+                y: { title: { display: true, text: T_STATS.orders }, beginAtZero: true }
+            }
+        }
+    });
+}
+
+if (document.getElementById('topCitiesChart')) {
+    const ctxCities = document.getElementById('topCitiesChart').getContext('2d');
+    new Chart(ctxCities, {
+        type: 'bar',
+        data: {
+            labels: topCities,
+            datasets: [{
+                label: T_STATS.completedOrders,
+                data: topCityCounts
+            }]
+        },
+        options: {
+            indexAxis: 'y',
+            responsive: true,
+            plugins: { legend: { display: false } },
+            scales: {
+                x: { beginAtZero: true, title: { display: true, text: T_STATS.orders } },
+                y: { title: { display: false } }
+            }
+        }
+    });
+}
+
+const cityToRegionKey = {
+    "თბილისი": "ge-tb",
+    "Tbilisi": "ge-tb",
+    "ბათუმი": "ge-aj",
+    "Batumi": "ge-aj",
+    "ქუთაისი": "ge-im",
+    "Kutaisi": "ge-im",
+    "რუსთავი": "ge-kk",
+    "Rustavi": "ge-kk",
+    "ზუგდიდი": "ge-sz",
+    "Zugdidi": "ge-sz",
+    "გორი": "ge-sh",
+    "Gori": "ge-sh",
+    "ფოთი": "ge-sz",
+    "Poti": "ge-sz",
+    "თელავი": "ge-ka",
+    "Telavi": "ge-ka"
+};
+
+const mapSeriesData = [];
+for (let i = 0; i < topCities.length; i++) {
+    const name = topCities[i];
+    const val  = topCityCounts[i];
+    const key  = cityToRegionKey[name];
+
+    if (key) {
+        mapSeriesData.push({
+            'hc-key': key,
+            value: val,
+            name: name
+        });
+    }
+}
+
+if (document.getElementById('geoMap') && typeof Highcharts !== 'undefined' && Highcharts.mapChart) {
+    Highcharts.mapChart('geoMap', {
+        chart: { map: 'countries/ge/ge-all' },
+        title: { text: '' },
+        colorAxis: {
+            min: 0,
+            stops: [
+                [0, '#e0f3ff'],
+                [0.5, '#7cb5ec'],
+                [1, '#004a9f']
+            ]
+        },
+        legend: { enabled: false },
+        series: [{
+            data: mapSeriesData,
+            joinBy: 'hc-key',
+            name: T_STATS.completedOrders,
+            states: { hover: { color: '#a4edba' } },
+            dataLabels: { enabled: false },
+            tooltip: {
+                pointFormatter: function () {
+                    return this.name + ': <b>' + this.value + '</b> ' + T_STATS.orderWord;
+                }
+            }
+        }]
+    });
+}
+
+// PRODUCT MODAL
+document.addEventListener('click', function(e) {
+    const btn = e.target.closest('.product-orders-btn');
+    if (!btn) return;
+
+    const productKey = btn.getAttribute('data-product-key');
+    const productName = btn.getAttribute('data-product-name') || T_STATS.productFallback;
+    const rows = productOrderMap[productKey] || [];
+
+    currentProductOrders = rows;
+    currentProductNameForExport = productName;
+
+    document.getElementById('productOrdersModalLabel').textContent = productName + ' — ' + T_STATS.productOrdersSuffix;
+    document.getElementById('productOrdersSummary').textContent = T_STATS.totalOrders + ': ' + rows.length;
+
+    const tbody = document.getElementById('productOrdersModalBody');
+
+    if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted">' + T_STATS.productOrdersNotFound + '</td></tr>';
+    } else {
+        tbody.innerHTML = rows.map(function(row) {
+            return `
+                <tr>
+                    <td><a target="_blank" href="view-order.php?id=${row.order_id}" class="orders-link">#${row.order_id}</a></td>
+                    <td>${escapeHtml(row.date)}</td>
+                    <td>${escapeHtml(row.fullname)}</td>
+                    <td>${escapeHtml(row.city_name)}</td>
+                    <td class="text-center">${row.quantity}</td>
+                    <td>${escapeHtml(row.status_name)}</td>
+                    <td>${formatMoney(row.shipping_cost)} ₾</td>
+                    <td>${formatMoney(row.amount)} ₾</td>
+                    <td>
+                        <a target="_blank" href="view-order.php?id=${row.order_id}" class="btn btn-sm btn-soft-primary">
+                            ${T_STATS.view}
+                        </a>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    const modal = new bootstrap.Modal(document.getElementById('productOrdersModal'));
+    modal.show();
+});
+
+// EXPORT EXCEL
+document.getElementById('exportProductOrdersExcelBtn').addEventListener('click', function () {
+    if (!currentProductOrders || !currentProductOrders.length) {
+        Swal.fire({
+            icon: 'warning',
+            title: T_STATS.noDataTitle,
+            text: T_STATS.noExportText
+        });
+        return;
+    }
+
+    exportProductOrdersToExcel(currentProductOrders, currentProductNameForExport);
+});
+
+function exportProductOrdersToExcel(rows, productName) {
+    const safeProductName = (productName || 'product')
+        .replace(/[\\\/:*?"<>|]+/g, '')
+        .replace(/\s+/g, '_')
+        .trim();
+
+    const fileName = safeProductName + '_orders.xls';
+
+    let html = `
+        <html xmlns:o="urn:schemas-microsoft-com:office:office"
+              xmlns:x="urn:schemas-microsoft-com:office:excel"
+              xmlns="http://www.w3.org/TR/REC-html40">
+        <head>
+            
+            <!--[if gte mso 9]>
+            <xml>
+                <x:ExcelWorkbook>
+                    <x:ExcelWorksheets>
+                        <x:ExcelWorksheet>
+                            <x:Name>Orders</x:Name>
+                            <x:WorksheetOptions>
+                                <x:DisplayGridlines/>
+                            </x:WorksheetOptions>
+                        </x:ExcelWorksheet>
+                    </x:ExcelWorksheets>
+                </x:ExcelWorkbook>
+            </xml>
+            <![endif]-->
+        </head>
+        <body>
+            <table border="1">
+                <tr>
+                    <th colspan="8" style="font-size:16px;">${escapeHtml(productName)} - ${T_STATS.exportSheetTitle}</th>
+                </tr>
+                <tr>
+                    <th>${T_STATS.orderNo}</th>
+                    <th>${T_STATS.date}</th>
+                    <th>${T_STATS.receiver}</th>
+                    <th>${T_STATS.city}</th>
+                    <th>${T_STATS.quantity}</th>
+                    <th>${T_STATS.status}</th>
+                    <th>${T_STATS.shippingCost}</th>
+                    <th>${T_STATS.cod}</th>
+                </tr>
+    `;
+
+    rows.forEach(function(row) {
+        html += `
+            <tr>
+                <td>${row.order_id}</td>
+                <td>${escapeHtml(row.date)}</td>
+                <td>${escapeHtml(row.fullname)}</td>
+                <td>${escapeHtml(row.city_name)}</td>
+                <td>${row.quantity}</td>
+                <td>${escapeHtml(row.status_name)}</td>
+                <td>${formatMoney(row.shipping_cost)}</td>
+                <td>${formatMoney(row.amount)}</td>
+            </tr>
+        `;
+    });
+
+    html += `
+            </table>
+        </body>
+        </html>
+    `;
+
+    const blob = new Blob(['\ufeff' + html], {
+        type: 'application/vnd.ms-excel;charset=utf-8;'
+    });
+
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+}
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text ?? '';
+    return div.innerHTML;
+}
+
+function formatMoney(val) {
+    const num = Number(val || 0);
+    return num.toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    });
+}
+</script>
+</body>
+</html>

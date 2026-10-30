@@ -1,0 +1,3993 @@
+<!doctype html>
+<html
+    lang="ka"
+    data-layout="vertical"
+    data-topbar="light"
+    data-sidebar="dark"
+    data-sidebar-size="lg"
+    data-sidebar-image="none"
+    data-preloader="enabled"
+>
+<head>
+
+    <title>
+        ახალი შეკვეთა — Westore    </title>
+
+</head>
+
+<body>
+
+<div id="layout-wrapper">
+
+    <header id="page-topbar">
+    <div class="layout-width">
+        <div class="navbar-header">
+            <div class="d-flex">
+                <!-- LOGO -->
+                <div class="navbar-brand-box horizontal-logo">
+                    <a href="index.html" class="logo logo-dark">
+                        <span class="logo-sm">
+                            <img src="../admin/assets/images/logo-sm.png" alt="" height="22">
+                        </span>
+                        <span class="logo-lg">
+                            <img src="../admin/assets/images/logo-dark.png" alt="" height="17">
+                        </span>
+                    </a>
+
+                    <a href="index.html" class="logo logo-light">
+                        <span class="logo-sm">
+                            <img src="../admin/assets/images/logo-sm.png" alt="" height="22">
+                        </span>
+                        <span class="logo-lg">
+                            <img src="../admin/assets/images/logo-light.png" alt="" height="17">
+                        </span>
+                    </a>
+                </div>
+
+                <button type="button" class="btn btn-sm px-3 fs-16 header-item vertical-menu-btn topnav-hamburger" id="topnav-hamburger-icon">
+                    <span class="hamburger-icon">
+                        <span></span>
+                        <span></span>
+                        <span></span>
+                    </span>
+                </button>
+            </div>
+
+            <div class="d-flex align-items-center">
+
+                <div class="dropdown d-md-none topbar-head-dropdown header-item">
+                    <button type="button" class="btn btn-icon btn-topbar btn-ghost-secondary rounded-circle" id="page-header-search-dropdown" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                        <i class="bx bx-search fs-22"></i>
+                    </button>
+                </div>
+
+                <div class="ms-1 header-item d-none d-sm-flex">
+                    <button type="button" class="btn btn-icon btn-topbar btn-ghost-secondary rounded-circle" data-toggle="fullscreen">
+                        <i class='bx bx-fullscreen fs-22'></i>
+                    </button>
+                </div>
+
+                <div class="ms-1 header-item d-none d-sm-flex">
+                    <button type="button" class="btn btn-icon btn-topbar btn-ghost-secondary rounded-circle light-dark-mode">
+                        <i class='bx bx-moon fs-22'></i>
+                    </button>
+                </div>
+
+                <!-- 🔽 Language switcher (safe if __() missing) -->
+                <div class="dropdown ms-1 header-item">
+                    <button type="button"
+                            class="btn btn-icon btn-topbar btn-ghost-secondary rounded-circle dropdown-toggle"
+                            data-bs-toggle="dropdown" aria-expanded="false">
+                                                    🇬🇪 KA
+                                            </button>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <li>
+                            <a class="dropdown-item" href="?lang=ge">
+                                🇬🇪 ქართული                            </a>
+                        </li>
+                        <li>
+                            <a class="dropdown-item" href="?lang=en">
+                                🇬🇧 English                            </a>
+                        </li>
+                    </ul>
+                </div>
+                <!-- 🔼 Language switcher -->
+
+                <div class="dropdown topbar-head-dropdown ms-1 header-item" id="notificationDropdown">
+                    <button type="button" class="btn btn-icon btn-topbar btn-ghost-secondary rounded-circle" id="page-header-notifications-dropdown" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-haspopup="true" aria-expanded="false">
+                        <i class='bx bx-bell fs-22'></i>
+
+                    </button>
+                    <div class="dropdown-menu dropdown-menu-lg dropdown-menu-end p-0" aria-labelledby="page-header-notifications-dropdown">
+
+                        <div class="dropdown-head bg-primary bg-pattern rounded-top">
+                            <div class="p-3">
+                                <div class="row align-items-center">
+                                    <div class="col">
+                                        <h6 class="m-0 fs-16 fw-semibold text-white"> შეტყობინებები </h6>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="px-2 pt-2">
+                                <ul class="nav nav-tabs dropdown-tabs nav-tabs-custom" data-dropdown-tabs="true" id="notificationItemsTab" role="tablist">
+                                    <li class="nav-item waves-effect waves-light">
+                                        <a class="nav-link active" data-bs-toggle="tab" href="#all-noti-tab" role="tab" aria-selected="true">
+                                           შეტყობინებები
+                                        </a>
+                                    </li>
+                                </ul>
+                            </div>
+
+                        </div>
+
+                        <div class="tab-content position-relative" id="notificationItemsTabContent">
+                            <div class="tab-pane fade show active py-2 ps-2" id="all-noti-tab" role="tabpanel">
+                                <div data-simplebar style="max-height: 300px;" class="pe-2">
+
+                                    <div class="text-reset notification-item d-block dropdown-item position-relative">
+                                        <div class="d-flex">
+                                            <div class="avatar-xs me-3">
+                                                <span class="avatar-title bg-soft-info text-info rounded-circle fs-16">
+                                                    <i class="bx bx-badge-check"></i>
+                                                </span>
+                                            </div>
+                                            <div class="flex-1">
+                                                <a href="view-message.php?id=3" class="stretched-link">
+                                                    <h6 class="mt-0 mb-2 lh-base">ჩაბარების ვადები                                                    </h6>
+                                                </a>
+                                                <p class="mb-0 fs-11 fw-medium text-uppercase text-muted">
+                                                    <span><i class="mdi mdi-clock-outline"></i> 2025-12-06</span>
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="text-reset notification-item d-block dropdown-item position-relative">
+                                        <div class="d-flex">
+                                            <div class="avatar-xs me-3">
+                                                <span class="avatar-title bg-soft-info text-info rounded-circle fs-16">
+                                                    <i class="bx bx-badge-check"></i>
+                                                </span>
+                                            </div>
+                                            <div class="flex-1">
+                                                <a href="view-message.php?id=2" class="stretched-link">
+                                                    <h6 class="mt-0 mb-2 lh-base">დეკემბრის ბოლო სამუშაო კვირის გრაფიკი.                                                    </h6>
+                                                </a>
+                                                <p class="mb-0 fs-11 fw-medium text-uppercase text-muted">
+                                                    <span><i class="mdi mdi-clock-outline"></i> 2023-12-27</span>
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="text-reset notification-item d-block dropdown-item position-relative">
+                                        <div class="d-flex">
+                                            <div class="avatar-xs me-3">
+                                                <span class="avatar-title bg-soft-info text-info rounded-circle fs-16">
+                                                    <i class="bx bx-badge-check"></i>
+                                                </span>
+                                            </div>
+                                            <div class="flex-1">
+                                                <a href="view-message.php?id=1" class="stretched-link">
+                                                    <h6 class="mt-0 mb-2 lh-base">დღეიდან დაგვემატა შეტყობინებების გვერდი.                                                    </h6>
+                                                </a>
+                                                <p class="mb-0 fs-11 fw-medium text-uppercase text-muted">
+                                                    <span><i class="mdi mdi-clock-outline"></i> 2023-11-29</span>
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="my-3 text-center view-all">
+                                        <button type="button" onclick="window.location.href='messages.php';" class="btn btn-soft-success waves-effect waves-light">
+                                            ყველა შეტყობინება <i class="ri-arrow-right-line align-middle"></i></button>
+                                    </div>
+
+                                </div>
+
+                            </div>
+                          
+                        </div>
+                    </div>
+                </div>
+
+                <div class="dropdown ms-sm-3 header-item topbar-user">
+                    <button type="button" class="btn" id="page-header-user-dropdown" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                        <span class="d-flex align-items-center">
+                            <img class="rounded-circle header-profile-user" src="../admin/assets/images/users/avatar-1.jpg" alt="Header Avatar">
+                            <span class="text-start ms-xl-2">
+                                <span class="d-none d-xl-inline-block ms-1 fw-medium user-name-text">TNLU Security</span>
+                            </span>
+                        </span>
+                    </button>
+
+                    <div class="dropdown-menu dropdown-menu-end">
+                        <!-- item-->
+                        <h6 class="dropdown-header">გამარჯობა</h6>
+                        <a class="dropdown-item" href="profile.php"><i class="mdi mdi-account-circle text-muted fs-16 align-middle me-1"></i> <span class="align-middle">პროფილი</span></a>
+                         <a class="dropdown-item" href="messages.php"><i class="mdi mdi-message-text-outline text-muted fs-16 align-middle me-1"></i> <span class="align-middle">შეტყობინებები</span></a>
+                        <!--<a class="dropdown-item" href="help.php"><i class="mdi mdi-lifebuoy text-muted fs-16 align-middle me-1"></i> <span class="align-middle">დახმარება</span></a>-->
+                        <div class="dropdown-divider"></div>
+                        <a class="dropdown-item" href="logout.php?logout"><i class="mdi mdi-logout text-muted fs-16 align-middle me-1"></i> <span class="align-middle" data-key="t-logout">გამოსვლა</span></a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</header>    <!-- ========== App Menu ========== -->
+        <div class="app-menu navbar-menu">
+            <!-- LOGO -->
+            <div class="navbar-brand-box">
+                <!-- Dark Logo-->
+                <a href="dashboard.php" class="logo logo-dark">
+                    <span class="logo-sm">
+                        <img src="../admin/assets/images/logo-sm.png" alt="" height="22">
+                    </span>
+                    <span class="logo-lg">
+                        <img src="../admin/assets/images/logo-dark.png" alt="" height="17">
+                    </span>
+                </a>
+                <!-- Light Logo-->
+                <a href="dashboard.php" class="logo logo-light">
+                    <span class="logo-sm">
+                        <img src="assets/images/logo-sm.png" alt="" height="22">
+                    </span>
+                    <span class="logo-lg">
+                        <img src="../admin/assets/images/logo-light.png" alt="" height="17">
+                    </span>
+                </a>
+                <button type="button" class="btn btn-sm p-0 fs-20 header-item float-end btn-vertical-sm-hover" id="vertical-hover">
+                    <i class="ri-record-circle-line"></i>
+                </button>
+            </div>
+
+            <div id="scrollbar">
+                <div class="container-fluid">
+
+                    <div id="two-column-menu">
+                    </div>
+                    <ul class="navbar-nav" id="navbar-nav">
+                        <li class="menu-title"><span data-key="t-menu">ნავიგაცია</span></li>
+
+                        <li class="nav-item">
+                            <a class="nav-link" href="dashboard.php" aria-expanded="false">
+                                <i class="ri-home-smile-fill"></i> <span data-key="t-home">დაშბორდი</span>
+                            </a>
+                        </li> <!-- end Dashboard Menu -->
+
+                        <li class="nav-item">
+                            <a class="nav-link menu-link" href="#sidebarDashboards" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="sidebarDashboards">
+                                <i class="ri-list-unordered"></i> <span data-key="t-dashboards">შეკვეთები</span>
+                            </a>
+                            <div class="collapse menu-dropdown" id="sidebarDashboards">
+                                <ul class="nav nav-sm flex-column">
+                                    <li class="nav-item">
+                                        <a href="add-order.php" class="nav-link" data-key="t-analytics"> შეკვეთის დამატება </a>
+                                    </li>
+                                    <!--<li class="nav-item">
+                                        <a href="return-create.php" class="nav-link" data-key="t-analytics"> მობრუნების მოთხოვნა </a>
+                                    </li>
+                                    <li class="nav-item">
+                                        <a href="return-requests.php" class="nav-link" data-key="t-analytics"> მობრუნებების სია</a>
+                                    </li>-->
+                                </ul>
+                            </div>
+                        </li> <!-- end Dashboard Menu -->
+
+                         <li class="nav-item">
+                            <a class="nav-link menu-link" href="#members" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="members">
+                                <i class="ri-store-3-fill"></i> <span data-key="t-dashboards">საწყობი</span>
+                            </a>
+                            <div class="collapse menu-dropdown" id="members">
+                                <ul class="nav nav-sm flex-column">
+                                    <li class="nav-item">
+                                        <a href="storage.php" class="nav-link" data-key="t-crm"> მარაგების სია </a>
+                                    </li>
+                                    <li class="nav-item">
+                                        <a href="get-product-list.php" class="nav-link" data-key="t-crm"> მიღების რეესტრი </a>
+                                    </li>
+                                    <li class="nav-item">
+                                        <a href="get-sent-list.php" class="nav-link" data-key="t-crm"> გაცემის რეესტრი </a>
+                                    </li>
+                                </ul>
+                            </div>
+                        </li> <!-- end Dashboard Menu -->
+
+                        <li class="nav-item">
+                            <a class="nav-link" href="stats.php" aria-expanded="false">
+                                <i class=" ri-bar-chart-2-fill"></i> <span data-key="t-stats">სტატისტიკა</span>
+                            </a>
+                        </li> <!-- end Dashboard Menu -->
+
+                        <li class="menu-title"><i class="ri-more-fill"></i> <span data-key="t-pages">ფინანსები</span></li>
+
+                       <li class="nav-item">
+                            <a class="nav-link menu-link" href="#settings" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="settings">
+                                <i class="ri-bill-fill"></i> <span data-key="t-dashboards">ინვოისები</span>
+                            </a>
+                            <div class="collapse menu-dropdown" id="settings">
+                                <ul class="nav nav-sm flex-column">
+                                    <li class="nav-item">
+                                        <a href="invoices.php" class="nav-link" data-key="t-analytics"> ინვოისები </a>
+                                    </li>
+                                </ul>
+                            </div>
+                        </li> <!-- end Dashboard Menu -->
+
+                    </ul>
+                </div>
+                <!-- Sidebar -->
+            </div>
+
+            <div class="sidebar-background"></div>
+        </div>
+        <!-- Left Sidebar End -->
+        <!-- Vertical Overlay-->
+        <div class="vertical-overlay"></div>
+    <div class="main-content">
+
+        <div class="page-content">
+
+            <div class="container-fluid">
+
+                <div class="order-page">
+
+                    <div class="order-shell">
+
+                        <!-- =============================================
+                             HEADER
+                        ============================================== -->
+
+                        <div class="order-page-header">
+
+                            <div
+                                class="d-flex
+                                       justify-content-between
+                                       align-items-start
+                                       flex-wrap"
+                            >
+                                <div>
+                                    <h1 class="order-title">
+                                        ახალი შეკვეთა                                    </h1>
+
+                                    <div class="order-subtitle">
+                                        კომპანია:
+                                        <strong>
+                                            TNLU Security                                        </strong>
+                                    </div>
+                                </div>
+
+                                <div class="header-actions">
+                                    <button
+                                        type="button"
+                                        class="btn btn-outline-danger new-order-btn"
+                                        id="new-order-btn"
+                                    >
+                                        <i class="ri-refresh-line me-1"></i>
+
+                                        ახალი ფორმა                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="draft-info">
+                                <i class="ri-time-line"></i>
+
+                                <span>
+                                    შევსებული მონაცემები დროებით ინახება 10 წუთის განმავლობაში. „ახალი ფორმა“ ძველ მონაცემებსა და კალათას მთლიანად წაშლის.                                </span>
+                            </div>
+
+                        </div>
+
+                        <!-- =============================================
+                             STEPS
+                        ============================================== -->
+
+                        <div class="wizard-nav">
+
+                            <div
+                                class="wizard-step active"
+                                data-step-nav="1"
+                            >
+                                <div class="wizard-step-number">
+                                    1
+                                </div>
+
+                                <div>
+                                    <div class="wizard-step-title">
+                                        პროდუქცია                                    </div>
+
+                                    <div class="wizard-step-description">
+                                        აირჩიეთ პროდუქცია და რაოდენობა                                    </div>
+                                </div>
+                            </div>
+
+                            <div
+                                class="wizard-step"
+                                data-step-nav="2"
+                            >
+                                <div class="wizard-step-number">
+                                    2
+                                </div>
+
+                                <div>
+                                    <div class="wizard-step-title">
+                                        მიმღები                                    </div>
+
+                                    <div class="wizard-step-description">
+                                        მიმღების ან Pickup მონაცემები                                    </div>
+                                </div>
+                            </div>
+
+                            <div
+                                class="wizard-step"
+                                data-step-nav="3"
+                            >
+                                <div class="wizard-step-number">
+                                    3
+                                </div>
+
+                                <div>
+                                    <div class="wizard-step-title">
+                                        მიწოდება                                    </div>
+
+                                    <div class="wizard-step-description">
+                                        მიწოდება, გადახდა და გადამოწმება                                    </div>
+                                </div>
+                            </div>
+
+                        </div>
+
+                        <form
+                            method="post"
+                            id="order-form"
+                            autocomplete="off"
+                        >
+
+                            <input
+                                type="hidden"
+                                name="action"
+                                value="submit_order"
+                            >
+
+                            <input
+                                type="hidden"
+                                name="csrf"
+                                value="c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5"
+                            >
+
+                            <input
+                                type="hidden"
+                                name="idempotency_key"
+                                id="idempotency-key"
+                                value=""
+                            >
+
+                            <input
+                                type="hidden"
+                                name="pickup_partner"
+                                id="pickup-partner"
+                                value=""
+                            >
+
+                            <input
+                                type="hidden"
+                                name="cash_enabled"
+                                id="cash-enabled"
+                                value="0"
+                            >
+
+                            <!-- =========================================
+                                 STEP 1
+                            ========================================== -->
+
+                            <section
+                                class="wizard-panel active"
+                                data-step-panel="1"
+                            >
+
+                                <div class="section-heading">
+                                    <div class="section-icon">
+                                        <i class="ri-inbox-archive-line"></i>
+                                    </div>
+
+                                    <div>
+                                        <h2 class="section-heading-title">
+                                            პროდუქციის არჩევა                                        </h2>
+
+                                        <div class="section-heading-text">
+                                            მოძებნეთ პროდუქტი დასახელებით ან SKU კოდით, შემდეგ მიუთითეთ რაოდენობა.                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="product-selection-box">
+
+                                    <div class="row g-3">
+
+                                        <div class="col-lg-8">
+                                            <label class="form-label">
+                                                პროდუქტის მოძებნა                                            </label>
+
+                                            <select
+                                                id="product-select"
+                                                class="form-select"
+                                            >
+                                                <option value="">
+                                                    მოძებნეთ დასახელებით ან SKU კოდით                                                </option>
+
+                                                    <option
+                                                        value="2611"
+                                                        data-number="2026102411543800"
+                                                        data-name="HD Outdoor &amp; Solar Smart Security Camera"
+                                                        data-qty="8"
+                                                    >
+                                                        HD Outdoor &amp; Solar Smart Security Camera                                                        —
+                                                        2026102411543800                                                        —
+                                                        მარაგი:
+                                                        8                                                    </option>
+
+                                                                                            </select>
+
+                                            <div
+                                                class="selected-product-preview"
+                                                id="selected-product-preview"
+                                            >
+                                                <div class="selected-product-label">
+                                                    არჩეული პროდუქტი                                                </div>
+
+                                                <div
+                                                    class="selected-product-name"
+                                                    id="selected-product-name"
+                                                >
+                                                </div>
+
+                                                <div class="selected-product-meta">
+
+                                                    <span
+                                                        class="sku-chip"
+                                                        id="selected-product-sku"
+                                                    ></span>
+
+                                                    <span
+                                                        class="stock-chip"
+                                                        id="selected-product-stock"
+                                                    ></span>
+
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div class="col-lg-4">
+
+                                            <label class="form-label">
+                                                რაოდენობა                                            </label>
+
+                                            <div
+                                                class="d-flex
+                                                       align-items-center
+                                                       gap-2
+                                                       product-add-row"
+                                            >
+
+                                                <div class="qty-wrap">
+
+                                                    <button
+                                                        type="button"
+                                                        class="qty-button"
+                                                        id="qty-minus"
+                                                    >
+                                                        −
+                                                    </button>
+
+                                                    <input
+                                                        type="number"
+                                                        id="product-qty"
+                                                        class="form-control qty-input"
+                                                        value="1"
+                                                        min="1"
+                                                        inputmode="numeric"
+                                                    >
+
+                                                    <button
+                                                        type="button"
+                                                        class="qty-button"
+                                                        id="qty-plus"
+                                                    >
+                                                        +
+                                                    </button>
+
+                                                </div>
+
+                                                <button
+                                                    type="button"
+                                                    class="btn btn-primary add-cart-btn flex-grow-1"
+                                                    id="add-to-cart"
+                                                >
+                                                    <i class="ri-add-line me-1"></i>
+
+                                                    კალათაში                                                </button>
+
+                                            </div>
+
+                                            <small
+                                                class="text-muted d-block mt-2"
+                                                id="quantity-hint"
+                                            >
+                                            </small>
+
+                                        </div>
+
+                                    </div>
+
+                                </div>
+
+                                <!-- CART -->
+
+                                <div class="cart-card">
+
+                                    <div class="cart-header">
+
+                                        <div class="cart-title">
+                                            <i class="ri-shopping-cart-2-line"></i>
+
+                                            კალათა
+                                            <span
+                                                class="cart-count-badge"
+                                                id="cart-count"
+                                            >
+                                                0
+                                            </span>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            class="btn btn-sm btn-outline-danger"
+                                            id="clear-cart-btn"
+                                            style="display:none;"
+                                        >
+                                            <i class="ri-delete-bin-line me-1"></i>
+
+                                            გასუფთავება                                        </button>
+
+                                    </div>
+
+                                    <div class="table-responsive">
+
+                                        <table class="table cart-table">
+
+                                            <thead>
+                                                <tr>
+                                                    <th>
+                                                        პროდუქტი                                                    </th>
+
+                                                    <th>
+                                                        მარაგი                                                    </th>
+
+                                                    <th class="text-center">
+                                                        რაოდენობა                                                    </th>
+
+                                                    <th class="text-end">
+                                                        მოქმედება                                                    </th>
+                                                </tr>
+                                            </thead>
+
+                                            <tbody id="cart-body">
+
+                                                <tr>
+                                                    <td
+                                                        colspan="4"
+                                                        class="empty-cart"
+                                                    >
+                                                        <div class="empty-cart-icon">
+                                                            <i class="ri-shopping-basket-line"></i>
+                                                        </div>
+
+                                                        კალათა ცარიელია                                                    </td>
+                                                </tr>
+
+                                            </tbody>
+
+                                        </table>
+
+                                    </div>
+
+                                </div>
+
+                            </section>
+
+                            <!-- =========================================
+                                 STEP 2
+                            ========================================== -->
+
+                            <section
+                                class="wizard-panel"
+                                data-step-panel="2"
+                            >
+
+                                <div class="section-heading">
+
+                                    <div class="section-icon">
+                                        <i class="ri-user-location-line"></i>
+                                    </div>
+
+                                    <div>
+                                        <h2 class="section-heading-title">
+                                            მიმღების ინფორმაცია                                        </h2>
+
+                                        <div class="section-heading-text">
+                                            აირჩიეთ ჩვეულებრივი მიწოდება ან Pickup პარტნიორი.                                        </div>
+                                    </div>
+
+                                </div>
+
+                                <div
+                                    class="soft-box"
+                                    id="receiver-box"
+                                >
+
+                                    <!-- NORMAL DELIVERY -->
+
+                                    <div
+                                        class="normal-delivery-option selected"
+                                        id="normal-delivery-option"
+                                    >
+                                        <div class="pickup-radio">
+                                            <i class="ri-check-line"></i>
+                                        </div>
+
+                                        <div>
+                                            <div class="pickup-name">
+                                                ჩვეულებრივი მიწოდება                                            </div>
+
+                                            <div class="text-muted small">
+                                                მიმღების მისამართზე მიწოდება                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <label class="form-label mb-2">
+                                        ან აირჩიეთ Pickup პარტნიორი                                    </label>
+
+                                    <div class="pickup-grid">
+
+                                        <div
+                                            class="pickup-option"
+                                            data-pickup="wolt"
+                                        >
+                                            <div class="pickup-radio">
+                                                <i class="ri-check-line"></i>
+                                            </div>
+
+                                            <img
+                                                src="/platform/assets/images/pickup/wolt.svg"
+                                                class="pickup-logo"
+                                                alt="Wolt"
+                                            >
+
+                                            <span class="pickup-name">
+                                                Wolt Pickup
+                                            </span>
+                                        </div>
+
+                                        <div
+                                            class="pickup-option"
+                                            data-pickup="glovo"
+                                        >
+                                            <div class="pickup-radio">
+                                                <i class="ri-check-line"></i>
+                                            </div>
+
+                                            <img
+                                                src="/platform/assets/images/pickup/glovo.svg"
+                                                class="pickup-logo"
+                                                alt="Glovo"
+                                            >
+
+                                            <span class="pickup-name">
+                                                Glovo Pickup
+                                            </span>
+                                        </div>
+
+                                        <div
+                                            class="pickup-option"
+                                            data-pickup="yandex"
+                                        >
+                                            <div class="pickup-radio">
+                                                <i class="ri-check-line"></i>
+                                            </div>
+
+                                            <img
+                                                src="/platform/assets/images/pickup/yandex.svg"
+                                                class="pickup-logo"
+                                                alt="Yandex"
+                                            >
+
+                                            <span class="pickup-name">
+                                                Yandex Pickup
+                                            </span>
+                                        </div>
+
+                                    </div>
+
+                                    <div class="row g-3 mt-2">
+
+                                        <!-- ALWAYS REQUIRED -->
+
+                                        <div class="col-12">
+                                            <label class="form-label">
+                                                *
+                                                მიმღები                                            </label>
+
+                                            <input
+                                                type="text"
+                                                class="form-control"
+                                                name="fullname"
+                                                id="fullname"
+                                                value=""
+                                                placeholder="სახელი და გვარი"
+                                            >
+                                        </div>
+
+                                        <!-- PICKUP ONLY -->
+
+                                        <div class="col-12 pickup-only-fields">
+
+                                            <label class="form-label">
+                                                *
+                                                Pickup შეკვეთის ნომერი                                            </label>
+
+                                            <input
+                                                type="text"
+                                                class="form-control"
+                                                name="pickup_order_number"
+                                                id="pickup-order-number"
+                                                value=""
+                                                placeholder="მაგ: WLT-123456"
+                                            >
+
+                                            <small class="text-muted d-block mt-2">
+                                                ეს ნომერი შეინახება გზავნილის ნომრად. Pickup-ის დროს ქალაქი, მისამართი და ტელეფონი საჭირო არ არის.                                            </small>
+
+                                        </div>
+
+                                        <!-- NORMAL FIELDS -->
+
+                                        <div class="normal-receiver-fields">
+
+                                            <div class="row g-3">
+
+                                                <div class="col-md-6">
+
+                                                    <label class="form-label">
+                                                        *
+                                                        ქალაქი                                                    </label>
+
+                                                    <select
+                                                        name="city"
+                                                        id="city"
+                                                        class="form-select"
+                                                    >
+                                                        <option value="">
+                                                            აირჩიეთ ქალაქი                                                        </option>
+
+                                                            <option
+                                                                value="89"
+                                                                                                                            >
+                                                                აბაშა                                                            </option>
+
+                                                            <option
+                                                                value="25"
+                                                                                                                            >
+                                                                თბილისი                                                            </option>
+
+                                                            <option
+                                                                value="1"
+                                                                                                                            >
+                                                                აგარა                                                            </option>
+
+                                                            <option
+                                                                value="2"
+                                                                                                                            >
+                                                                აგარაკი                                                            </option>
+
+                                                            <option
+                                                                value="3"
+                                                                                                                            >
+                                                                ადიგენი                                                            </option>
+
+                                                            <option
+                                                                value="4"
+                                                                                                                            >
+                                                                ამბროლაური                                                            </option>
+
+                                                            <option
+                                                                value="5"
+                                                                                                                            >
+                                                                ანაკლია                                                            </option>
+
+                                                            <option
+                                                                value="6"
+                                                                                                                            >
+                                                                ასპინძა                                                            </option>
+
+                                                            <option
+                                                                value="7"
+                                                                                                                            >
+                                                                ახალციხე                                                            </option>
+
+                                                            <option
+                                                                value="8"
+                                                                                                                            >
+                                                                ახმეტა                                                            </option>
+
+                                                            <option
+                                                                value="9"
+                                                                                                                            >
+                                                                ბათუმი                                                            </option>
+
+                                                            <option
+                                                                value="10"
+                                                                                                                            >
+                                                                ბაღდათი                                                            </option>
+
+                                                            <option
+                                                                value="11"
+                                                                                                                            >
+                                                                ბოლნისი                                                            </option>
+
+                                                            <option
+                                                                value="12"
+                                                                                                                            >
+                                                                ბორჯომი                                                            </option>
+
+                                                            <option
+                                                                value="86"
+                                                                                                                            >
+                                                                ბაკურიანი                                                            </option>
+
+                                                            <option
+                                                                value="13"
+                                                                                                                            >
+                                                                გარდაბანი                                                            </option>
+
+                                                            <option
+                                                                value="14"
+                                                                                                                            >
+                                                                გონიო                                                            </option>
+
+                                                            <option
+                                                                value="15"
+                                                                                                                            >
+                                                                გორი                                                            </option>
+
+                                                            <option
+                                                                value="16"
+                                                                                                                            >
+                                                                გრიგოლეთი                                                            </option>
+
+                                                            <option
+                                                                value="17"
+                                                                                                                            >
+                                                                გუდაური                                                            </option>
+
+                                                            <option
+                                                                value="18"
+                                                                                                                            >
+                                                                გურჯაანი                                                            </option>
+
+                                                            <option
+                                                                value="19"
+                                                                                                                            >
+                                                                დიდი ლილო                                                            </option>
+
+                                                            <option
+                                                                value="20"
+                                                                                                                            >
+                                                                დმანისი                                                            </option>
+
+                                                            <option
+                                                                value="95"
+                                                                                                                            >
+                                                                დედოფლისწყარო                                                            </option>
+
+                                                            <option
+                                                                value="21"
+                                                                                                                            >
+                                                                დუშეთი                                                            </option>
+
+                                                            <option
+                                                                value="22"
+                                                                                                                            >
+                                                                ვაზიანი                                                            </option>
+
+                                                            <option
+                                                                value="92"
+                                                                                                                            >
+                                                                ვალე                                                            </option>
+
+                                                            <option
+                                                                value="91"
+                                                                                                                            >
+                                                                ვანი                                                            </option>
+
+                                                            <option
+                                                                value="23"
+                                                                                                                            >
+                                                                ზესტაფონი                                                            </option>
+
+                                                            <option
+                                                                value="24"
+                                                                                                                            >
+                                                                ზუგდიდი                                                            </option>
+
+                                                            <option
+                                                                value="99"
+                                                                                                                            >
+                                                                თეთრიწყარო                                                            </option>
+
+                                                            <option
+                                                                value="26"
+                                                                                                                            >
+                                                                თელავი                                                            </option>
+
+                                                            <option
+                                                                value="27"
+                                                                                                                            >
+                                                                თელეთი                                                            </option>
+
+                                                            <option
+                                                                value="28"
+                                                                                                                            >
+                                                                თელოვანი                                                            </option>
+
+                                                            <option
+                                                                value="29"
+                                                                                                                            >
+                                                                თერჯოლა                                                            </option>
+
+                                                            <option
+                                                                value="88"
+                                                                                                                            >
+                                                                თიანეთი                                                            </option>
+
+                                                            <option
+                                                                value="30"
+                                                                                                                            >
+                                                                თხინვალა                                                            </option>
+
+                                                            <option
+                                                                value="31"
+                                                                                                                            >
+                                                                კვარიათი                                                            </option>
+
+                                                            <option
+                                                                value="96"
+                                                                                                                            >
+                                                                კასპი                                                            </option>
+
+                                                            <option
+                                                                value="32"
+                                                                                                                            >
+                                                                კვესეთი                                                            </option>
+
+                                                            <option
+                                                                value="33"
+                                                                                                                            >
+                                                                კიკეთი                                                            </option>
+
+                                                            <option
+                                                                value="34"
+                                                                                                                            >
+                                                                კოჯორი                                                            </option>
+
+                                                            <option
+                                                                value="35"
+                                                                                                                            >
+                                                                ლაგოდეხი                                                            </option>
+
+                                                            <option
+                                                                value="36"
+                                                                                                                            >
+                                                                ლანჩხუთი                                                            </option>
+
+                                                            <option
+                                                                value="37"
+                                                                                                                            >
+                                                                მარნეული                                                            </option>
+
+                                                            <option
+                                                                value="38"
+                                                                                                                            >
+                                                                მარტყოფი                                                            </option>
+
+                                                            <option
+                                                                value="39"
+                                                                                                                            >
+                                                                მახინჯაური                                                            </option>
+
+                                                            <option
+                                                                value="40"
+                                                                                                                            >
+                                                                მცხეთა                                                            </option>
+
+                                                            <option
+                                                                value="101"
+                                                                                                                            >
+                                                                მარტვილი                                                            </option>
+
+                                                            <option
+                                                                value="84"
+                                                                                                                            >
+                                                                მესტია                                                            </option>
+
+                                                            <option
+                                                                value="41"
+                                                                                                                            >
+                                                                ნასაგური                                                            </option>
+
+                                                            <option
+                                                                value="85"
+                                                                                                                            >
+                                                                ლენტეხი                                                            </option>
+
+                                                            <option
+                                                                value="42"
+                                                                                                                            >
+                                                                ნატახტარი                                                            </option>
+
+                                                            <option
+                                                                value="43"
+                                                                                                                            >
+                                                                ნორიო                                                            </option>
+
+                                                            <option
+                                                                value="44"
+                                                                                                                            >
+                                                                ოზურგეთი                                                            </option>
+
+                                                            <option
+                                                                value="45"
+                                                                                                                            >
+                                                                ოქროყანა                                                            </option>
+
+                                                            <option
+                                                                value="46"
+                                                                                                                            >
+                                                                რუსთავი                                                            </option>
+
+                                                            <option
+                                                                value="47"
+                                                                                                                            >
+                                                                საგარეჯო                                                            </option>
+
+                                                            <option
+                                                                value="48"
+                                                                                                                            >
+                                                                საგურამო                                                            </option>
+
+                                                            <option
+                                                                value="49"
+                                                                                                                            >
+                                                                სამტრედია                                                            </option>
+
+                                                            <option
+                                                                value="50"
+                                                                                                                            >
+                                                                სარფი                                                            </option>
+
+                                                            <option
+                                                                value="51"
+                                                                                                                            >
+                                                                საჩხერე                                                            </option>
+
+                                                            <option
+                                                                value="52"
+                                                                                                                            >
+                                                                სენაკი                                                            </option>
+
+                                                            <option
+                                                                value="53"
+                                                                                                                            >
+                                                                სიღნაღი                                                            </option>
+
+                                                            <option
+                                                                value="54"
+                                                                                                                            >
+                                                                სტეფანწმინდა                                                            </option>
+
+                                                            <option
+                                                                value="55"
+                                                                                                                            >
+                                                                სურამი                                                            </option>
+
+                                                            <option
+                                                                value="56"
+                                                                                                                            >
+                                                                სუფსა                                                            </option>
+
+                                                            <option
+                                                                value="57"
+                                                                                                                            >
+                                                                ტაბახმელა                                                            </option>
+
+                                                            <option
+                                                                value="58"
+                                                                                                                            >
+                                                                ტყიბული                                                            </option>
+
+                                                            <option
+                                                                value="100"
+                                                                                                                            >
+                                                                ონი                                                            </option>
+
+                                                            <option
+                                                                value="59"
+                                                                                                                            >
+                                                                ურეკი                                                            </option>
+
+                                                            <option
+                                                                value="60"
+                                                                                                                            >
+                                                                ურეხი                                                            </option>
+
+                                                            <option
+                                                                value="61"
+                                                                                                                            >
+                                                                ფოთი                                                            </option>
+
+                                                            <option
+                                                                value="98"
+                                                                                                                            >
+                                                                ქედა                                                            </option>
+
+                                                            <option
+                                                                value="90"
+                                                                                                                            >
+                                                                ფარცხისი                                                            </option>
+
+                                                            <option
+                                                                value="62"
+                                                                                                                            >
+                                                                ქარელი                                                            </option>
+
+                                                            <option
+                                                                value="63"
+                                                                                                                            >
+                                                                ქობულეთი                                                            </option>
+
+                                                            <option
+                                                                value="64"
+                                                                                                                            >
+                                                                ქუთაისი                                                            </option>
+
+                                                            <option
+                                                                value="65"
+                                                                                                                            >
+                                                                ყვარელი                                                            </option>
+
+                                                            <option
+                                                                value="66"
+                                                                                                                            >
+                                                                ყულევი                                                            </option>
+
+                                                            <option
+                                                                value="67"
+                                                                                                                            >
+                                                                შინდისი                                                            </option>
+
+                                                            <option
+                                                                value="93"
+                                                                                                                            >
+                                                                შუახევი                                                            </option>
+
+                                                            <option
+                                                                value="68"
+                                                                                                                            >
+                                                                ჩაქვი                                                            </option>
+
+                                                            <option
+                                                                value="69"
+                                                                                                                            >
+                                                                ჩოხატაური                                                            </option>
+
+                                                            <option
+                                                                value="102"
+                                                                                                                            >
+                                                                ნინოწმინდა                                                            </option>
+
+                                                            <option
+                                                                value="70"
+                                                                                                                            >
+                                                                ჩხოროწყუ                                                            </option>
+
+                                                            <option
+                                                                value="97"
+                                                                                                                            >
+                                                                წნორი                                                            </option>
+
+                                                            <option
+                                                                value="71"
+                                                                                                                            >
+                                                                წავკისი                                                            </option>
+
+                                                            <option
+                                                                value="87"
+                                                                                                                            >
+                                                                წალკა                                                            </option>
+
+                                                            <option
+                                                                value="72"
+                                                                                                                            >
+                                                                წალენჯიხა                                                            </option>
+
+                                                            <option
+                                                                value="73"
+                                                                                                                            >
+                                                                წინანდალი                                                            </option>
+
+                                                            <option
+                                                                value="74"
+                                                                                                                            >
+                                                                წინუბანი                                                            </option>
+
+                                                            <option
+                                                                value="75"
+                                                                                                                            >
+                                                                წყალტუბო                                                            </option>
+
+                                                            <option
+                                                                value="76"
+                                                                                                                            >
+                                                                წყნეთი                                                            </option>
+
+                                                            <option
+                                                                value="77"
+                                                                                                                            >
+                                                                ჭიათურა                                                            </option>
+
+                                                            <option
+                                                                value="78"
+                                                                                                                            >
+                                                                ხარაგაული                                                            </option>
+
+                                                            <option
+                                                                value="79"
+                                                                                                                            >
+                                                                ხაშური                                                            </option>
+
+                                                            <option
+                                                                value="80"
+                                                                                                                            >
+                                                                ხელვაჩაური                                                            </option>
+
+                                                            <option
+                                                                value="81"
+                                                                                                                            >
+                                                                ხობი                                                            </option>
+
+                                                            <option
+                                                                value="82"
+                                                                                                                            >
+                                                                ხონი                                                            </option>
+
+                                                            <option
+                                                                value="94"
+                                                                                                                            >
+                                                                ცაგერი                                                            </option>
+
+                                                    </select>
+
+                                                </div>
+
+                                                <div class="col-md-6">
+
+                                                    <label class="form-label">
+                                                        *
+                                                        ტელეფონი                                                    </label>
+
+                                                    <input
+                                                        type="tel"
+                                                        class="form-control"
+                                                        name="phone"
+                                                        id="phone"
+                                                        value=""
+                                                        placeholder="5XXXXXXXX"
+                                                        inputmode="tel"
+                                                    >
+
+                                                </div>
+
+                                                <div class="col-12">
+
+                                                    <label class="form-label">
+                                                        *
+                                                        მისამართი                                                    </label>
+
+                                                    <input
+                                                        type="text"
+                                                        class="form-control"
+                                                        name="address"
+                                                        id="address"
+                                                        value=""
+                                                        placeholder="ქუჩა, ნომერი, სადარბაზო, ბინა..."
+                                                    >
+
+                                                </div>
+
+                                                <div class="col-md-6">
+
+                                                    <label class="form-label">
+                                                        დამატებითი ტელეფონი                                                    </label>
+
+                                                    <input
+                                                        type="tel"
+                                                        class="form-control"
+                                                        name="phone2"
+                                                        id="phone2"
+                                                        value=""
+                                                        inputmode="tel"
+                                                    >
+
+                                                </div>
+
+                                            </div>
+
+                                        </div>
+
+                                    </div>
+
+                                </div>
+
+                            </section>
+
+                            <!-- =========================================
+                                 STEP 3
+                            ========================================== -->
+
+                            <section
+                                class="wizard-panel"
+                                data-step-panel="3"
+                            >
+
+                                <div class="section-heading">
+
+                                    <div class="section-icon">
+                                        <i class="ri-truck-line"></i>
+                                    </div>
+
+                                    <div>
+                                        <h2 class="section-heading-title">
+                                            მიწოდება და გადახდა                                        </h2>
+
+                                        <div class="section-heading-text">
+                                            აირჩიეთ მიწოდების ტიპი და გადაამოწმეთ შეკვეთა.                                        </div>
+                                    </div>
+
+                                </div>
+
+                                <div class="row g-4">
+
+                                    <div class="col-lg-7">
+
+                                        <div
+                                            id="delivery-types-wrapper"
+                                            class="soft-box"
+                                        >
+
+                                            <label class="form-label mb-3">
+                                                მიწოდების ტიპი                                            </label>
+
+                                            <input
+                                                type="hidden"
+                                                name="shipping_type"
+                                                id="shipping-type"
+                                                value=""
+                                            >
+
+                                            <div
+                                                class="delivery-grid"
+                                                id="delivery-grid"
+                                            >
+
+                                                    <div
+                                                        class="delivery-option"
+                                                        data-shipping-id="1"
+                                                        data-kind="standard"
+                                                    >
+
+                                                        <div class="delivery-check">
+                                                            <i class="ri-check-line"></i>
+                                                        </div>
+
+                                                        <div class="delivery-icon">
+                                                            <i class="ri-truck-line"></i>
+                                                        </div>
+
+                                                        <div class="delivery-name">
+                                                            სტანდარტული                                                        </div>
+
+                                                        <div class="delivery-description">
+                                                            სტანდარტული საკურიერო მიწოდება                                                        </div>
+
+                                                        <span class="delivery-badge">
+                                                            1-2 სამუშაო დღე                                                        </span>
+
+                                                    </div>
+
+                                                    <div
+                                                        class="delivery-option"
+                                                        data-shipping-id="2"
+                                                        data-kind="express"
+                                                    >
+
+                                                        <div class="delivery-check">
+                                                            <i class="ri-check-line"></i>
+                                                        </div>
+
+                                                        <div class="delivery-icon">
+                                                            <i class="ri-flashlight-line"></i>
+                                                        </div>
+
+                                                        <div class="delivery-name">
+                                                            სწრაფი                                                        </div>
+
+                                                        <div class="delivery-description">
+                                                            სწრაფი საკურიერო მიწოდება თბილისში                                                        </div>
+
+                                                        <span class="delivery-badge">
+                                                            დაახლოებით 1-2 საათი                                                        </span>
+
+                                                    </div>
+
+                                                    <div
+                                                        class="delivery-option"
+                                                        data-shipping-id="3"
+                                                        data-kind="same_day"
+                                                    >
+
+                                                        <div class="delivery-check">
+                                                            <i class="ri-check-line"></i>
+                                                        </div>
+
+                                                        <div class="delivery-icon">
+                                                            <i class="ri-calendar-check-line"></i>
+                                                        </div>
+
+                                                        <div class="delivery-name">
+                                                            იმავე დღეს                                                        </div>
+
+                                                        <div class="delivery-description">
+                                                            თბილისში მიწოდება იმავე დღეს                                                        </div>
+
+                                                        <span class="delivery-badge">
+                                                            დღესვე                                                        </span>
+
+                                                    </div>
+
+                                                    <div
+                                                        class="delivery-option"
+                                                        data-shipping-id="4"
+                                                        data-kind="pickup"
+                                                    >
+
+                                                        <div class="delivery-check">
+                                                            <i class="ri-check-line"></i>
+                                                        </div>
+
+                                                        <div class="delivery-icon">
+                                                            <i class="ri-store-2-line"></i>
+                                                        </div>
+
+                                                        <div class="delivery-name">
+                                                            საწყობიდან გატანა                                                        </div>
+
+                                                        <div class="delivery-description">
+                                                            შეკვეთის გატანა ვისთორის საწყობიდან                                                        </div>
+
+                                                        <span class="delivery-badge">
+                                                            საწყობიდან გატანა                                                        </span>
+
+                                                    </div>
+
+                                            </div>
+
+                                            <!-- PICKUP SUMMARY OPTION -->
+
+                                            <div
+                                                id="pickup-delivery-summary"
+                                                class="delivery-option selected mt-3"
+                                                style="display:none;"
+                                            >
+
+                                                <div class="delivery-check">
+                                                    <i class="ri-check-line"></i>
+                                                </div>
+
+                                                <div class="delivery-icon">
+                                                    <i class="ri-store-2-line"></i>
+                                                </div>
+
+                                                <div class="delivery-name">
+                                                    Pickup
+                                                </div>
+
+                                                <div
+                                                    class="delivery-description"
+                                                    id="pickup-delivery-description"
+                                                >
+                                                </div>
+
+                                                <span class="delivery-badge">
+                                                    პარტნიორის კურიერი                                                </span>
+
+                                            </div>
+
+                                            <div
+                                                class="delivery-note"
+                                                id="delivery-note"
+                                            ></div>
+
+                                        </div>
+
+                                        <!-- PAYMENT -->
+
+                                        <div class="soft-box mt-3">
+
+                                            <div class="cash-card">
+
+                                                <div class="cash-switch-row">
+
+                                                    <div>
+                                                        <div class="cash-title">
+                                                            COD / ნაღდი ანგარიშსწორება                                                        </div>
+
+                                                        <div class="cash-help">
+                                                            ჩართეთ მხოლოდ იმ შემთხვევაში, თუ თანხა კურიერმა უნდა აიღოს.                                                        </div>
+                                                    </div>
+
+                                                    <div class="form-check form-switch m-0">
+
+                                                        <input
+                                                            class="form-check-input"
+                                                            type="checkbox"
+                                                            role="switch"
+                                                            id="cash-toggle"
+                                                                                                                    >
+
+                                                    </div>
+
+                                                </div>
+
+                                                <div
+                                                    id="cash-amount-box"
+                                                    class="mt-3"
+                                                    style="display:none;"
+                                                >
+
+                                                    <label class="form-label">
+                                                        კურიერის მიერ ასაღები თანხა                                                    </label>
+
+                                                    <div class="input-group">
+                                                        <input
+                                                            type="text"
+                                                            class="form-control"
+                                                            name="amount"
+                                                            id="amount"
+                                                            inputmode="decimal"
+                                                            value=""
+                                                            placeholder="0.00"
+                                                        >
+
+                                                        <span class="input-group-text">
+                                                            ₾
+                                                        </span>
+                                                    </div>
+
+                                                </div>
+
+                                            </div>
+
+                                            <div class="mt-3">
+
+                                                <label class="form-label">
+                                                    კომენტარი / შენიშვნა                                                </label>
+
+                                                <textarea
+                                                    class="form-control"
+                                                    name="comment"
+                                                    id="comment"
+                                                    rows="3"
+                                                    placeholder="მაგ: დარეკეთ წინასწარ..."
+                                                ></textarea>
+
+                                            </div>
+
+                                        </div>
+
+                                    </div>
+
+                                    <!-- REVIEW -->
+
+                                    <div class="col-lg-5">
+
+                                        <div class="review-card">
+
+                                            <div class="review-title">
+                                                <i class="ri-file-list-3-line me-1"></i>
+
+                                                შეკვეთის შეჯამება                                            </div>
+
+                                            <div class="review-row">
+                                                <span class="review-label">
+                                                    პროდუქტები                                                </span>
+
+                                                <span
+                                                    class="review-value"
+                                                    id="review-products"
+                                                >
+                                                    —
+                                                </span>
+                                            </div>
+
+                                            <div class="review-row">
+                                                <span class="review-label">
+                                                    ერთეულები                                                </span>
+
+                                                <span
+                                                    class="review-value"
+                                                    id="review-units"
+                                                >
+                                                    —
+                                                </span>
+                                            </div>
+
+                                            <div class="review-row">
+                                                <span class="review-label">
+                                                    მიმღები                                                </span>
+
+                                                <span
+                                                    class="review-value"
+                                                    id="review-receiver"
+                                                >
+                                                    —
+                                                </span>
+                                            </div>
+
+                                            <div class="review-row">
+                                                <span class="review-label">
+                                                    ქალაქი                                                </span>
+
+                                                <span
+                                                    class="review-value"
+                                                    id="review-city"
+                                                >
+                                                    —
+                                                </span>
+                                            </div>
+
+                                            <div class="review-row">
+                                                <span class="review-label">
+                                                    მიწოდება                                                </span>
+
+                                                <span
+                                                    class="review-value"
+                                                    id="review-delivery"
+                                                >
+                                                    —
+                                                </span>
+                                            </div>
+
+                                            <div class="review-row">
+                                                <span class="review-label">
+                                                    Pickup
+                                                </span>
+
+                                                <span
+                                                    class="review-value"
+                                                    id="review-pickup"
+                                                >
+                                                    —
+                                                </span>
+                                            </div>
+
+                                            <div class="review-row">
+                                                <span class="review-label">
+                                                    COD
+                                                </span>
+
+                                                <span
+                                                    class="review-value"
+                                                    id="review-cod"
+                                                >
+                                                    —
+                                                </span>
+                                            </div>
+
+                                        </div>
+
+                                    </div>
+
+                                </div>
+
+                            </section>
+
+                            <!-- =========================================
+                                 ACTIONS
+                            ========================================== -->
+
+                            <div class="wizard-actions">
+
+                                <div class="wizard-actions-left">
+
+                                    <button
+                                        type="button"
+                                        class="btn btn-light wizard-btn"
+                                        id="prev-step"
+                                        style="display:none;"
+                                    >
+                                        <i class="ri-arrow-left-line me-1"></i>
+
+                                        უკან                                    </button>
+
+                                </div>
+
+                                <div class="wizard-actions-right">
+
+                                    <button
+                                        type="button"
+                                        class="btn btn-primary wizard-btn wizard-next"
+                                        id="next-step"
+                                    >
+                                        <span id="next-step-text">
+                                            მიმღების ინფორმაცია                                        </span>
+
+                                        <i class="ri-arrow-right-line ms-1"></i>
+                                    </button>
+
+                                    <button
+                                        type="submit"
+                                        class="btn btn-primary wizard-btn wizard-submit"
+                                        id="submit-order"
+                                        style="display:none;"
+                                    >
+                                        <i class="ri-check-line me-1"></i>
+
+                                        შეკვეთის შექმნა                                    </button>
+
+                                </div>
+
+                            </div>
+
+                        </form>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+        </div>
+
+                    <footer class="footer">
+                <div class="container-fluid">
+                    <div class="row">
+                        <div class="col-sm-6">
+                            2026 © Westore.ge
+                        </div>
+                        <div class="col-sm-6">
+                            <div class="text-sm-end d-none d-sm-block">
+                                საავტორო უფლება დაცულია
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </footer>
+    </div>
+
+</div>
+
+<button
+    onclick="topFunction()"
+    class="btn btn-danger btn-icon"
+    id="back-to-top"
+>
+    <i class="ri-arrow-up-line"></i>
+</button>
+
+<div id="preloader">
+    <div id="status">
+        <div
+            class="spinner-border text-primary avatar-sm"
+            role="status"
+        >
+            <span class="visually-hidden">
+                Loading...
+            </span>
+        </div>
+    </div>
+</div>
+
+<!-- ==========================================================
+     JS
+=========================================================== -->
+
+<script>
+(function () {
+    'use strict';
+
+    const csrf = "c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5";
+
+    const COMPANY_ID = 179;
+    const STANDARD_ID = 1;
+    const TBILISI_ID = 25;
+    const PICKUP_SHIPPING_ID = 4;
+
+    const DEBT_BLOCKED = false;
+
+    const TEXT = {
+        chooseProduct: "აირჩიეთ პროდუქტი.",
+
+        cartEmpty: "კალათა ცარიელია.",
+
+        receiverRequired: "მიუთითეთ მიმღების სახელი.",
+
+        cityRequired: "აირჩიეთ ქალაქი.",
+
+        addressRequired: "მიუთითეთ მისამართი.",
+
+        phoneRequired: "მიუთითეთ ტელეფონის ნომერი.",
+
+        pickupNumberRequired: "მიუთითეთ Pickup შეკვეთის ნომერი.",
+
+        shippingRequired: "აირჩიეთ მიწოდების ტიპი.",
+
+        amountRequired: "მიუთითეთ COD თანხა.",
+
+        stock: "მარაგი",
+
+        available: "მარაგში",
+
+        newFormTitle: "ახალი ფორმის დაწყება?",
+
+        newFormText: "მიმღების მონაცემები, დროებითი ფორმა და კალათა მთლიანად გასუფთავდება.",
+
+        yesClear: "დიახ, გასუფთავება",
+
+        cancel: "არა",
+
+        step2: "მიმღების ინფორმაცია",
+
+        step3: "მიწოდების არჩევა",
+
+        pickup: "Pickup პარტნიორი",
+
+        regular: "ჩვეულებრივი მიწოდება",
+
+        debt: "შეკვეთის შექმნა შეზღუდულია დავალიანების გამო."    };
+
+    /* ======================================================
+       DOM
+    ====================================================== */
+
+    const $productSelect = $('#product-select');
+    const $productQty = $('#product-qty');
+
+    const $cartBody = $('#cart-body');
+    const $cartCount = $('#cart-count');
+
+    const $city = $('#city');
+    const $shippingType = $('#shipping-type');
+
+    const $pickupPartner = $('#pickup-partner');
+    const $receiverBox = $('#receiver-box');
+
+    const $cashToggle = $('#cash-toggle');
+    const $cashEnabled = $('#cash-enabled');
+
+    const $deliveryNote = $('#delivery-note');
+
+    let cartItems = [];
+
+    let currentStep = 1;
+
+    /* ======================================================
+       SELECT2
+    ====================================================== */
+
+    $productSelect.select2({
+        width: '100%',
+        placeholder: $productSelect
+            .find('option:first')
+            .text(),
+        allowClear: true
+    });
+
+    $city.select2({
+        width: '100%',
+        placeholder: $city
+            .find('option:first')
+            .text(),
+        allowClear: true
+    });
+
+    /* ======================================================
+       AJAX
+    ====================================================== */
+
+    function ajaxPost(data) {
+        return $.ajax({
+            url: window.location.pathname + window.location.search,
+            method: 'POST',
+            dataType: 'json',
+            data: {
+                ...data,
+                csrf: csrf
+            }
+        });
+    }
+
+    /* ======================================================
+       SWEET ALERT
+    ====================================================== */
+
+    function showError(message) {
+        Swal.fire({
+            icon: 'warning',
+            title: message,
+            confirmButtonText: 'OK'
+        });
+    }
+
+    function showAjaxError(xhr) {
+        let message = 'Error';
+
+        try {
+            const parsed = JSON.parse(
+                xhr.responseText
+            );
+
+            if (parsed.message) {
+                message = parsed.message;
+            }
+        } catch (e) {
+            if (xhr.responseText) {
+                message = xhr.responseText;
+            }
+        }
+
+        showError(message);
+    }
+
+    /* ======================================================
+       DRAFT
+    ====================================================== */
+
+    const DRAFT_KEY =
+        'westore_order_draft_v4_' + COMPANY_ID;
+
+    const DRAFT_TTL =
+        10 * 60 * 1000;
+
+    let draftTimer = null;
+
+    function getDraft() {
+        try {
+            const raw = localStorage.getItem(
+                DRAFT_KEY
+            );
+
+            if (!raw) {
+                return null;
+            }
+
+            const draft = JSON.parse(raw);
+
+            if (
+                !draft.saved_at
+                || (
+                    Date.now() - draft.saved_at
+                ) > DRAFT_TTL
+            ) {
+                localStorage.removeItem(
+                    DRAFT_KEY
+                );
+
+                return null;
+            }
+
+            return draft;
+
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function saveDraftNow() {
+        try {
+            const draft = {
+                saved_at: Date.now(),
+
+                step: currentStep,
+
+                pickup_partner:
+                    $pickupPartner.val() || '',
+
+                fullname:
+                    $('#fullname').val() || '',
+
+                pickup_order_number:
+                    $('#pickup-order-number').val() || '',
+
+                city:
+                    String($city.val() || ''),
+
+                address:
+                    $('#address').val() || '',
+
+                phone:
+                    $('#phone').val() || '',
+
+                phone2:
+                    $('#phone2').val() || '',
+
+                shipping_type:
+                    String(
+                        $shippingType.val() || ''
+                    ),
+
+                cash_enabled:
+                    $cashToggle.is(':checked'),
+
+                amount:
+                    $('#amount').val() || '',
+
+                comment:
+                    $('#comment').val() || ''
+            };
+
+            localStorage.setItem(
+                DRAFT_KEY,
+                JSON.stringify(draft)
+            );
+
+        } catch (e) {}
+    }
+
+    function scheduleDraftSave() {
+        clearTimeout(draftTimer);
+
+        draftTimer = setTimeout(
+            saveDraftNow,
+            250
+        );
+    }
+
+    function clearDraft() {
+        try {
+            localStorage.removeItem(
+                DRAFT_KEY
+            );
+        } catch (e) {}
+    }
+
+    function restoreDraft() {
+        const draft = getDraft();
+
+        if (!draft) {
+            return;
+        }
+
+        if (draft.fullname) {
+            $('#fullname').val(
+                draft.fullname
+            );
+        }
+
+        if (draft.pickup_order_number) {
+            $('#pickup-order-number').val(
+                draft.pickup_order_number
+            );
+        }
+
+        if (draft.address) {
+            $('#address').val(
+                draft.address
+            );
+        }
+
+        if (draft.phone) {
+            $('#phone').val(
+                draft.phone
+            );
+        }
+
+        if (draft.phone2) {
+            $('#phone2').val(
+                draft.phone2
+            );
+        }
+
+        if (draft.comment) {
+            $('#comment').val(
+                draft.comment
+            );
+        }
+
+        if (draft.amount) {
+            $('#amount').val(
+                draft.amount
+            );
+        }
+
+        if (draft.city) {
+            $city
+                .val(String(draft.city))
+                .trigger('change.select2');
+        }
+
+        if (draft.pickup_partner) {
+            setPickupPartner(
+                draft.pickup_partner,
+                false
+            );
+        }
+
+        if (draft.shipping_type) {
+            selectShipping(
+                String(draft.shipping_type),
+                false
+            );
+        }
+
+        $cashToggle.prop(
+            'checked',
+            !!draft.cash_enabled
+        );
+
+        toggleCashAmount();
+
+        /*
+         * Restore the step only if it still makes sense.
+         */
+        const step = parseInt(
+            draft.step,
+            10
+        );
+
+        if (
+            step >= 1
+            && step <= 3
+        ) {
+            currentStep = step;
+        }
+    }
+
+    /* ======================================================
+       PRODUCT SELECTION
+    ====================================================== */
+
+    function selectedProductData() {
+        const $option =
+            $productSelect
+                .find('option:selected');
+
+        return {
+            id:
+                parseInt(
+                    $option.val(),
+                    10
+                ) || 0,
+
+            name:
+                $option.data('name') || '',
+
+            number:
+                $option.data('number') || '',
+
+            qty:
+                parseInt(
+                    $option.data('qty'),
+                    10
+                ) || 0
+        };
+    }
+
+    function syncSelectedProduct() {
+        const product =
+            selectedProductData();
+
+        const $preview =
+            $('#selected-product-preview');
+
+        if (!product.id) {
+            $preview.removeClass('visible');
+
+            $productQty.val(1);
+
+            $('#quantity-hint').text('');
+
+            syncQtyButtons();
+
+            return;
+        }
+
+        $('#selected-product-name')
+            .text(product.name);
+
+        $('#selected-product-sku')
+            .text(product.number);
+
+        $('#selected-product-stock')
+            .text(
+                TEXT.available
+                + ': '
+                + product.qty
+            );
+
+        $preview.addClass('visible');
+
+        $productQty.val(1);
+
+        $('#quantity-hint').text(
+            TEXT.stock
+            + ': '
+            + product.qty
+        );
+
+        syncQtyButtons();
+    }
+
+    function normalizeProductQty() {
+        const product =
+            selectedProductData();
+
+        let value =
+            parseInt(
+                $productQty.val(),
+                10
+            );
+
+        if (
+            !Number.isFinite(value)
+            || value < 1
+        ) {
+            value = 1;
+        }
+
+        if (
+            product.qty > 0
+            && value > product.qty
+        ) {
+            value = product.qty;
+        }
+
+        $productQty.val(value);
+
+        return value;
+    }
+
+    function syncQtyButtons() {
+        const product =
+            selectedProductData();
+
+        const qty =
+            normalizeProductQty();
+
+        $('#qty-minus')
+            .prop(
+                'disabled',
+                qty <= 1
+            );
+
+        $('#qty-plus')
+            .prop(
+                'disabled',
+                !product.id
+                || qty >= product.qty
+            );
+    }
+
+    $productSelect.on(
+        'change',
+        syncSelectedProduct
+    );
+
+    $('#qty-minus').on(
+        'click',
+        function () {
+            let qty =
+                normalizeProductQty();
+
+            qty = Math.max(
+                1,
+                qty - 1
+            );
+
+            $productQty.val(qty);
+
+            syncQtyButtons();
+        }
+    );
+
+    $('#qty-plus').on(
+        'click',
+        function () {
+            const product =
+                selectedProductData();
+
+            if (!product.id) {
+                return;
+            }
+
+            let qty =
+                normalizeProductQty();
+
+            qty = Math.min(
+                product.qty,
+                qty + 1
+            );
+
+            $productQty.val(qty);
+
+            syncQtyButtons();
+        }
+    );
+
+    $productQty.on(
+        'input change',
+        syncQtyButtons
+    );
+
+    /* ======================================================
+       CART
+    ====================================================== */
+
+    function refreshCart() {
+        return ajaxPost({
+            action: 'get_cart'
+        })
+        .done(function (response) {
+            cartItems =
+                response.cart || [];
+
+            renderCart();
+            updateReview();
+        });
+    }
+
+    function renderCart() {
+        $cartBody.empty();
+
+        const count =
+            cartItems.length;
+
+        $cartCount.text(count);
+
+        $('#clear-cart-btn')
+            .toggle(count > 0);
+
+        if (!count) {
+            $cartBody.html(`
+                <tr>
+                    <td colspan="4" class="empty-cart">
+                        <div class="empty-cart-icon">
+                            <i class="ri-shopping-basket-line"></i>
+                        </div>
+                        ${escapeHtml(
+                            "კალათა ცარიელია"                        )}
+                    </td>
+                </tr>
+            `);
+
+            return;
+        }
+
+        cartItems.forEach(function (item) {
+
+            const productId =
+                parseInt(
+                    item.product_id,
+                    10
+                );
+
+            const qty =
+                parseInt(
+                    item.qty,
+                    10
+                ) || 1;
+
+            const available =
+                parseInt(
+                    item.available,
+                    10
+                ) || 0;
+
+            const row = `
+                <tr>
+
+                    <td>
+                        <div class="cart-product-name">
+                            ${escapeHtml(item.name)}
+                        </div>
+
+                        <div class="cart-product-sku">
+                            ${escapeHtml(item.number)}
+                        </div>
+                    </td>
+
+                    <td class="cart-mobile-stock">
+                        <span class="cart-stock">
+                            ${escapeHtml(TEXT.stock)}:
+                            ${available}
+                        </span>
+                    </td>
+
+                    <td class="text-center cart-mobile-qty">
+
+                        <div
+                            class="qty-wrap"
+                            style="height:37px;"
+                        >
+
+                            <button
+                                type="button"
+                                class="qty-button cart-minus"
+                                style="height:35px;width:35px;"
+                                data-id="${productId}"
+                                ${qty <= 1 ? 'disabled' : ''}
+                            >
+                                −
+                            </button>
+
+                            <input
+                                type="text"
+                                readonly
+                                class="form-control qty-input"
+                                style="height:35px;width:48px !important;"
+                                value="${qty}"
+                            >
+
+                            <button
+                                type="button"
+                                class="qty-button cart-plus"
+                                style="height:35px;width:35px;"
+                                data-id="${productId}"
+                                ${
+                                    available > 0
+                                    && qty >= available
+                                        ? 'disabled'
+                                        : ''
+                                }
+                            >
+                                +
+                            </button>
+
+                        </div>
+
+                    </td>
+
+                    <td class="text-end cart-mobile-actions">
+
+                        <button
+                            type="button"
+                            class="delete-cart-btn cart-remove"
+                            data-id="${productId}"
+                            title="Delete"
+                        >
+                            <i class="ri-delete-bin-line"></i>
+                        </button>
+
+                    </td>
+
+                </tr>
+            `;
+
+            $cartBody.append(row);
+        });
+    }
+
+    $('#add-to-cart').on(
+        'click',
+        function () {
+            const product =
+                selectedProductData();
+
+            if (!product.id) {
+                showError(
+                    TEXT.chooseProduct
+                );
+
+                return;
+            }
+
+            const qty =
+                normalizeProductQty();
+
+            const $button =
+                $(this);
+
+            $button
+                .prop('disabled', true);
+
+            ajaxPost({
+                action: 'add_to_cart',
+                product_id: product.id,
+                quantity: qty
+            })
+            .done(function () {
+                $productSelect
+                    .val('')
+                    .trigger('change');
+
+                $productQty.val(1);
+
+                refreshCart();
+            })
+            .fail(showAjaxError)
+            .always(function () {
+                $button
+                    .prop('disabled', false);
+            });
+        }
+    );
+
+    $cartBody.on(
+        'click',
+        '.cart-minus, .cart-plus',
+        function () {
+            const productId =
+                parseInt(
+                    $(this).data('id'),
+                    10
+                );
+
+            const item =
+                cartItems.find(
+                    i =>
+                        parseInt(
+                            i.product_id,
+                            10
+                        ) === productId
+                );
+
+            if (!item) {
+                return;
+            }
+
+            let nextQty =
+                parseInt(
+                    item.qty,
+                    10
+                ) || 1;
+
+            if (
+                $(this)
+                    .hasClass('cart-minus')
+            ) {
+                nextQty--;
+            } else {
+                nextQty++;
+            }
+
+            nextQty = Math.max(
+                1,
+                nextQty
+            );
+
+            ajaxPost({
+                action: 'update_cart_qty',
+                product_id: productId,
+                quantity: nextQty
+            })
+            .done(function (response) {
+                cartItems =
+                    response.cart || [];
+
+                renderCart();
+                updateReview();
+            })
+            .fail(showAjaxError);
+        }
+    );
+
+    $cartBody.on(
+        'click',
+        '.cart-remove',
+        function () {
+            const productId =
+                parseInt(
+                    $(this).data('id'),
+                    10
+                );
+
+            ajaxPost({
+                action: 'remove_from_cart',
+                product_id: productId
+            })
+            .done(function (response) {
+                cartItems =
+                    response.cart || [];
+
+                renderCart();
+                updateReview();
+            })
+            .fail(showAjaxError);
+        }
+    );
+
+    $('#clear-cart-btn').on(
+        'click',
+        function () {
+            Swal.fire({
+                icon: 'warning',
+                title:
+                    "გავასუფთავოთ კალათა?",
+
+                showCancelButton: true,
+
+                confirmButtonText:
+                    "გასუფთავება",
+
+                cancelButtonText:
+                    TEXT.cancel
+
+            }).then(function (result) {
+
+                if (!result.isConfirmed) {
+                    return;
+                }
+
+                ajaxPost({
+                    action: 'clear_cart'
+                })
+                .done(function () {
+                    cartItems = [];
+
+                    renderCart();
+                    updateReview();
+                })
+                .fail(showAjaxError);
+
+            });
+        }
+    );
+
+    /* ======================================================
+       PICKUP
+    ====================================================== */
+
+    function setPickupPartner(
+        partner,
+        save = true
+    ) {
+        partner =
+            String(partner || '')
+                .toLowerCase();
+
+        $pickupPartner.val(partner);
+
+        $('.pickup-option')
+            .removeClass('selected');
+
+        $('#normal-delivery-option')
+            .removeClass('selected');
+
+        if (partner) {
+            $('.pickup-option[data-pickup="' + partner + '"]')
+                .addClass('selected');
+
+            $receiverBox
+                .addClass('pickup-active');
+        } else {
+            $('#normal-delivery-option')
+                .addClass('selected');
+
+            $receiverBox
+                .removeClass('pickup-active');
+        }
+
+        applyDeliveryContext();
+        updateReview();
+
+        if (save) {
+            scheduleDraftSave();
+        }
+    }
+
+    $('.pickup-option').on(
+        'click',
+        function () {
+            setPickupPartner(
+                $(this).data('pickup')
+            );
+        }
+    );
+
+    $('#normal-delivery-option').on(
+        'click',
+        function () {
+            setPickupPartner('');
+        }
+    );
+
+    /* ======================================================
+       SHIPPING CARDS
+    ====================================================== */
+
+    function selectShipping(
+        shippingId,
+        save = true
+    ) {
+        shippingId =
+            String(shippingId || '');
+
+        $('.delivery-option[data-shipping-id]')
+            .removeClass('selected');
+
+        if (!shippingId) {
+            $shippingType.val('');
+
+            /* Clear any note left from a previously selected delivery type. */
+            $deliveryNote
+                .removeClass(
+                    'visible success warning info'
+                )
+                .empty();
+
+            updateReview();
+
+            if (save) {
+                scheduleDraftSave();
+            }
+
+            return;
+        }
+
+        const $option =
+            $('.delivery-option[data-shipping-id="' + shippingId + '"]');
+
+        if (
+            !$option.length
+            || $option.hasClass('disabled')
+        ) {
+            return;
+        }
+
+        $option.addClass('selected');
+
+        $shippingType.val(shippingId);
+
+        setDeliveryNote();
+        updateReview();
+
+        if (save) {
+            scheduleDraftSave();
+        }
+    }
+
+    $('#delivery-grid').on(
+        'click',
+        '.delivery-option',
+        function () {
+            if (
+                $(this)
+                    .hasClass('disabled')
+            ) {
+                return;
+            }
+
+            selectShipping(
+                $(this).data('shipping-id')
+            );
+        }
+    );
+
+    function applyDeliveryContext() {
+        const pickup =
+            $pickupPartner.val() !== '';
+
+        const cityId =
+            parseInt(
+                $city.val(),
+                10
+            ) || 0;
+
+        const isTbilisi =
+            cityId === TBILISI_ID;
+
+        const $grid =
+            $('#delivery-grid');
+
+        const $pickupSummary =
+            $('#pickup-delivery-summary');
+
+        if (pickup) {
+            $grid.hide();
+
+            $pickupSummary.show();
+
+            $shippingType.val(
+                String(
+                    PICKUP_SHIPPING_ID
+                )
+            );
+
+            $('#pickup-delivery-description')
+                .text(
+                    pickupPartnerLabel()
+                    + ' Pickup'
+                );
+
+            setDeliveryNote();
+            updateReview();
+
+            return;
+        }
+
+        $pickupSummary.hide();
+
+        $grid.show();
+
+        $('.delivery-option[data-shipping-id]')
+            .removeClass('disabled');
+
+        /*
+         * Region:
+         * Standard only.
+         */
+        if (
+            cityId > 0
+            && !isTbilisi
+        ) {
+            $('.delivery-option[data-kind!="standard"]')
+                .addClass('disabled');
+
+            const $standard =
+                $('.delivery-option[data-kind="standard"]')
+                    .first();
+
+            if ($standard.length) {
+                selectShipping(
+                    String(
+                        $standard.data(
+                            'shipping-id'
+                        )
+                    ),
+                    false
+                );
+            }
+
+        } else if (isTbilisi) {
+
+            /*
+             * Tbilisi:
+             * Do NOT preselect.
+             * User chooses explicitly.
+             */
+            $('.delivery-option')
+                .removeClass('disabled');
+
+            const selected =
+                String(
+                    $shippingType.val()
+                    || ''
+                );
+
+            if (selected) {
+                const $selected =
+                    $('.delivery-option[data-shipping-id="' + selected + '"]');
+
+                if (
+                    !$selected.length
+                    || $selected.hasClass(
+                        'disabled'
+                    )
+                ) {
+                    selectShipping(
+                        '',
+                        false
+                    );
+                }
+            }
+
+        } else {
+            $('.delivery-option')
+                .removeClass('disabled');
+
+            selectShipping(
+                '',
+                false
+            );
+        }
+
+        setDeliveryNote();
+        updateReview();
+    }
+
+    function selectedShippingCard() {
+        return $('.delivery-option[data-shipping-id].selected');
+    }
+
+    /* ======================================================
+       ETA
+    ====================================================== */
+
+    function tbDateParts() {
+        const parts =
+            new Intl.DateTimeFormat(
+                'en-GB',
+                {
+                    timeZone:
+                        'Asia/Tbilisi',
+
+                    weekday:
+                        'short',
+
+                    hour:
+                        '2-digit',
+
+                    minute:
+                        '2-digit',
+
+                    hour12:
+                        false
+                }
+            ).formatToParts(
+                new Date()
+            );
+
+        const weekday =
+            String(
+                parts.find(
+                    p =>
+                        p.type === 'weekday'
+                )?.value || ''
+            ).toLowerCase();
+
+        const hour =
+            parseInt(
+                parts.find(
+                    p =>
+                        p.type === 'hour'
+                )?.value || '0',
+                10
+            );
+
+        const minute =
+            parseInt(
+                parts.find(
+                    p =>
+                        p.type === 'minute'
+                )?.value || '0',
+                10
+            );
+
+        let day = 0;
+
+        if (weekday.includes('mon')) day = 1;
+        if (weekday.includes('tue')) day = 2;
+        if (weekday.includes('wed')) day = 3;
+        if (weekday.includes('thu')) day = 4;
+        if (weekday.includes('fri')) day = 5;
+        if (weekday.includes('sat')) day = 6;
+        if (weekday.includes('sun')) day = 0;
+
+        return {
+            day,
+            minute:
+                hour * 60 + minute
+        };
+    }
+
+    function setDeliveryNote() {
+        const pickup =
+            $pickupPartner.val() !== '';
+
+        if (pickup) {
+            showDeliveryNote(
+                'info',
+                "Pickup შეკვეთაა. პროდუქცია მომზადდება საწყობში და გაიცემა არჩეული პარტნიორის კურიერზე."            );
+
+            return;
+        }
+
+        const $selected =
+            selectedShippingCard();
+
+        if (!$selected.length) {
+            $deliveryNote
+                .removeClass(
+                    'visible success warning info'
+                )
+                .empty();
+
+            return;
+        }
+
+        const kind =
+            String(
+                $selected.data('kind')
+                || ''
+            );
+
+        const {
+            day,
+            minute
+        } = tbDateParts();
+
+        const weekday =
+            day >= 1 && day <= 5;
+
+        const saturday =
+            day === 6;
+
+        const sunday =
+            day === 0;
+
+        const isTbilisi =
+            parseInt(
+                $city.val(),
+                10
+            ) === TBILISI_ID;
+
+        if (kind === 'standard') {
+
+            const cutoff =
+                saturday
+                    ? 13 * 60
+                    : 15 * 60;
+
+            if (
+                !sunday
+                && minute < cutoff
+            ) {
+                showDeliveryNote(
+                    'success',
+                    isTbilisi
+                        ? "შეკვეთა დღეს დამუშავდება. თბილისში სავარაუდო მიწოდება 1-2 სამუშაო დღეა."                        : "შეკვეთა დღეს დამუშავდება. რეგიონში სავარაუდო მიწოდება 1-3 სამუშაო დღეა."                );
+
+            } else {
+                showDeliveryNote(
+                    'warning',
+                    isTbilisi
+                        ? "დღევანდელი სტანდარტული დამუშავების დრო დასრულებულია. შეკვეთა მომდევნო სამუშაო დღეს დამუშავდება; თბილისში მიწოდება დაახლოებით 1-2 სამუშაო დღეა."                        : "დღევანდელი სტანდარტული დამუშავების დრო დასრულებულია. შეკვეთა მომდევნო სამუშაო დღეს დამუშავდება; რეგიონში მიწოდება დაახლოებით 1-3 სამუშაო დღეა."                );
+            }
+
+            return;
+        }
+
+        if (kind === 'same_day') {
+            const available =
+                (
+                    weekday
+                    && minute >= 10 * 60
+                    && minute < 14 * 60
+                )
+                || (
+                    saturday
+                    && minute >= 10 * 60
+                    && minute < 13 * 60
+                );
+
+            if (available) {
+                showDeliveryNote(
+                    'success',
+                    "იმავე დღის მიწოდების დრო აქტიურია — შეკვეთა მომხმარებელს დღესვე ჩაბარდება."                );
+            } else {
+                showDeliveryNote(
+                    'warning',
+                    "იმავე დღის დღევანდელი დრო დასრულებულია ან საწყობი ჯერ არ მუშაობს. შეკვეთა დამუშავდება მომდევნო ხელმისაწვდომ სამუშაო პერიოდში."                );
+            }
+
+            return;
+        }
+
+        if (kind === 'express') {
+            const available =
+                (
+                    weekday
+                    && minute >= 10 * 60
+                    && minute < (
+                        23 * 60 + 30
+                    )
+                )
+                || (
+                    saturday
+                    && minute >= 10 * 60
+                    && minute < (
+                        13 * 60 + 30
+                    )
+                );
+
+            if (available) {
+                showDeliveryNote(
+                    'success',
+                    "სწრაფი მიწოდება ახლა ხელმისაწვდომია. სავარაუდო მიწოდების დრო დაახლოებით 1-2 საათია."                );
+            } else {
+                showDeliveryNote(
+                    'warning',
+                    "სწრაფი მიწოდების სამუშაო დრო ამჟამად დახურულია."                );
+            }
+
+            return;
+        }
+
+        if (kind === 'pickup') {
+            const available =
+                (
+                    weekday
+                    && minute >= 10 * 60
+                    && minute < 24 * 60
+                )
+                || (
+                    saturday
+                    && minute >= 10 * 60
+                    && minute < 14 * 60
+                );
+
+            if (available) {
+                showDeliveryNote(
+                    'success',
+                    "საწყობიდან გატანა ახლა ხელმისაწვდომია. შეკვეთის მომზადების შემდეგ მომხმარებელს შეუძლია პროდუქციის გატანა Westore-ის საწყობიდან."                );
+            } else {
+                showDeliveryNote(
+                    'warning',
+                    "საწყობიდან გატანის სამუშაო დრო ამჟამად დასრულებულია. სამუშაო დრო: ორშაბათი–პარასკევი 10:00–00:00, შაბათი 10:00–14:00. კვირა — დასვენება."                );
+            }
+
+            return;
+        }
+    }
+
+    function showDeliveryNote(
+        type,
+        message
+    ) {
+        $deliveryNote
+            .removeClass(
+                'success warning info'
+            )
+            .addClass(
+                'visible ' + type
+            )
+            .html(
+                '<i class="ri-information-line me-1"></i>'
+                + message
+            );
+    }
+
+    /* ======================================================
+       CASH
+    ====================================================== */
+
+    function toggleCashAmount() {
+        const enabled =
+            $cashToggle.is(':checked');
+
+        $cashEnabled.val(
+            enabled
+                ? '1'
+                : '0'
+        );
+
+        $('#cash-amount-box')
+            .toggle(enabled);
+
+        if (!enabled) {
+            $('#amount').val('');
+        }
+
+        updateReview();
+    }
+
+    $cashToggle.on(
+        'change',
+        function () {
+            toggleCashAmount();
+            scheduleDraftSave();
+        }
+    );
+
+    /* ======================================================
+       REVIEW
+    ====================================================== */
+
+    function pickupPartnerLabel() {
+        const partner =
+            String(
+                $pickupPartner.val()
+                || ''
+            );
+
+        if (partner === 'wolt') {
+            return 'Wolt';
+        }
+
+        if (partner === 'glovo') {
+            return 'Glovo';
+        }
+
+        if (partner === 'yandex') {
+            return 'Yandex';
+        }
+
+        return '';
+    }
+
+    function updateReview() {
+        const productCount =
+            cartItems.length;
+
+        const unitCount =
+            cartItems.reduce(
+                (total, item) =>
+                    total
+                    + (
+                        parseInt(
+                            item.qty,
+                            10
+                        ) || 0
+                    ),
+                0
+            );
+
+        $('#review-products')
+            .text(
+                productCount
+                    ? productCount
+                    : '—'
+            );
+
+        $('#review-units')
+            .text(
+                unitCount
+                    ? unitCount
+                    : '—'
+            );
+
+        $('#review-receiver')
+            .text(
+                $('#fullname').val()
+                || '—'
+            );
+
+        const pickup =
+            $pickupPartner.val() !== '';
+
+        if (pickup) {
+            $('#review-city')
+                .text('—');
+
+            $('#review-delivery')
+                .text('Pickup');
+
+            $('#review-pickup')
+                .text(
+                    pickupPartnerLabel()
+                    + (
+                        $('#pickup-order-number').val()
+                            ? ' / '
+                              + $('#pickup-order-number').val()
+                            : ''
+                    )
+                );
+        } else {
+            $('#review-city')
+                .text(
+                    $city.find(
+                        'option:selected'
+                    ).text().trim()
+                    || '—'
+                );
+
+            const $selected =
+                selectedShippingCard();
+
+            $('#review-delivery')
+                .text(
+                    $selected.length
+                        ? $selected
+                            .find('.delivery-name')
+                            .text()
+                            .trim()
+                        : '—'
+                );
+
+            $('#review-pickup')
+                .text('—');
+        }
+
+        if ($cashToggle.is(':checked')) {
+            const amount =
+                $('#amount').val();
+
+            $('#review-cod')
+                .text(
+                    amount
+                        ? amount + ' ₾'
+                        : '—'
+                );
+        } else {
+            $('#review-cod')
+                .text(
+                    "არა"                );
+        }
+    }
+
+    /* ======================================================
+       STEP VALIDATION
+    ====================================================== */
+
+    function validateStep1() {
+        if (!cartItems.length) {
+            showError(
+                TEXT.cartEmpty
+            );
+
+            return false;
+        }
+
+        return true;
+    }
+
+    function validateStep2() {
+        const fullname =
+            $('#fullname')
+                .val()
+                .trim();
+
+        if (!fullname) {
+            showError(
+                TEXT.receiverRequired
+            );
+
+            $('#fullname').focus();
+
+            return false;
+        }
+
+        const pickup =
+            $pickupPartner.val() !== '';
+
+        if (pickup) {
+            const pickupNumber =
+                $('#pickup-order-number')
+                    .val()
+                    .trim();
+
+            if (!pickupNumber) {
+                showError(
+                    TEXT.pickupNumberRequired
+                );
+
+                $('#pickup-order-number')
+                    .focus();
+
+                return false;
+            }
+
+            return true;
+        }
+
+        /* Receiver details are finally validated in Step 3 because
+         * Warehouse Pickup does not need city/address. */
+        return true;
+    }
+
+    function validateStep3() {
+        const pickup =
+            $pickupPartner.val() !== '';
+
+        if (
+            !pickup
+            && !$shippingType.val()
+        ) {
+            showError(
+                TEXT.shippingRequired
+            );
+
+            return false;
+        }
+
+        if (!pickup) {
+            const selectedKind = String(
+                $('.delivery-option.selected[data-kind]').data('kind') || ''
+            );
+            const warehousePickup = selectedKind === 'pickup';
+
+            if (warehousePickup) {
+                if (!$('#phone').val().trim()) {
+                    showError(TEXT.phoneRequired);
+                    showStep(2);
+                    $('#phone').focus();
+                    return false;
+                }
+            } else {
+                if (!$city.val()) {
+                    showError(TEXT.cityRequired);
+                    showStep(2);
+                    $city.select2('open');
+                    return false;
+                }
+                if (!$('#address').val().trim()) {
+                    showError(TEXT.addressRequired);
+                    showStep(2);
+                    $('#address').focus();
+                    return false;
+                }
+                if (!$('#phone').val().trim()) {
+                    showError(TEXT.phoneRequired);
+                    showStep(2);
+                    $('#phone').focus();
+                    return false;
+                }
+            }
+        }
+
+        if ($cashToggle.is(':checked')) {
+            const amount =
+                parseFloat(
+                    String(
+                        $('#amount').val()
+                        || ''
+                    ).replace(',', '.')
+                );
+
+            if (
+                !Number.isFinite(amount)
+                || amount <= 0
+            ) {
+                showError(
+                    TEXT.amountRequired
+                );
+
+                $('#amount').focus();
+
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /* ======================================================
+       WIZARD
+    ====================================================== */
+
+    function showStep(step) {
+        step = Math.max(
+            1,
+            Math.min(3, step)
+        );
+
+        currentStep = step;
+
+        $('[data-step-panel]')
+            .removeClass('active');
+
+        $('[data-step-panel="' + step + '"]')
+            .addClass('active');
+
+        $('[data-step-nav]')
+            .removeClass(
+                'active done'
+            );
+
+        $('[data-step-nav]').each(
+            function () {
+                const navStep =
+                    parseInt(
+                        $(this).data(
+                            'step-nav'
+                        ),
+                        10
+                    );
+
+                if (navStep < step) {
+                    $(this)
+                        .addClass('done');
+
+                } else if (
+                    navStep === step
+                ) {
+                    $(this)
+                        .addClass('active');
+                }
+            }
+        );
+
+        $('#prev-step')
+            .toggle(
+                step > 1
+            );
+
+        $('#next-step')
+            .toggle(
+                step < 3
+            );
+
+        $('#submit-order')
+            .toggle(
+                step === 3
+            );
+
+        if (step === 1) {
+            $('#next-step-text')
+                .text(TEXT.step2);
+
+        } else if (step === 2) {
+            $('#next-step-text')
+                .text(TEXT.step3);
+        }
+
+        if (step === 3) {
+            applyDeliveryContext();
+            updateReview();
+        }
+
+        scheduleDraftSave();
+
+        window.scrollTo({
+            top:
+                $('.order-shell')
+                    .offset()
+                    .top - 85,
+
+            behavior:
+                'smooth'
+        });
+    }
+
+    $('#next-step').on(
+        'click',
+        function () {
+            if (
+                currentStep === 1
+                && !validateStep1()
+            ) {
+                return;
+            }
+
+            if (
+                currentStep === 2
+                && !validateStep2()
+            ) {
+                return;
+            }
+
+            showStep(
+                currentStep + 1
+            );
+        }
+    );
+
+    $('#prev-step').on(
+        'click',
+        function () {
+            showStep(
+                currentStep - 1
+            );
+        }
+    );
+
+    /*
+     * Allow clicking completed step headers.
+     */
+    $('[data-step-nav]').on(
+        'click',
+        function () {
+            const target =
+                parseInt(
+                    $(this).data(
+                        'step-nav'
+                    ),
+                    10
+                );
+
+            if (target < currentStep) {
+                showStep(target);
+            }
+        }
+    );
+
+    /* ======================================================
+       CITY
+    ====================================================== */
+
+    $city.on(
+        'change',
+        function () {
+            /*
+             * Important:
+             * Tbilisi is NEVER automatically selected.
+             *
+             * If user selects a region -> Standard auto.
+             * If user selects Tbilisi -> user chooses type.
+             */
+            if (
+                parseInt(
+                    $city.val(),
+                    10
+                ) === TBILISI_ID
+            ) {
+                selectShipping(
+                    '',
+                    false
+                );
+            }
+
+            applyDeliveryContext();
+            scheduleDraftSave();
+        }
+    );
+
+    /* ======================================================
+       INPUT SAVING
+    ====================================================== */
+
+    $(document).on(
+        'input change',
+        [
+            '#fullname',
+            '#pickup-order-number',
+            '#address',
+            '#phone',
+            '#phone2',
+            '#amount',
+            '#comment'
+        ].join(','),
+        function () {
+            scheduleDraftSave();
+            updateReview();
+        }
+    );
+
+    /*
+     * Phone cleanup.
+     */
+    $('#phone, #phone2').on(
+        'input',
+        function () {
+            const cleaned =
+                String(
+                    this.value || ''
+                )
+                .replace(
+                    /[^0-9+]/g,
+                    ''
+                );
+
+            if (
+                this.value !== cleaned
+            ) {
+                this.value = cleaned;
+            }
+        }
+    );
+
+    /* ======================================================
+       NEW FORM
+    ====================================================== */
+
+    $('#new-order-btn').on(
+        'click',
+        function () {
+            Swal.fire({
+                icon: 'warning',
+                title: TEXT.newFormTitle,
+                text: TEXT.newFormText,
+                showCancelButton: true,
+                confirmButtonText:
+                    TEXT.yesClear,
+                cancelButtonText:
+                    TEXT.cancel
+            }).then(function (result) {
+
+                if (!result.isConfirmed) {
+                    return;
+                }
+
+                ajaxPost({
+                    action: 'reset_all'
+                })
+                .done(function () {
+                    clearDraft();
+
+                    window.location.href =
+                        window.location.pathname
+                        + '?fresh=1';
+                })
+                .fail(showAjaxError);
+
+            });
+        }
+    );
+
+    /* ======================================================
+       IDEMPOTENCY
+    ====================================================== */
+
+    function newIdempotencyKey() {
+        let randomPart = '';
+
+        if (
+            window.crypto
+            && window.crypto
+                .getRandomValues
+        ) {
+            const array =
+                new Uint32Array(4);
+
+            window.crypto
+                .getRandomValues(array);
+
+            randomPart =
+                Array.from(array)
+                    .map(
+                        value =>
+                            value.toString(36)
+                    )
+                    .join('');
+        } else {
+            randomPart =
+                Math.random()
+                    .toString(36)
+                    .slice(2);
+        }
+
+        return (
+            Date.now()
+                .toString(36)
+            + randomPart
+        )
+        .replace(
+            /[^A-Za-z0-9_-]/g,
+            ''
+        )
+        .slice(0, 32);
+    }
+
+    $('#idempotency-key')
+        .val(
+            newIdempotencyKey()
+        );
+
+    /* ======================================================
+       SUBMIT
+    ====================================================== */
+
+    $('#order-form').on(
+        'submit',
+        function (event) {
+            if (DEBT_BLOCKED) {
+                event.preventDefault();
+
+                Swal.fire({
+                    icon: 'error',
+                    title: TEXT.debt
+                });
+
+                return false;
+            }
+
+            if (!validateStep1()) {
+                event.preventDefault();
+                showStep(1);
+                return false;
+            }
+
+            if (!validateStep2()) {
+                event.preventDefault();
+                showStep(2);
+                return false;
+            }
+
+            if (!validateStep3()) {
+                event.preventDefault();
+                showStep(3);
+                return false;
+            }
+
+            $('#idempotency-key')
+                .val(
+                    newIdempotencyKey()
+                );
+
+            /*
+             * Submission has passed browser validation.
+             *
+             * Remove draft NOW.
+             *
+             * If server returns an error, PHP POST values
+             * are rendered back into the form, so user
+             * still does not lose the entered data.
+             */
+            clearDraft();
+
+            $('#submit-order')
+                .prop('disabled', true)
+                .html(
+                    '<span class="spinner-border spinner-border-sm me-2"></span>'
+                    + "იქმნება..."                );
+        }
+    );
+
+    /* ======================================================
+       HTML ESCAPE
+    ====================================================== */
+
+    function escapeHtml(value) {
+        return $('<div>')
+            .text(
+                String(value ?? '')
+            )
+            .html();
+    }
+
+    /* ======================================================
+       INITIALIZE
+    ====================================================== */
+
+    /*
+     * ?fresh=1 means explicitly empty form.
+     */
+    const params =
+        new URLSearchParams(
+            window.location.search
+        );
+
+    if (
+        params.get('fresh') === '1'
+    ) {
+        clearDraft();
+
+        currentStep = 1;
+    } else {
+        restoreDraft();
+    }
+
+    /*
+     * POST values have priority over local draft.
+     */
+    const postedPickup =
+        "";
+
+    if (postedPickup) {
+        setPickupPartner(
+            postedPickup,
+            false
+        );
+    }
+
+    const postedShipping =
+        "";
+
+    if (
+        postedShipping
+        && !postedPickup
+    ) {
+        selectShipping(
+            postedShipping,
+            false
+        );
+    }
+
+    toggleCashAmount();
+
+    refreshCart()
+        .always(function () {
+            applyDeliveryContext();
+
+            showStep(
+                currentStep
+            );
+
+            syncSelectedProduct();
+
+            updateReview();
+        });
+
+})();
+</script>
+
+</body>
+</html>

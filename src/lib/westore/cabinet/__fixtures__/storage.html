@@ -1,0 +1,1631 @@
+
+<!doctype html>
+
+<html
+    lang="ka"
+    data-layout="vertical"
+    data-topbar="light"
+    data-sidebar="dark"
+    data-sidebar-size="lg"
+    data-sidebar-image="none"
+    data-preloader="enabled"
+>
+
+<head>
+
+    <title>
+        Westore.ge - მიმდინარე მარაგები    </title>
+
+    <!-- DataTables -->
+
+</head>
+
+<body>
+
+<div id="layout-wrapper">
+
+<header id="page-topbar">
+    <div class="layout-width">
+        <div class="navbar-header">
+            <div class="d-flex">
+                <!-- LOGO -->
+                <div class="navbar-brand-box horizontal-logo">
+                    <a href="index.html" class="logo logo-dark">
+                        <span class="logo-sm">
+                            <img src="../admin/assets/images/logo-sm.png" alt="" height="22">
+                        </span>
+                        <span class="logo-lg">
+                            <img src="../admin/assets/images/logo-dark.png" alt="" height="17">
+                        </span>
+                    </a>
+
+                    <a href="index.html" class="logo logo-light">
+                        <span class="logo-sm">
+                            <img src="../admin/assets/images/logo-sm.png" alt="" height="22">
+                        </span>
+                        <span class="logo-lg">
+                            <img src="../admin/assets/images/logo-light.png" alt="" height="17">
+                        </span>
+                    </a>
+                </div>
+
+                <button type="button" class="btn btn-sm px-3 fs-16 header-item vertical-menu-btn topnav-hamburger" id="topnav-hamburger-icon">
+                    <span class="hamburger-icon">
+                        <span></span>
+                        <span></span>
+                        <span></span>
+                    </span>
+                </button>
+            </div>
+
+            <div class="d-flex align-items-center">
+
+                <div class="dropdown d-md-none topbar-head-dropdown header-item">
+                    <button type="button" class="btn btn-icon btn-topbar btn-ghost-secondary rounded-circle" id="page-header-search-dropdown" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                        <i class="bx bx-search fs-22"></i>
+                    </button>
+                </div>
+
+                <div class="ms-1 header-item d-none d-sm-flex">
+                    <button type="button" class="btn btn-icon btn-topbar btn-ghost-secondary rounded-circle" data-toggle="fullscreen">
+                        <i class='bx bx-fullscreen fs-22'></i>
+                    </button>
+                </div>
+
+                <div class="ms-1 header-item d-none d-sm-flex">
+                    <button type="button" class="btn btn-icon btn-topbar btn-ghost-secondary rounded-circle light-dark-mode">
+                        <i class='bx bx-moon fs-22'></i>
+                    </button>
+                </div>
+
+                <!-- 🔽 Language switcher (now preserves id & all other params) -->
+                <div class="dropdown ms-1 header-item">
+                    <button type="button"
+                            class="btn btn-icon btn-topbar btn-ghost-secondary rounded-circle dropdown-toggle"
+                            data-bs-toggle="dropdown" aria-expanded="false">
+                                                    🇬🇪 KA
+                                            </button>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <li>
+                            <a class="dropdown-item" href="/platform/storage.php?lang=ge">
+                                🇬🇪 ქართული                            </a>
+                        </li>
+                        <li>
+                            <a class="dropdown-item" href="/platform/storage.php?lang=en">
+                                🇬🇧 English                            </a>
+                        </li>
+                    </ul>
+                </div>
+                <!-- 🔼 Language switcher -->
+
+                <div class="dropdown topbar-head-dropdown ms-1 header-item" id="notificationDropdown">
+                    <button type="button" class="btn btn-icon btn-topbar btn-ghost-secondary rounded-circle" id="page-header-notifications-dropdown" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-haspopup="true" aria-expanded="false">
+                        <i class='bx bx-bell fs-22'></i>
+
+                                            </button>
+                    <div class="dropdown-menu dropdown-menu-lg dropdown-menu-end p-0" aria-labelledby="page-header-notifications-dropdown">
+
+                        <div class="dropdown-head bg-primary bg-pattern rounded-top">
+                            <div class="p-3">
+                                <div class="row align-items-center">
+                                    <div class="col">
+                                        <h6 class="m-0 fs-16 fw-semibold text-white">
+                                            შეტყობინებები                                        </h6>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="px-2 pt-2">
+                                <ul class="nav nav-tabs dropdown-tabs nav-tabs-custom" data-dropdown-tabs="true" id="notificationItemsTab" role="tablist">
+                                    <li class="nav-item waves-effect waves-light">
+                                        <a class="nav-link active" data-bs-toggle="tab" href="#all-noti-tab" role="tab" aria-selected="true">
+                                            შეტყობინებები                                        </a>
+                                    </li>
+                                </ul>
+                            </div>
+
+                        </div>
+
+                        <div class="tab-content position-relative" id="notificationItemsTabContent">
+                            <div class="tab-pane fade show active py-2 ps-2" id="all-noti-tab" role="tabpanel">
+                                <div data-simplebar style="max-height: 300px;" class="pe-2">
+
+                                    <div class="text-reset notification-item d-block dropdown-item position-relative">
+                                        <div class="d-flex">
+                                            <div class="avatar-xs me-3">
+                                                <span class="avatar-title bg-soft-info text-info rounded-circle fs-16">
+                                                    <i class="bx bx-badge-check"></i>
+                                                </span>
+                                            </div>
+                                            <div class="flex-1">
+                                                <a href="view-message.php?id=3" class="stretched-link">
+                                                    <h6 class="mt-0 mb-2 lh-base">ჩაბარების ვადები</h6>
+                                                </a>
+                                                <p class="mb-0 fs-11 fw-medium text-uppercase text-muted">
+                                                    <span><i class="mdi mdi-clock-outline"></i> 2025-12-06</span>
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                     
+                                    <div class="text-reset notification-item d-block dropdown-item position-relative">
+                                        <div class="d-flex">
+                                            <div class="avatar-xs me-3">
+                                                <span class="avatar-title bg-soft-info text-info rounded-circle fs-16">
+                                                    <i class="bx bx-badge-check"></i>
+                                                </span>
+                                            </div>
+                                            <div class="flex-1">
+                                                <a href="view-message.php?id=2" class="stretched-link">
+                                                    <h6 class="mt-0 mb-2 lh-base">დეკემბრის ბოლო სამუშაო კვირის გრაფიკი.</h6>
+                                                </a>
+                                                <p class="mb-0 fs-11 fw-medium text-uppercase text-muted">
+                                                    <span><i class="mdi mdi-clock-outline"></i> 2023-12-27</span>
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                     
+                                    <div class="text-reset notification-item d-block dropdown-item position-relative">
+                                        <div class="d-flex">
+                                            <div class="avatar-xs me-3">
+                                                <span class="avatar-title bg-soft-info text-info rounded-circle fs-16">
+                                                    <i class="bx bx-badge-check"></i>
+                                                </span>
+                                            </div>
+                                            <div class="flex-1">
+                                                <a href="view-message.php?id=1" class="stretched-link">
+                                                    <h6 class="mt-0 mb-2 lh-base">დღეიდან დაგვემატა შეტყობინებების გვერდი.</h6>
+                                                </a>
+                                                <p class="mb-0 fs-11 fw-medium text-uppercase text-muted">
+                                                    <span><i class="mdi mdi-clock-outline"></i> 2023-11-29</span>
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    
+                                    <div class="my-3 text-center view-all">
+                                        <button type="button" onclick="window.location.href='messages.php';" class="btn btn-soft-success waves-effect waves-light">
+                                            ყველა შეტყობინება                                            <i class="ri-arrow-right-line align-middle"></i>
+                                        </button>
+                                    </div>
+
+                                </div>
+
+                            </div>
+                          
+                        </div>
+                    </div>
+                </div>
+
+                <div class="dropdown ms-sm-3 header-item topbar-user">
+                    <button type="button" class="btn" id="page-header-user-dropdown" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                        <span class="d-flex align-items-center">
+                            <img class="rounded-circle header-profile-user" src="../admin/assets/images/users/avatar-1.jpg" alt="Header Avatar">
+                            <span class="text-start ms-xl-2">
+                                <span class="d-none d-xl-inline-block ms-1 fw-medium user-name-text">
+                                                                    </span>
+                            </span>
+                        </span>
+                    </button>
+
+                    <div class="dropdown-menu dropdown-menu-end">
+                        <!-- item-->
+                        <h6 class="dropdown-header">
+                                                    </h6>
+                        <a class="dropdown-item" href="profile.php">
+                            <i class="mdi mdi-account-circle text-muted fs-16 align-middle me-1"></i>
+                            <span class="align-middle">
+                                პროფილი                            </span>
+                        </a>
+                        <a class="dropdown-item" href="messages.php">
+                            <i class="mdi mdi-message-text-outline text-muted fs-16 align-middle me-1"></i>
+                            <span class="align-middle">
+                                შეტყობინებები                            </span>
+                        </a>
+                        <!--
+                        <a class="dropdown-item" href="help.php">
+                            <i class="mdi mdi-lifebuoy text-muted fs-16 align-middle me-1"></i>
+                            <span class="align-middle">
+                                დახმარება                            </span>
+                        </a>
+                        -->
+                        <div class="dropdown-divider"></div>
+                        <a class="dropdown-item" href="logout.php?logout">
+                            <i class="mdi mdi-logout text-muted fs-16 align-middle me-1"></i>
+                            <span class="align-middle" data-key="t-logout">
+                                გამოსვლა                            </span>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</header>
+    <!-- ========== App Menu ========== -->
+        <div class="app-menu navbar-menu">
+            <!-- LOGO -->
+            <div class="navbar-brand-box">
+                <!-- Dark Logo-->
+                <a href="dashboard.php" class="logo logo-dark">
+                    <span class="logo-sm">
+                        <img src="../admin/assets/images/logo-sm.png" alt="" height="22">
+                    </span>
+                    <span class="logo-lg">
+                        <img src="../admin/assets/images/logo-dark.png" alt="" height="17">
+                    </span>
+                </a>
+                <!-- Light Logo-->
+                <a href="dashboard.php" class="logo logo-light">
+                    <span class="logo-sm">
+                        <img src="assets/images/logo-sm.png" alt="" height="22">
+                    </span>
+                    <span class="logo-lg">
+                        <img src="../admin/assets/images/logo-light.png" alt="" height="17">
+                    </span>
+                </a>
+                <button type="button" class="btn btn-sm p-0 fs-20 header-item float-end btn-vertical-sm-hover" id="vertical-hover">
+                    <i class="ri-record-circle-line"></i>
+                </button>
+            </div>
+
+            <div id="scrollbar">
+                <div class="container-fluid">
+
+                    <div id="two-column-menu">
+                    </div>
+                    <ul class="navbar-nav" id="navbar-nav">
+                        <li class="menu-title"><span data-key="t-menu">ნავიგაცია</span></li>
+
+                        <li class="nav-item">
+                            <a class="nav-link" href="dashboard.php" aria-expanded="false">
+                                <i class="ri-home-smile-fill"></i> <span data-key="t-home">დაშბორდი</span>
+                            </a>
+                        </li> <!-- end Dashboard Menu -->
+
+                        <li class="nav-item">
+                            <a class="nav-link menu-link" href="#sidebarDashboards" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="sidebarDashboards">
+                                <i class="ri-list-unordered"></i> <span data-key="t-dashboards">შეკვეთები</span>
+                            </a>
+                            <div class="collapse menu-dropdown" id="sidebarDashboards">
+                                <ul class="nav nav-sm flex-column">
+                                    <li class="nav-item">
+                                        <a href="add-order.php" class="nav-link" data-key="t-analytics"> შეკვეთის დამატება </a>
+                                    </li>
+                                    <!--<li class="nav-item">
+                                        <a href="return-create.php" class="nav-link" data-key="t-analytics"> მობრუნების მოთხოვნა </a>
+                                    </li>
+                                    <li class="nav-item">
+                                        <a href="return-requests.php" class="nav-link" data-key="t-analytics"> მობრუნებების სია</a>
+                                    </li>-->
+                                </ul>
+                            </div>
+                        </li> <!-- end Dashboard Menu -->
+
+                         <li class="nav-item">
+                            <a class="nav-link menu-link" href="#members" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="members">
+                                <i class="ri-store-3-fill"></i> <span data-key="t-dashboards">საწყობი</span>
+                            </a>
+                            <div class="collapse menu-dropdown" id="members">
+                                <ul class="nav nav-sm flex-column">
+                                    <li class="nav-item">
+                                        <a href="storage.php" class="nav-link" data-key="t-crm"> მარაგების სია </a>
+                                    </li>
+                                    <li class="nav-item">
+                                        <a href="get-product-list.php" class="nav-link" data-key="t-crm"> მიღების რეესტრი </a>
+                                    </li>
+                                    <li class="nav-item">
+                                        <a href="get-sent-list.php" class="nav-link" data-key="t-crm"> გაცემის რეესტრი </a>
+                                    </li>
+                                </ul>
+                            </div>
+                        </li> <!-- end Dashboard Menu -->
+
+                        <li class="nav-item">
+                            <a class="nav-link" href="stats.php" aria-expanded="false">
+                                <i class=" ri-bar-chart-2-fill"></i> <span data-key="t-stats">სტატისტიკა</span>
+                            </a>
+                        </li> <!-- end Dashboard Menu -->
+
+                        <li class="menu-title"><i class="ri-more-fill"></i> <span data-key="t-pages">ფინანსები</span></li>
+
+                       <li class="nav-item">
+                            <a class="nav-link menu-link" href="#settings" data-bs-toggle="collapse" role="button" aria-expanded="false" aria-controls="settings">
+                                <i class="ri-bill-fill"></i> <span data-key="t-dashboards">ინვოისები</span>
+                            </a>
+                            <div class="collapse menu-dropdown" id="settings">
+                                <ul class="nav nav-sm flex-column">
+                                    <li class="nav-item">
+                                        <a href="invoices.php" class="nav-link" data-key="t-analytics"> ინვოისები </a>
+                                    </li>
+                                </ul>
+                            </div>
+                        </li> <!-- end Dashboard Menu -->
+
+                    </ul>
+                </div>
+                <!-- Sidebar -->
+            </div>
+
+            <div class="sidebar-background"></div>
+        </div>
+        <!-- Left Sidebar End -->
+        <!-- Vertical Overlay-->
+        <div class="vertical-overlay"></div>
+    <div class="main-content">
+
+        <div class="page-content">
+
+            <div class="container-fluid">
+
+                <!-- =========================================
+                     PAGE TITLE
+                ========================================== -->
+
+                <div class="row">
+
+                    <div class="col-12">
+
+                        <div
+                            class="
+                                page-title-box
+                                d-sm-flex
+                                align-items-center
+                                justify-content-between
+                            "
+                        >
+
+                            <h4 class="mb-sm-0">
+
+                                მიმდინარე მარაგები
+                            </h4>
+
+                            <div class="page-title-right">
+
+                                <ol class="breadcrumb m-0">
+
+                                    <li class="breadcrumb-item">
+
+                                        <a href="javascript:void(0);">
+
+                                            საწყობი
+                                        </a>
+
+                                    </li>
+
+                                    <li class="breadcrumb-item active">
+
+                                        მიმდინარე ნაშთები
+                                    </li>
+
+                                </ol>
+
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+                <!-- =========================================
+                     HERO
+                ========================================== -->
+
+                <div class="inventory-hero">
+
+                    <div class="row align-items-center">
+
+                        <div class="col-lg-8">
+
+                            <h1 class="text-white">
+
+                                თქვენი პროდუქციის მარაგების კონტროლი
+                            </h1>
+
+                            <p>
+
+                                ამ გვერდზე შეგიძლიათ სწრაფად გადაამოწმოთ თითოეული პროდუქტის მიღებული რაოდენობა, გაცემული რაოდენობა და მიმდინარე ნაშთი.
+                            </p>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+                <!-- =========================================
+                     MAIN STATS
+                ========================================== -->
+
+                <div class="row g-3 mb-3">
+
+                    <!-- PRODUCTS -->
+
+                    <div class="col-xl col-md-6">
+
+                        <div class="card stat-card h-100">
+
+                            <div
+                                class="
+                                    card-body
+                                    d-flex
+                                    justify-content-between
+                                    align-items-center
+                                "
+                            >
+
+                                <div>
+
+                                    <div class="stat-label">
+
+                                        პროდუქტების რაოდენობა
+                                    </div>
+
+                                    <div class="stat-value">
+
+                                        1
+                                    </div>
+
+                                </div>
+
+                                <div
+                                    class="
+                                        stat-icon
+                                        bg-primary-subtle
+                                        text-primary
+                                    "
+                                >
+
+                                    <i class="ri-box-3-line"></i>
+
+                                </div>
+
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                    <!-- IN STOCK -->
+
+                    <div class="col-xl col-md-6">
+
+                        <div class="card stat-card h-100">
+
+                            <div
+                                class="
+                                    card-body
+                                    d-flex
+                                    justify-content-between
+                                    align-items-center
+                                "
+                            >
+
+                                <div>
+
+                                    <div class="stat-label">
+
+                                        მარაგშია
+                                    </div>
+
+                                    <div class="stat-value">
+
+                                        1
+                                    </div>
+
+                                </div>
+
+                                <div
+                                    class="
+                                        stat-icon
+                                        bg-success-subtle
+                                        text-success
+                                    "
+                                >
+
+                                    <i
+                                        class="
+                                            ri-checkbox-circle-line
+                                        "
+                                    ></i>
+
+                                </div>
+
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                    <!-- LOW -->
+
+                    <div class="col-xl col-md-6">
+
+                        <div class="card stat-card h-100">
+
+                            <div
+                                class="
+                                    card-body
+                                    d-flex
+                                    justify-content-between
+                                    align-items-center
+                                "
+                            >
+
+                                <div>
+
+                                    <div class="stat-label">
+
+                                        დაბალი მარაგი
+                                    </div>
+
+                                    <div class="stat-value">
+
+                                        0
+                                    </div>
+
+                                </div>
+
+                                <div
+                                    class="
+                                        stat-icon
+                                        bg-warning-subtle
+                                        text-warning
+                                    "
+                                >
+
+                                    <i
+                                        class="
+                                            ri-error-warning-line
+                                        "
+                                    ></i>
+
+                                </div>
+
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                    <!-- EMPTY -->
+
+                    <div class="col-xl col-md-6">
+
+                        <div class="card stat-card h-100">
+
+                            <div
+                                class="
+                                    card-body
+                                    d-flex
+                                    justify-content-between
+                                    align-items-center
+                                "
+                            >
+
+                                <div>
+
+                                    <div class="stat-label">
+
+                                        ამოწურულია
+                                    </div>
+
+                                    <div class="stat-value">
+
+                                        0
+                                    </div>
+
+                                </div>
+
+                                <div
+                                    class="
+                                        stat-icon
+                                        bg-danger-subtle
+                                        text-danger
+                                    "
+                                >
+
+                                    <i
+                                        class="
+                                            ri-close-circle-line
+                                        "
+                                    ></i>
+
+                                </div>
+
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                    <!-- CURRENT TOTAL -->
+
+                    <div class="col-xl col-md-12">
+
+                        <div class="card stat-card h-100">
+
+                            <div
+                                class="
+                                    card-body
+                                    d-flex
+                                    justify-content-between
+                                    align-items-center
+                                "
+                            >
+
+                                <div>
+
+                                    <div class="stat-label">
+
+                                        ჯამური ნაშთი
+                                    </div>
+
+                                    <div class="stat-value">
+
+                                        8
+                                    </div>
+
+                                </div>
+
+                                <div
+                                    class="
+                                        stat-icon
+                                        bg-info-subtle
+                                        text-info
+                                    "
+                                >
+
+                                    <i class="ri-stack-line"></i>
+
+                                </div>
+
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+                <!-- =========================================
+                     TABLE PANEL
+                ========================================== -->
+
+                <div class="card main-panel">
+
+                    <div class="card-header">
+
+                        <h5 class="card-title">
+
+                            მარაგების დეტალური სია
+                        </h5>
+
+                        <div class="helper-text">
+
+                            შეგიძლიათ მოძებნოთ პროდუქტი სახელით ან კოდით, და ასევე გამოიყენოთ სწრაფი ფილტრები.
+                        </div>
+
+                        <!-- QUICK FILTERS -->
+
+                        <div class="quick-filters">
+
+                            <button
+                                class="
+                                    quick-filter-btn
+                                    active
+                                "
+                                data-filter="all"
+                            >
+
+                                ყველა
+                                <span class="count">
+
+                                    (1)
+
+                                </span>
+
+                            </button>
+
+                            <button
+                                class="quick-filter-btn"
+                                data-filter="ok"
+                            >
+
+                                მარაგშია
+                                <span class="count">
+
+                                    (1)
+
+                                </span>
+
+                            </button>
+
+                            <button
+                                class="quick-filter-btn"
+                                data-filter="low"
+                            >
+
+                                დაბალი მარაგი
+                                <span class="count">
+
+                                    (0)
+
+                                </span>
+
+                            </button>
+
+                            <button
+                                class="quick-filter-btn"
+                                data-filter="empty"
+                            >
+
+                                ამოწურულია
+                                <span class="count">
+
+                                    (0)
+
+                                </span>
+
+                            </button>
+
+                        </div>
+
+                        <!-- LEGEND -->
+
+                        <div class="legend-box">
+
+                            <span class="legend-item">
+
+                                <span
+                                    class="
+                                        legend-dot
+                                        legend-ok
+                                    "
+                                ></span>
+
+                                მარაგშია
+                            </span>
+
+                            <span class="legend-item">
+
+                                <span
+                                    class="
+                                        legend-dot
+                                        legend-low
+                                    "
+                                ></span>
+
+                                დაბალი მარაგი
+                            </span>
+
+                            <span class="legend-item">
+
+                                <span
+                                    class="
+                                        legend-dot
+                                        legend-empty
+                                    "
+                                ></span>
+
+                                ამოწურულია
+                            </span>
+
+                        </div>
+
+                    </div>
+
+                    <div class="card-body">
+
+                        <!-- =================================
+                             NOTE
+                        ================================== -->
+
+                        <div class="inventory-note">
+
+                            <strong>
+
+                                შენიშვნა:
+
+                            </strong>
+
+                            მიმდინარე ნაშთი აჩვენებს საწყობის სისტემაში ამჟამად არსებულ ფაქტობრივ რაოდენობას. შეკვეთების, დაბრუნებებისა და მარაგის კორექტირებების ისტორია სისტემაში ავტომატურად მუშავდება და ამ გვერდზე ცალკე არ არის ნაჩვენები.
+                        </div>
+
+                        <!-- =================================
+                             TABLE
+                        ================================== -->
+
+                        <div class="table-responsive">
+
+                            <table
+                                id="stockTable"
+                                class="
+                                    table
+                                    table-hover
+                                    table-bordered
+                                    align-middle
+                                    nowrap
+                                    w-100
+                                "
+                            >
+
+                                <thead>
+
+                                    <tr>
+
+                                        <th>
+
+                                            პროდუქტი
+                                        </th>
+
+                                        <th>
+
+                                            კოდი
+                                        </th>
+
+                                        <th class="text-center">
+
+                                            ნაშთი
+                                        </th>
+
+                                        <th class="text-center">
+
+                                            სტატუსი
+                                        </th>
+
+                                    </tr>
+
+                                </thead>
+
+                                <tbody>
+
+                                    <tr
+                                        class=""
+                                        data-stock-status="ok"
+                                    >
+
+                                        <!-- PRODUCT -->
+
+                                        <td>
+
+                                            <div class="product-name">
+
+                                                HD Outdoor &amp; Solar Smart Security Camera
+                                            </div>
+
+                                        </td>
+
+                                        <!-- CODE -->
+
+                                        <td>
+
+                                            <span class="product-code">
+
+                                                2026102411543800
+                                            </span>
+
+                                        </td>
+
+                                        <!-- CURRENT STOCK -->
+
+                                        <td class="text-center">
+
+                                            <span
+                                                class="
+                                                    qty-pill
+                                                    qty-ok                                                "
+                                            >
+
+                                                8
+                                            </span>
+
+                                        </td>
+
+                                        <!-- STATUS -->
+
+                                        <td class="text-center">
+
+                                            <span
+                                                class="
+                                                    status-chip
+                                                    status-ok                                                "
+                                            >
+
+                                                მარაგშია
+                                            </span>
+
+                                        </td>
+
+                                    </tr>
+
+                                </tbody>
+
+                            </table>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+        </div>
+
+                    <footer class="footer">
+                <div class="container-fluid">
+                    <div class="row">
+                        <div class="col-sm-6">
+                            2026 © Westore.ge
+                        </div>
+                        <div class="col-sm-6">
+                            <div class="text-sm-end d-none d-sm-block">
+                                საავტორო უფლება დაცულია
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </footer>
+    </div>
+
+</div>
+
+<!-- BACK TO TOP -->
+
+<button
+    onclick="topFunction()"
+    class="
+        btn
+        btn-danger
+        btn-icon
+    "
+    id="back-to-top"
+>
+
+    <i class="ri-arrow-up-line"></i>
+
+</button>
+
+<!-- PRELOADER -->
+
+<div id="preloader">
+
+    <div id="status">
+
+        <div
+            class="
+                spinner-border
+                text-primary
+                avatar-sm
+            "
+            role="status"
+        >
+
+            <span class="visually-hidden">
+
+                იტვირთება...
+            </span>
+
+        </div>
+
+    </div>
+
+</div>
+
+<!-- =========================================================
+     JS
+========================================================= -->
+
+<script>
+
+/* =========================================================
+   TRANSLATIONS
+========================================================= */
+
+const T_STORAGE = {
+
+    exportExcel:
+        "ექსელში ექსპორტი",
+
+    exportTitle:
+        "Westore_მარაგები",
+
+    print:
+        "ბეჭდვა",
+
+    search:
+        "ძებნა:",
+
+    searchPlaceholder:
+        "მოძებნე პროდუქტი ან კოდი...",
+
+    lengthMenu:
+        "აჩვენე _MENU_ ჩანაწერი",
+
+    info:
+        "_TOTAL_ ჩანაწერიდან ნაჩვენებია _START_ - _END_",
+
+    infoEmpty:
+        "ჩანაწერები არ არის",
+
+    infoFiltered:
+        "(გაფილტრულია _MAX_ ჩანაწერიდან)",
+
+    zeroRecords:
+        "მონაცემები ვერ მოიძებნა",
+
+    first:
+        "პირველი",
+
+    last:
+        "ბოლო",
+
+    next:
+        "შემდეგი",
+
+    previous:
+        "წინა"
+};
+
+/* =========================================================
+   DATATABLE
+========================================================= */
+
+$(document).ready(function () {
+
+    /* -----------------------------------------------------
+       CUSTOM STOCK FILTER
+       Register BEFORE DataTable initialization
+    ----------------------------------------------------- */
+
+    $.fn.dataTable.ext.search.push(
+        function (
+            settings,
+            data,
+            dataIndex
+        ) {
+
+            if (
+                !settings.nTable
+                ||
+                settings.nTable.id !==
+                'stockTable'
+            ) {
+
+                return true;
+            }
+
+            const activeFilter =
+                String(
+                    $('.quick-filter-btn.active')
+                    .data('filter')
+                    || 'all'
+                );
+
+            if (
+                activeFilter ===
+                'all'
+            ) {
+
+                return true;
+            }
+
+            const rowNode =
+                settings
+                .aoData[
+                    dataIndex
+                ]
+                .nTr;
+
+            if (!rowNode) {
+
+                return true;
+            }
+
+            const rowStatus =
+                String(
+                    $(rowNode)
+                    .attr(
+                        'data-stock-status'
+                    )
+                    || ''
+                );
+
+            return (
+                rowStatus ===
+                activeFilter
+            );
+        }
+    );
+
+    /* -----------------------------------------------------
+       EXPORT HELPERS
+       Keep SKU/barcode values as exact text in Excel.
+    ----------------------------------------------------- */
+
+    function cleanExportText(data) {
+
+        return $('<div>')
+            .html(
+                data == null
+                    ? ''
+                    : data
+            )
+            .text()
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    function cleanSkuValue(value) {
+
+        value =
+            String(
+                value || ''
+            ).trim();
+
+        if (
+            value.startsWith('="')
+            &&
+            value.endsWith('"')
+        ) {
+
+            value =
+                value.slice(
+                    2,
+                    -1
+                );
+        }
+
+        return value;
+    }
+
+    function xmlEncode(value) {
+
+        return String(value)
+
+            .replace(/&/g, '&amp;')
+
+            .replace(/</g, '&lt;')
+
+            .replace(/>/g, '&gt;')
+
+            .replace(/"/g, '&quot;')
+
+            .replace(/'/g, '&apos;');
+    }
+
+    /* -----------------------------------------------------
+       DATATABLE
+    ----------------------------------------------------- */
+
+    const table =
+        $('#stockTable')
+        .DataTable({
+
+            responsive: true,
+
+            pageLength: 25,
+
+            lengthMenu: [
+                [25, 50, 100, -1],
+                [25, 50, 100, 'All']
+            ],
+
+            order: [
+                [0, 'asc']
+            ],
+
+            dom:
+                'Bfrtip',
+
+            buttons: [
+
+                {
+                    extend:
+                        'excelHtml5',
+
+                    text:
+                        T_STORAGE
+                        .exportExcel,
+
+                    title:
+                        T_STORAGE
+                        .exportTitle,
+
+                    exportOptions: {
+
+                        columns:
+                            [0,1,2,3],
+
+                        modifier: {
+
+                            search:
+                                'applied'
+                        },
+
+                        format: {
+
+                            body:
+                                function (
+                                    data,
+                                    row,
+                                    column
+                                ) {
+
+                                    let text =
+                                        cleanExportText(
+                                            data
+                                        );
+
+                                    /*
+                                     * SKU/barcode is column 1 in this table.
+                                     * Keep the exact original value as a string.
+                                     */
+                                    if (
+                                        column === 1
+                                    ) {
+
+                                        text =
+                                            cleanSkuValue(
+                                                text
+                                            );
+                                    }
+
+                                    return text;
+                                }
+                        }
+                    },
+
+                    customize:
+                        function (xlsx) {
+
+                            const sheet =
+                                xlsx
+                                    .xl
+                                    .worksheets[
+                                        'sheet1.xml'
+                                    ];
+
+                            const sharedStrings =
+                                xlsx
+                                    .xl
+                                    .sharedStrings;
+
+                            /*
+                             * Excel stores numeric cells with only about
+                             * 15 significant digits. Long SKUs/barcodes can
+                             * therefore be rounded or displayed in scientific
+                             * notation.
+                             *
+                             * DataTables may also store strings through the
+                             * XLSX sharedStrings table, where <v> contains the
+                             * string INDEX rather than the visible SKU.
+                             *
+                             * Resolve the real displayed value first, then
+                             * rewrite every SKU cell in column B as inlineStr.
+                             * This preserves:
+                             * - long barcodes
+                             * - leading zeroes
+                             * - exact SKU text
+                             * - values longer than 15 digits
+                             */
+                            function getExcelCellText(cell) {
+
+                                const type =
+                                    String(
+                                        cell.attr('t')
+                                        || ''
+                                    );
+
+                                if (
+                                    type === 'inlineStr'
+                                ) {
+
+                                    return cell
+                                        .find('is t')
+                                        .map(
+                                            function () {
+                                                return $(this).text();
+                                            }
+                                        )
+                                        .get()
+                                        .join('');
+                                }
+
+                                const raw =
+                                    cell
+                                        .find('v')
+                                        .first()
+                                        .text();
+
+                                if (
+                                    type === 's'
+                                    &&
+                                    sharedStrings
+                                    &&
+                                    raw !== ''
+                                ) {
+
+                                    const index =
+                                        parseInt(
+                                            raw,
+                                            10
+                                        );
+
+                                    if (
+                                        Number.isInteger(index)
+                                        &&
+                                        index >= 0
+                                    ) {
+
+                                        const item =
+                                            $('si', sharedStrings)
+                                                .eq(index);
+
+                                        if (item.length) {
+
+                                            return item
+                                                .find('t')
+                                                .map(
+                                                    function () {
+                                                        return $(this).text();
+                                                    }
+                                                )
+                                                .get()
+                                                .join('');
+                                        }
+                                    }
+                                }
+
+                                return raw;
+                            }
+
+                            $(
+                                'row c[r^="B"]',
+                                sheet
+                            )
+                            .each(
+                                function () {
+
+                                    const cell =
+                                        $(this);
+
+                                    const ref =
+                                        String(
+                                            cell.attr('r')
+                                            || ''
+                                        );
+
+                                    const rowNumber =
+                                        parseInt(
+                                            ref.replace(
+                                                /[A-Z]/g,
+                                                ''
+                                            ),
+                                            10
+                                        );
+
+                                    /*
+                                     * With a DataTables title:
+                                     * row 1 = title
+                                     * row 2 = headers
+                                     * row 3+ = exported data
+                                     */
+                                    if (
+                                        !rowNumber
+                                        ||
+                                        rowNumber < 3
+                                    ) {
+
+                                        return;
+                                    }
+
+                                    let value =
+                                        cleanSkuValue(
+                                            getExcelCellText(
+                                                cell
+                                            )
+                                        );
+
+                                    if (
+                                        value === ''
+                                    ) {
+
+                                        return;
+                                    }
+
+                                    cell.attr(
+                                        't',
+                                        'inlineStr'
+                                    );
+
+                                    /*
+                                     * Do not keep a numeric/date style on
+                                     * barcode cells.
+                                     */
+                                    cell.removeAttr(
+                                        's'
+                                    );
+
+                                    cell.empty();
+
+                                    cell.append(
+                                        '<is><t xml:space="preserve">'
+                                        +
+                                        xmlEncode(
+                                            value
+                                        )
+                                        +
+                                        '</t></is>'
+                                    );
+                                }
+                            );
+                        }
+                },
+
+                {
+                    extend:
+                        'csvHtml5',
+
+                    text:
+                        'CSV',
+
+                    exportOptions: {
+
+                        columns:
+                            [0,1,2,3],
+
+                        modifier: {
+
+                            search:
+                                'applied'
+                        },
+
+                        format: {
+
+                            body:
+                                function (
+                                    data,
+                                    row,
+                                    column
+                                ) {
+
+                                    let text =
+                                        cleanExportText(
+                                            data
+                                        );
+
+                                    if (
+                                        column === 1
+                                    ) {
+
+                                        text =
+                                            cleanSkuValue(
+                                                text
+                                            );
+                                    }
+
+                                    return text;
+                                }
+                        }
+                    }
+                },
+
+                {
+                    extend:
+                        'print',
+
+                    text:
+                        T_STORAGE
+                        .print,
+
+                    title:
+                        T_STORAGE
+                        .exportTitle,
+
+                    exportOptions: {
+
+                        columns:
+                            [0,1,2,3],
+
+                        modifier: {
+
+                            search:
+                                'applied'
+                        }
+                    }
+                }
+
+            ],
+
+            language: {
+
+                search:
+                    T_STORAGE.search,
+
+                searchPlaceholder:
+                    T_STORAGE
+                    .searchPlaceholder,
+
+                lengthMenu:
+                    T_STORAGE
+                    .lengthMenu,
+
+                info:
+                    T_STORAGE.info,
+
+                infoEmpty:
+                    T_STORAGE
+                    .infoEmpty,
+
+                infoFiltered:
+                    T_STORAGE
+                    .infoFiltered,
+
+                zeroRecords:
+                    T_STORAGE
+                    .zeroRecords,
+
+                paginate: {
+
+                    first:
+                        T_STORAGE.first,
+
+                    last:
+                        T_STORAGE.last,
+
+                    next:
+                        T_STORAGE.next,
+
+                    previous:
+                        T_STORAGE
+                        .previous
+                }
+            },
+
+            columnDefs: [
+
+                {
+                    targets:
+                        [2,3],
+
+                    className:
+                        'text-center'
+                }
+
+            ]
+
+        });
+
+    /* -----------------------------------------------------
+       QUICK FILTERS
+    ----------------------------------------------------- */
+
+    $('.quick-filter-btn')
+        .on(
+            'click',
+            function () {
+
+                $('.quick-filter-btn')
+                    .removeClass(
+                        'active'
+                    );
+
+                $(this)
+                    .addClass(
+                        'active'
+                    );
+
+                table.draw();
+            }
+        );
+
+});
+
+</script>
+
+</body>
+
+</html>

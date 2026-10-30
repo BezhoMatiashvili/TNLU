@@ -27,6 +27,16 @@ export async function readWestoreAccount(): Promise<StoredWestoreAccount | null>
   return (row?.value as StoredWestoreAccount | undefined) ?? null;
 }
 
+/**
+ * The stored login with its password decrypted, for the cabinet session (cabinet/session.ts) to
+ * log in with. The password goes nowhere else: not to a log, an error or a client.
+ */
+export async function readCabinetCredentials(): Promise<{ idnumber: string; password: string; connectedAt: string } | null> {
+  const account = await readWestoreAccount();
+  if (!account) return null;
+  return { idnumber: account.idnumber, password: decryptToken(account.encryptedPassword), connectedAt: account.connectedAt };
+}
+
 type CachedSession = WestoreSession & { forAccount: string; expiresAt: number };
 let cachedSession: CachedSession | null = null;
 
