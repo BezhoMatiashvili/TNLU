@@ -8,6 +8,8 @@ import { SyncNowButton } from "@/components/sync-now-button";
 import { BotSettingsForm } from "@/components/bot-settings-form";
 import { MessengerLoginForm } from "@/components/messenger-login-form";
 import { WestoreSettings } from "@/components/westore-settings";
+import { FxSettings } from "@/components/fx-settings";
+import { UnitCostSettings } from "@/components/unit-cost-settings";
 import { getSyncStatusByType, SYNC_TYPES } from "@/lib/analytics/metrics";
 
 export default async function SettingsPage() {
@@ -140,6 +142,24 @@ export default async function SettingsPage() {
         </CardHeader>
         <CardContent>
           <WestoreSettings />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Exchange rate (ads in ₾)</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <FxSettings />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Unit costs (profit on Home)</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <UnitCostSettings />
         </CardContent>
       </Card>
 

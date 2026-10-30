@@ -21,6 +21,9 @@
     "verify:debounce": "tsx scripts/verify-debounce.ts",
     "verify:commitment": "tsx scripts/verify-commitment-precision.ts",
     "verify:manual-orders": "tsx scripts/verify-manual-orders.ts",
+    "verify:dashboard": "tsx scripts/verify-dashboard.ts",
+    "verify:westore": "tsx scripts/verify-westore.ts",
+    "fx:sync": "tsx scripts/fx-sync-once.ts",
     "backfill:orders": "tsx scripts/backfill-orders-from-analysis.ts"
   },
   "dependencies": {

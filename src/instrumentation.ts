@@ -19,4 +19,7 @@ export async function register() {
   // Separate timer, off unless TNLU_COMPETITOR_AUTOSCAN=1 (see lib/competitors/scheduler.ts).
   const { startCompetitorScheduler } = await import("./lib/competitors/scheduler");
   startCompetitorScheduler();
+  // NBG USD->GEL rates for the Home dashboard, off unless TNLU_FX_SYNC=1 (lib/fx/scheduler.ts).
+  const { startFxScheduler } = await import("./lib/fx/scheduler");
+  startFxScheduler();
 }

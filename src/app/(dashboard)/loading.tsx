@@ -1,41 +1,41 @@
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 
-export default function OverviewLoading() {
+/**
+ * Every page in the dashboard group without a loading.tsx of its own inherits this one
+ * (Settings among them), so it is a generic page shape rather than Home's: a title bar and two
+ * cards. Home renders its shell at once and streams its own per-section skeletons, so this only
+ * flashes there during navigation.
+ *
+ * Same chrome as the real thing — PageHeader's h1 line (28px) and description line, Card
+ * paddings — so the first paint doesn't jump.
+ */
+export default function DashboardLoading() {
   return (
-    <div className="flex flex-col gap-4 md:gap-6">
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
-        {Array.from({ length: 6 }).map((_, i) => (
-          <Card key={i}>
-            <CardHeader>
-              <Skeleton className="h-3 w-20" />
-            </CardHeader>
-            <CardContent>
-              <Skeleton className="h-6 w-16" />
-            </CardContent>
-          </Card>
-        ))}
+    <div className="flex flex-col gap-4 md:gap-6" aria-hidden>
+      <div className="flex flex-col gap-1">
+        <div className="flex h-7 items-center">
+          <Skeleton className="h-5 w-40" />
+        </div>
+        <div className="flex h-5 items-center">
+          <Skeleton className="h-3 w-72 max-w-full" />
+        </div>
       </div>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {Array.from({ length: 2 }).map((_, i) => (
-          <Card key={i}>
-            <CardHeader>
-              <Skeleton className="h-4 w-48" />
-            </CardHeader>
-            <CardContent>
-              <Skeleton className="h-[220px] w-full" />
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-      <Card>
-        <CardHeader>
-          <Skeleton className="h-4 w-56" />
-        </CardHeader>
-        <CardContent>
-          <Skeleton className="h-[200px] w-full" />
-        </CardContent>
-      </Card>
+      {[0, 1].map((card) => (
+        <Card key={card}>
+          <CardHeader>
+            <div className="flex h-5 items-center">
+              <Skeleton className="h-3 w-36 max-w-full" />
+            </div>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <div className="flex h-5 items-center">
+              <Skeleton className="h-3 w-3/4" />
+            </div>
+            <Skeleton className="h-[160px] w-full" />
+          </CardContent>
+        </Card>
+      ))}
     </div>
   );
 }

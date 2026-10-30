@@ -1,0 +1,248 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildFxBook } from "@/lib/fx/core";
+import type { DashShipment } from "@/lib/westore/feed";
+import type { AdDayRow } from "./ads";
+import {
+  MAX_REFS,
+  buildAttention,
+  fxHealth,
+  restockAttention,
+  sortAttention,
+  todoBadgeCount,
+  type AttentionInput,
+} from "./attention";
+import type { DashProduct } from "./catalog";
+import { makeIsTest } from "./filters";
+import { formatGel } from "./format";
+import { HOME_LABELS, attentionLabel } from "./labels";
+import { toDashOrder, type DashOrder, type OrderRow } from "./orders";
+
+const NOW = new Date("2026-10-30T10:00:00Z");
+const HOUR = 3_600_000;
+
+let seq = 0;
+function order(over: Partial<OrderRow> = {}): DashOrder {
+  seq += 1;
+  return toDashOrder(
+    {
+      id: `o${seq}`,
+      orderNumber: 1000 + seq,
+      conversationId: `t_${seq}`,
+      channel: "messenger",
+      source: "bot",
+      status: "pending",
+      customerName: "a",
+      customerPhone: "555000000",
+      deliveryAddress: "თბილისი",
+      totalGel: 250,
+      createdAt: new Date(NOW.getTime() - 3 * HOUR),
+      updatedAt: new Date(NOW.getTime() - 3 * HOUR),
+      deliveredAt: null,
+      cancelledAt: null,
+      items: [],
+      ...over,
+    },
+    makeIsTest([], [148]),
+  );
+}
+function ship(o: DashOrder, over: Partial<DashShipment> = {}): DashShipment {
+  return {
+    orderId: o.id,
+    orderNumber: o.orderNumber,
+    westoreOrderId: "1",
+    state: "sent",
+    stage: "registered",
+    westoreStatusId: 1,
+    westoreStatus: "ახალი",
+    codGel: o.totalGel,
+    tariffGel: null,
+    cityId: "25",
+    sentAt: new Date(NOW.getTime() - 5 * HOUR).toISOString(),
+    lastStatusAt: new Date(NOW.getTime() - 4 * HOUR).toISOString(),
+    returning: false,
+    attention: null,
+    ...over,
+  };
+}
+const product = (over: Partial<DashProduct> & Pick<DashProduct, "id">): DashProduct => ({
+  sku: over.id,
+  name: over.id,
+  nameKa: null,
+  category: null,
+  kind: "item",
+  isBundle: false,
+  isActive: true,
+  archived: false,
+  salePriceGel: 0,
+  stockQty: 3,
+  isCamera: false,
+  ...over,
+});
+
+const oldWaiting = order({ createdAt: new Date(NOW.getTime() - 30 * HOUR) });
+const newWaiting = order({ createdAt: new Date(NOW.getTime() - 2 * HOUR) });
+const noPhone = order({ customerPhone: null });
+const unclear = order();
+const westoreDone = order();
+const comingBack = order();
+const cancelAsk = order();
+const orphan = order();
+const oddStatus = order();
+const lostOpen = order({ status: "lost", source: "bot-safety-net-lost", totalGel: 130 });
+const lostDismissed = order({ status: "cancelled", source: "bot-safety-net-lost" });
+const testOrder = order({ orderNumber: 148 });
+const orders = [oldWaiting, newWaiting, noPhone, unclear, westoreDone, comingBack, cancelAsk, orphan, oddStatus, lostOpen, lostDismissed, testOrder];
+const shipments = [
+  ship(unclear, { state: "unknown", stage: null, westoreOrderId: null, westoreStatusId: null }),
+  ship(westoreDone, { state: "delivered", stage: "delivered", westoreStatusId: 6 }),
+  ship(comingBack, { stage: "returning", westoreStatusId: 8, returning: true }),
+  ship(cancelAsk, { attention: "customer_cancel_request" }),
+  ship(orphan, { attention: "orphan_outcome" }),
+  ship(oddStatus, { stage: "other", westoreStatusId: 42, westoreStatus: "ახალი სტატუსი" }),
+  ship(testOrder, { attention: "needs_owner" }), // a test order's flags are not the business's
+];
+
+function input(over: Partial<AttentionInput> = {}): AttentionInput {
+  return {
+    now: NOW,
+    orders,
+    feed: { available: true, shipments },
+    products: [
+      product({ id: "solar", isCamera: true }),
+      product({ id: "card", isActive: false }),
+      product({ id: "ups", stockQty: -2, isCamera: true }),
+      product({ id: "wifi", isCamera: true }),
+      product({ id: "kit", isBundle: true, kind: "bundle", stockQty: 0 }),
+    ],
+    inLiveOffers: new Set(["solar", "card"]),
+    costs: new Map([
+      ["solar", { gel: 62.31 }],
+      ["card", { gel: null }],
+      ["ups", { gel: 50 }],
+      ["wifi", { gel: null }],
+    ]),
+    fx: { missingDays: 3, stale: false },
+    unreadChats: 4,
+    bot: { failures24h: 2, blocked24h: 3, blockedDailyAvgPrior7d: 2 },
+    ...over,
+  };
+}
+
+test("critical first, then warnings, then info (muted last); kinds in dictionary order within a severity", () => {
+  const items = buildAttention(input());
+  assert.deepEqual(
+    items.map((i) => [i.kind, i.severity, i.count]),
+    [
+      ["westore_attention", "critical", 1],
+      ["customer_cancel_request", "critical", 1],
+      ["send_unknown", "critical", 1],
+      ["returning", "critical", 1],
+      ["oversold", "critical", 1],
+      ["not_sent", "critical", 2],
+      ["missing_details", "warning", 1],
+      ["delivered_pending", "warning", 1],
+      ["lost_open", "warning", 1],
+      ["unit_cost_missing", "warning", 2],
+      ["fx_missing", "warning", 3],
+      ["bot_failures", "warning", 2],
+      ["unknown_status", "info", 1],
+      ["unread_chats", "info", 4],
+      ["bot_blocked", "info", 3],
+    ],
+  );
+  const byKind = Object.fromEntries(items.map((i) => [i.kind, i]));
+  assert.equal(byKind.bot_blocked.muted, true, "3 today against ~2 a day before isn't rising");
+  assert.equal(byKind.customer_cancel_request.refs[0].note, attentionLabel("customer_cancel_request"));
+  assert.equal(byKind.westore_attention.title, HOME_LABELS.todo.kinds.westore_attention.title);
+  assert.equal(byKind.lost_open.amountText, formatGel(130), "the dismissed lost sale is closed");
+  assert.equal(byKind.not_sent.oldestAgeMs, 30 * HOUR);
+  assert.equal(byKind.not_sent.refs[0].key, oldWaiting.id, "oldest first");
+  assert.equal(byKind.not_sent.href, "/orders");
+  assert.equal(byKind.send_unknown.href, `/orders/${unclear.id}`, "one order: straight to it");
+  assert.equal(byKind.unit_cost_missing.href, "/settings#costs");
+  assert.equal(byKind.fx_missing.href, "/settings#fx");
+  assert.equal(byKind.oversold.refs[0].href, "/inventory?q=ups");
+  // fx_missing is 3 spend DAYS but one thing to do (set a rate): it adds 1 to the chip, not 3.
+  assert.equal(todoBadgeCount(items), 1 + 1 + 1 + 1 + 1 + 2 + 1 + 1 + 1 + 2 + 1 + 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(items)), items);
+});
+
+test("waiting to send stays a warning under 24 h, and is off entirely without the shipment feed", () => {
+  const fresh = buildAttention(input({ orders: [newWaiting], feed: { available: true, shipments: [] } }));
+  assert.deepEqual(
+    fresh.filter((i) => i.kind === "not_sent").map((i) => i.severity),
+    ["warning"],
+  );
+  const blind = buildAttention(input({ orders: [oldWaiting, noPhone], feed: { available: false, shipments: [] } }));
+  assert.equal(blind.some((i) => i.kind === "not_sent"), false, "every hand-sent order would turn red");
+  assert.equal(blind.find((i) => i.kind === "missing_details")?.count, 1);
+});
+
+test("rising Meta blocks stop being muted; skipped checks don't invent items", () => {
+  const rising = buildAttention(input({ bot: { failures24h: 0, blocked24h: 9, blockedDailyAvgPrior7d: 2 } }));
+  assert.equal(rising.find((i) => i.kind === "bot_blocked")?.muted, false);
+  assert.equal(rising.some((i) => i.kind === "bot_failures"), false);
+  const skipped = buildAttention(input({ costs: null, fx: null, unreadChats: null, bot: null }));
+  for (const kind of ["unit_cost_missing", "fx_missing", "unread_chats", "bot_blocked", "bot_failures"]) {
+    assert.equal(skipped.some((i) => i.kind === kind), false, kind);
+  }
+});
+
+test("a long list shows ten orders and says how many more", () => {
+  const many = Array.from({ length: 12 }, (_, i) => order({ createdAt: new Date(NOW.getTime() - (i + 1) * HOUR) }));
+  const item = buildAttention(input({ orders: many, feed: { available: true, shipments: [] } })).find((i) => i.kind === "not_sent")!;
+  assert.equal(item.count, 12);
+  assert.equal(item.refs.length, MAX_REFS);
+  assert.equal(item.moreCount, 2);
+});
+
+test("merged with the rest, the restock group lands in the critical block in dictionary order", () => {
+  const merged = sortAttention([
+    ...buildAttention(input()),
+    ...restockAttention([{ productId: "solar", sku: "solar-4g", name: "Solar", nameKa: null, status: "stockout_risk" }]),
+  ]);
+  const kinds = merged.map((i) => i.kind);
+  assert.equal(kinds.indexOf("restock"), kinds.indexOf("oversold") + 1);
+  assert.equal(kinds.indexOf("not_sent"), kinds.indexOf("restock") + 1);
+  assert.ok(merged.slice(0, kinds.indexOf("restock") + 1).every((i) => i.severity === "critical"));
+});
+
+test("restock: stock-out risk and order-now lines become one critical group", () => {
+  assert.deepEqual(restockAttention(null), []);
+  const [item] = restockAttention([
+    { productId: "solar", sku: "solar-4g", name: "Solar", nameKa: "მზის კამერა", status: "order_now" },
+    { productId: "wifi", sku: "wifi-indoor", name: "WiFi", nameKa: null, status: "ok" },
+    { productId: "card", sku: "sd-64gb", name: "Card", nameKa: null, status: "stockout_risk" },
+  ]);
+  assert.equal(item.kind, "restock");
+  assert.equal(item.severity, "critical");
+  assert.equal(item.count, 2);
+  assert.equal(item.href, "/purchasing");
+  assert.equal(item.refs.find((r) => r.key === "solar")?.label, "მზის კამერა");
+});
+
+test("exchange-rate health: TNLU spend days without a rate, and a stale NBG feed only when it should be fetching", () => {
+  const row = (day: string, spend: number, scope: AdDayRow["scope"] = "tnlu"): AdDayRow => ({
+    day,
+    campaignId: "c",
+    currency: "USD",
+    accountTz: "Asia/Tbilisi",
+    scope,
+    spend,
+    impressions: 0,
+    clicks: 0,
+    metaChats: 0,
+    formLeads: 0,
+  });
+  const ads = {
+    fromDay: "2026-05-01",
+    toDayExclusive: "2026-10-31",
+    pageIdMissing: false,
+    rows: [row("2026-10-10", 3), row("2026-10-28", 4), row("2026-10-29", 0), row("2026-10-28", 9, "other"), row("2026-08-01", 5)],
+  };
+  assert.deepEqual(fxHealth(ads, buildFxBook({}, {}), NOW, false), { missingDays: 2, stale: false });
+  const old = buildFxBook({ USD: { "2026-10-15": 2.7 } }, {});
+  assert.deepEqual(fxHealth(ads, old, NOW, true), { missingDays: 1, stale: true }, "the 10th predates every rate");
+  assert.equal(fxHealth(ads, old, NOW, false).stale, false, "no auto-sync here: nothing to go stale");
+});
