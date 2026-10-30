@@ -21,6 +21,20 @@ const PUBLIC_PATHS = [
   "/privacy",
 ];
 
+// Exact routes, not prefixes: /api/settings/westore and /api/settings/messenger-login hold
+// credentials and must stay browser-only.
+const UUID = "[0-9a-f-]{36}";
+const MCP_TOKEN_ROUTES = [
+  /^\/api\/ads\//,
+  /^\/api\/sales\//,
+  /^\/api\/purchasing\//,
+  new RegExp(`^/api/products(/${UUID})?$`),
+  new RegExp(`^/api/offers(/${UUID})?$`),
+  /^\/api\/settings\/bot$/,
+  /^\/api\/conversations\/[^/]+\/bot-toggle$/,
+  new RegExp(`^/api/competitors/(ads/${UUID}/(analyze|teardown)|ideas|insights|scan|voice|profiles|keywords(/${UUID})?|pages/\\d+)$`),
+];
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -34,11 +48,12 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // The MCP server has no browser session — it authenticates to /api/ads/*
-  // and /api/sales/* with the shared INTERNAL_API_TOKEN header instead. Let it past the
-  // cookie check here; the route handler re-validates the header itself
-  // (isAuthorizedRequest), so this is not the only line of defense.
-  if (pathname.startsWith("/api/ads/") || pathname.startsWith("/api/sales/")) {
+  // The MCP server has no browser session — it authenticates with the shared
+  // INTERNAL_API_TOKEN header instead. Let it past the cookie check here, for the
+  // routes its tools call and nothing else. Ads, sales and purchasing handlers
+  // re-validate the header themselves (isAuthorizedRequest); for the rest this check is
+  // the gate, exactly as the cookie check is for the browser.
+  if (MCP_TOKEN_ROUTES.some((route) => route.test(pathname))) {
     const internalToken = assertStrongSecret("INTERNAL_API_TOKEN", process.env.INTERNAL_API_TOKEN);
     const headerToken = request.headers.get("x-internal-api-token");
     if (headerToken && safeCompare(headerToken, internalToken)) {

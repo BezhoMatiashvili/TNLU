@@ -5,6 +5,8 @@ import * as reads from "./reads.js";
 import * as writes from "./writes.js";
 import * as delivery from "./delivery.js";
 import * as competitors from "./competitors.js";
+import * as ops from "./ops.js";
+import { registerOpsTools } from "./opsTools.js";
 import { TOOL_ARGS, type ToolName } from "../../src/lib/competitors/advisor/toolSchemas";
 import { TOOL_DEFINITIONS } from "../../src/lib/competitors/advisor/tools";
 
@@ -16,7 +18,10 @@ const server = new McpServer(
       "nothing on Meta. Only tell the owner something was paused or changed when the result says " +
       "applied:true, and for ad on/off state check verified/liveAfter (or get_delivery_status), never the " +
       "list_* tools, which read a DB mirror that lags behind writes. Pausing a campaign stops its delivery " +
-      "but leaves its ads switched ON in Ads Manager; to turn ads off, use pause_all_ads or pause_ad.",
+      "but leaves its ads switched ON in Ads Manager; to turn ads off, use pause_all_ads or pause_ad. " +
+      "Shop tools that delete, receive goods, switch the bot for everyone or send an order to Westore also " +
+      "preview first; show the owner the preview and call again with confirm:true only after they approve. " +
+      "An order exists at Westore only when send_order_to_westore says applied:true.",
   },
 );
 
@@ -856,17 +861,19 @@ server.registerTool(
   "set_order_status",
   {
     description:
-      "Move an order to pending, delivered, or cancelled (orderId comes from list_orders). Stock follows " +
-      "automatically: cancelling returns the units to stock, reopening takes them out again. Use " +
-      "'delivered' when the courier has handed the goods over and collected the cash.",
+      "Move an order (orderNumber like 151, or orderId from list_orders) to pending, delivered, or cancelled. " +
+      "Stock follows automatically: cancelling returns the units to stock, reopening takes them out again. Use " +
+      "'delivered' when the courier has handed the goods over and collected the cash. Orders sent to Westore " +
+      "get their status from Westore automatically.",
     inputSchema: {
-      orderId: z.string(),
+      orderNumber: z.number().int().positive().optional(),
+      orderId: z.string().optional(),
       status: z.enum(["pending", "delivered", "cancelled"]),
     },
   },
-  async ({ orderId, status }) => {
+  async ({ orderNumber, orderId, status }) => {
     try {
-      return textResult(await writes.setOrderStatusTool(orderId, status));
+      return textResult(await ops.setOrderStatusTool({ orderNumber, orderId, status }));
     } catch (err) {
       return errorResult(err);
     }
@@ -937,6 +944,8 @@ server.registerTool(
     }
   },
 );
+
+registerOpsTools(server);
 
 async function main() {
   const transport = new StdioServerTransport();

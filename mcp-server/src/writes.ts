@@ -1,14 +1,29 @@
 const DASHBOARD_URL = process.env.DASHBOARD_URL ?? "http://127.0.0.1:3000";
 
+/** A non-2xx dashboard reply. `status` lets a tool tell "route not deployed here" (404) from a refusal. */
+export class DashboardApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly hasErrorBody: boolean,
+  ) {
+    super(message);
+  }
+}
+
 /**
- * All writes go through the dashboard's own /api/ads/* and /api/sales/* routes over HTTP,
+ * All writes go through the dashboard's own API routes over HTTP,
  * never a direct Marketing API call from this process — one implementation
  * of scope enforcement, the ADS_WRITE_ENABLED double-gate, and the
  * WriteActionLog audit trail, shared by the browser UI and this MCP server.
  * If the dashboard isn't running, this fails with an explicit message
- * instead of hanging.
+ * instead of hanging. src/proxy.ts lists which routes accept INTERNAL_API_TOKEN.
  */
-async function callDashboardApi(path: string, body: unknown): Promise<unknown> {
+export async function dashboardRequest(
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<unknown> {
   const internalToken = process.env.INTERNAL_API_TOKEN;
   if (!internalToken) {
     throw new Error("INTERNAL_API_TOKEN is not set in .env.");
@@ -17,9 +32,9 @@ async function callDashboardApi(path: string, body: unknown): Promise<unknown> {
   let response: Response;
   try {
     response = await fetch(`${DASHBOARD_URL}${path}`, {
-      method: "POST",
+      method,
       headers: { "Content-Type": "application/json", "x-internal-api-token": internalToken },
-      body: JSON.stringify(body),
+      body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -30,9 +45,13 @@ async function callDashboardApi(path: string, body: unknown): Promise<unknown> {
 
   const json = (await response.json().catch(() => ({}))) as { error?: string };
   if (!response.ok) {
-    throw new Error(json.error ?? `Dashboard returned HTTP ${response.status}`);
+    throw new DashboardApiError(json.error ?? `Dashboard returned HTTP ${response.status}`, response.status, Boolean(json.error));
   }
   return json;
+}
+
+function callDashboardApi(path: string, body: unknown): Promise<unknown> {
+  return dashboardRequest("POST", path, body);
 }
 
 export type CreateCampaignArgs = {
@@ -127,8 +146,4 @@ export function adjustStockTool(args: {
   note?: string;
 }) {
   return callDashboardApi("/api/sales/stock", args);
-}
-
-export function setOrderStatusTool(orderId: string, status: string) {
-  return callDashboardApi(`/api/sales/orders/${orderId}`, { status });
 }
