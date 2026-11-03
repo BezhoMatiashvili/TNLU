@@ -5,6 +5,7 @@ import type { DashShipment } from "@/lib/westore/feed";
 import { loadFxBookSafe, loadHomeAds, rowsInRange, summarizeAds, type AdDaily } from "./ads";
 import { loadBotHealth, type BotHealth } from "./bot";
 import { displayName, loadCatalog, type DashProduct } from "./catalog";
+import { CHAT_ISSUES_HREF, loadChatIssues, type ChatIssues } from "./chatLabels";
 import { loadUnitCosts, type UnitCost } from "./costs";
 import { formatAgeShort, formatCount, formatGel } from "./format";
 import { currentShipments, loadFulfilmentFeed, orderStage, shipmentStage } from "./fulfilment";
@@ -25,9 +26,13 @@ import { addDaysToKey, tbilisiDayKey } from "./tbilisi";
  *   critical), a send nobody can confirm, a parcel coming back, oversold stock, a stock-out risk, and
  *   an order waiting more than 24 h to be sent;
  * - warning: an order to send (under 24 h), missing details, Westore delivered but still pending here,
- *   open lost sales, unknown unit costs, a missing exchange rate, bot failures in the last day;
- * - info: unread chats, an unknown Westore status, a stale rate, and Meta blocking the bot — that one
- *   muted unless it is rising, since the owner can't act on it (critique S18).
+ *   open lost sales, unknown unit costs, a missing exchange rate, bot failures in the last day, and
+ *   chats of the last 7 days where a customer reported a problem while one of them still waits for
+ *   our answer;
+ * - info: unread chats, an unknown Westore status, a stale rate, problem chats we have all answered
+ *   (still worth a look, but nothing to clear: the chip would otherwise stay lit for the whole week),
+ *   and Meta blocking the bot — that one muted unless it is rising, since the owner can't act on it
+ *   (critique S18).
  *
  * "Waiting to send" needs the Westore shipment feed: without it, every order sent by hand in the
  * cabinet would turn red after 24 h, so the rule stays off until the feed can be read.
@@ -69,6 +74,8 @@ export type AttentionInput = {
   fx: { missingDays: number; stale: boolean } | null;
   unreadChats: number | null;
   bot: BotHealth | null;
+  /** Chats with an issue in the last 7 days (lib/dashboard/chatLabels); null when labels couldn't be read. */
+  chatIssues: ChatIssues | null;
 };
 
 const SEVERITY_RANK: Record<TodoSeverity, number> = { critical: 0, warning: 1, info: 2 };
@@ -92,6 +99,9 @@ const GROUP_HREF: Partial<Record<TodoKind, string>> = {
   bot_failures: "/conversations",
   bot_blocked: "/conversations",
   unread_chats: "/conversations",
+  // The filtered list, so the row carries no refs: with several, the card would fold it into a
+  // <details> whose own links only know the plain pages.
+  chat_issues: CHAT_ISSUES_HREF,
 };
 
 type Draft = {
@@ -282,6 +292,16 @@ export function buildAttention(input: AttentionInput): AttentionItem[] {
     push({ kind: "bot_blocked", severity: "info", muted: !rising, count: input.bot.blocked24h });
   }
   if (input.unreadChats != null) push({ kind: "unread_chats", severity: "info", count: input.unreadChats });
+  if (input.chatIssues) {
+    // Like not_sent: the worst chat sets the severity, the count is every chat in the group. A
+    // customer still waiting asks for action; once we answer, the chat's next label (a day after
+    // it goes quiet again) drops needsReply and the row steps down to info.
+    push({
+      kind: "chat_issues",
+      severity: input.chatIssues.awaitingReply > 0 ? "warning" : "info",
+      count: input.chatIssues.count,
+    });
+  }
 
   return sortAttention(drafts.map(finish));
 }
@@ -364,13 +384,13 @@ async function settled<T>(label: string, load: () => Promise<T>): Promise<T | nu
 /**
  * Every To-do group except the restock plan's — the fast path for a layout that streams restock
  * behind its own Suspense (loadRestockAttention), merging the two with sortAttention. Orders, the
- * Westore feed and the catalog are required; the side checks (costs, rates, chats, bot) each
- * degrade to "skipped" rather than blanking the list.
+ * Westore feed and the catalog are required; the side checks (costs, rates, chats, bot, chat
+ * labels) each degrade to "skipped" rather than blanking the list.
  */
 export const loadAttentionWithoutRestock = cache(async (): Promise<AttentionItem[]> => {
   const { requestNow } = await import("./request");
   const now = requestNow();
-  const [orders, feed, catalog, costs, fx, unreadChats, bot] = await Promise.all([
+  const [orders, feed, catalog, costs, fx, unreadChats, bot, chatIssues] = await Promise.all([
     loadHomeOrders(),
     loadFulfilmentFeed(),
     loadCatalog(),
@@ -381,6 +401,8 @@ export const loadAttentionWithoutRestock = cache(async (): Promise<AttentionItem
     }),
     settled("unread chats", () => loadUnreadChats()),
     settled("bot health", () => loadBotHealth(now.toISOString())),
+    // Same request-cached load as Home's Chats section, so the two counts agree.
+    settled("chat labels", () => loadChatIssues(now.toISOString())),
   ]);
   return buildAttention({
     now,
@@ -392,6 +414,7 @@ export const loadAttentionWithoutRestock = cache(async (): Promise<AttentionItem
     fx,
     unreadChats,
     bot,
+    chatIssues,
   });
 });
 

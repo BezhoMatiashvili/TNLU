@@ -125,6 +125,7 @@ function input(over: Partial<AttentionInput> = {}): AttentionInput {
     fx: { missingDays: 3, stale: false },
     unreadChats: 4,
     bot: { failures24h: 2, blocked24h: 3, blockedDailyAvgPrior7d: 2 },
+    chatIssues: { count: 2, awaitingReply: 1 },
     ...over,
   };
 }
@@ -142,6 +143,7 @@ test("critical first, then warnings, then info (muted last); kinds in dictionary
       ["not_sent", "critical", 2],
       ["missing_details", "warning", 1],
       ["delivered_pending", "warning", 1],
+      ["chat_issues", "warning", 2],
       ["lost_open", "warning", 1],
       ["unit_cost_missing", "warning", 2],
       ["fx_missing", "warning", 3],
@@ -164,7 +166,7 @@ test("critical first, then warnings, then info (muted last); kinds in dictionary
   assert.equal(byKind.fx_missing.href, "/settings#fx");
   assert.equal(byKind.oversold.refs[0].href, "/inventory?q=ups");
   // fx_missing is 3 spend DAYS but one thing to do (set a rate): it adds 1 to the chip, not 3.
-  assert.equal(todoBadgeCount(items), 1 + 1 + 1 + 1 + 1 + 2 + 1 + 1 + 1 + 2 + 1 + 2);
+  assert.equal(todoBadgeCount(items), 1 + 1 + 1 + 1 + 1 + 2 + 1 + 1 + 2 + 1 + 2 + 1 + 2);
   assert.deepEqual(JSON.parse(JSON.stringify(items)), items);
 });
 
@@ -183,10 +185,42 @@ test("rising Meta blocks stop being muted; skipped checks don't invent items", (
   const rising = buildAttention(input({ bot: { failures24h: 0, blocked24h: 9, blockedDailyAvgPrior7d: 2 } }));
   assert.equal(rising.find((i) => i.kind === "bot_blocked")?.muted, false);
   assert.equal(rising.some((i) => i.kind === "bot_failures"), false);
-  const skipped = buildAttention(input({ costs: null, fx: null, unreadChats: null, bot: null }));
-  for (const kind of ["unit_cost_missing", "fx_missing", "unread_chats", "bot_blocked", "bot_failures"]) {
+  const skipped = buildAttention(input({ costs: null, fx: null, unreadChats: null, bot: null, chatIssues: null }));
+  for (const kind of ["unit_cost_missing", "fx_missing", "unread_chats", "bot_blocked", "bot_failures", "chat_issues"]) {
     assert.equal(skipped.some((i) => i.kind === kind), false, kind);
   }
+});
+
+test("problem chats: a warning on the chip while a customer waits for us, info once all are answered", () => {
+  const only = (chatIssues: AttentionInput["chatIssues"]) =>
+    buildAttention(input({ orders: [], feed: { available: true, shipments: [] }, products: [], fx: null, unreadChats: null, bot: null, chatIssues }));
+
+  const waiting = only({ count: 3, awaitingReply: 1 });
+  assert.deepEqual(
+    waiting.map((i) => [i.kind, i.severity, i.count]),
+    [["chat_issues", "warning", 3]],
+  );
+  const [item] = waiting;
+  assert.equal(item.href, "/conversations?category=issues&range=7", "the filtered list, the same 7 days");
+  assert.deepEqual(item.refs, [], "no refs: the row links straight to the list");
+  assert.equal(item.title, HOME_LABELS.todo.kinds.chat_issues.title);
+  assert.equal(item.hint, HOME_LABELS.todo.kinds.chat_issues.hint);
+  assert.equal(todoBadgeCount(waiting), 3, "every chat in the group counts, like every order of not_sent");
+  assert.deepEqual(JSON.parse(JSON.stringify(waiting)), waiting);
+
+  const answered = only({ count: 3, awaitingReply: 0 });
+  assert.deepEqual(
+    answered.map((i) => [i.kind, i.severity, i.muted]),
+    [["chat_issues", "info", false]],
+  );
+  assert.equal(todoBadgeCount(answered), 0, "answered complaints stay listed but don't light the chip for a week");
+
+  assert.deepEqual(only({ count: 0, awaitingReply: 0 }), [], "no problem chats, no row");
+
+  // Among the info rows it sorts first: a customer's complaint before Westore and rate housekeeping.
+  const mixed = buildAttention(input({ chatIssues: { count: 1, awaitingReply: 0 } }));
+  const infos = mixed.filter((i) => i.severity === "info").map((i) => i.kind);
+  assert.deepEqual(infos, ["chat_issues", "unknown_status", "unread_chats", "bot_blocked"]);
 });
 
 test("a long list shows ten orders and says how many more", () => {

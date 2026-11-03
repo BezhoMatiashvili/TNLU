@@ -45,7 +45,7 @@ function leaves(value: unknown, path: string, out: [string, unknown][]): [string
 test("the section chips and periods are exactly the owner-approved Georgian", () => {
   assert.deepEqual(
     HOME_SECTION_IDS.map((id) => HOME_LABELS.nav[id]),
-    ["შეჯამება", "გასაკეთებელი", "გაყიდვები", "მოგება", "მიწოდება", "კამერები", "რეკლამა", "ბოტი"],
+    ["შეჯამება", "გასაკეთებელი", "გაყიდვები", "მოგება", "მიწოდება", "კამერები", "რეკლამა", "ჩატები", "ბოტი"],
   );
   assert.deepEqual(
     PERIOD_KEYS.map((k) => HOME_LABELS.periods[k]),

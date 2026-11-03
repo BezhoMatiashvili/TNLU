@@ -15,6 +15,7 @@ import { DeliveryCard, DeliveryCardFallback } from "@/components/dashboard/deliv
 import { CamerasCard, CamerasCardFallback } from "@/components/dashboard/cameras-card";
 import { AdsCard, AdsCardFallback } from "@/components/dashboard/ads-card";
 import { BotCard, BotCardFallback } from "@/components/dashboard/bot-card";
+import { ChatLabelsCard, ChatLabelsCardFallback } from "@/components/dashboard/chat-labels-card";
 import { HOME_LABELS, HOME_SECTION_IDS, type HomeSectionId } from "@/lib/dashboard/labels";
 import { PERIOD_KEYS, parsePeriodParam, type PeriodKey } from "@/lib/dashboard/period";
 import { CABINET_ORIGIN, DASHBOARD_PATH } from "@/lib/westore/cabinet/http";
@@ -27,15 +28,15 @@ import { CABINET_ORIGIN, DASHBOARD_PATH } from "@/lib/westore/cabinet/http";
  * SectionBoundary > Suspense > an async card. Both are keyed by the period, so changing it shows
  * that section's skeleton again (and clears a failed one) while the others fill in as they're
  * ready, instead of the whole page waiting for its slowest query. A section that throws shows
- * only its own error card with a retry. To-do doesn't depend on the period, so it is keyed "now"
- * and simply stays put.
+ * only its own error card with a retry. To-do and Chats (always the last 7 days) don't depend on
+ * the period, so they are keyed "now" and simply stay put.
  *
  * Old Home content lives on inside Ads (spend in lari, the campaign board, followers, leads,
  * impressions/clicks) and To-do (unread chats).
  */
 
 type Section = {
-  /** Period-scoped: remounts on a period change. To-do isn't. */
+  /** Period-scoped: remounts on a period change. To-do and Chats aren't. */
   keyed: boolean;
   fallback: ReactNode;
   body: ReactNode;
@@ -98,6 +99,12 @@ function sectionsFor(period: PeriodKey): Record<HomeSectionId, Section> {
       fallback: <AdsCardFallback />,
       body: <AdsCard period={period} />,
       action: <SectionLink href="/campaigns">{links.campaigns}</SectionLink>,
+    },
+    chats: {
+      keyed: false,
+      fallback: <ChatLabelsCardFallback />,
+      body: <ChatLabelsCard />,
+      action: <SectionLink href="/conversations">{links.allChats}</SectionLink>,
     },
     bot: {
       keyed: true,

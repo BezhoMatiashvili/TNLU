@@ -16,7 +16,7 @@ import type { RestockStatus } from "@/lib/purchasing/restockPlan";
  *   below rather than by gluing "-ის" onto a formatted number.
  */
 
-export const HOME_SECTION_IDS = ["summary", "todo", "sales", "profit", "delivery", "cameras", "ads", "bot"] as const;
+export const HOME_SECTION_IDS = ["summary", "todo", "sales", "profit", "delivery", "cameras", "ads", "chats", "bot"] as const;
 export type HomeSectionId = (typeof HOME_SECTION_IDS)[number];
 
 /** Short month names, January first. Hardcoded on purpose: ICU's "ka" data differs between machines. */
@@ -51,6 +51,7 @@ export const TODO_KINDS = [
   "delivered_pending",
   "stale",
   "stock_mismatch",
+  "chat_issues",
   "lost_open",
   "unit_cost_missing",
   "fx_missing",
@@ -111,6 +112,7 @@ const nav = {
   delivery: "მიწოდება",
   cameras: "კამერები",
   ads: "რეკლამა",
+  chats: "ჩატები",
   bot: "ბოტი",
 } satisfies Record<HomeSectionId, string>;
 
@@ -169,6 +171,10 @@ const todoKinds = {
   },
   stale: { title: "ამანათის სტატუსი დიდი ხანია არ შეცვლილა", hint: "გადაამოწმეთ Westore-ის კაბინეტში." },
   stock_mismatch: { title: "მარაგი არ ემთხვევა Westore-ს", hint: "შეადარეთ აქაური რაოდენობა Westore-ის საწყობს." },
+  chat_issues: {
+    title: "ჩატები პრობლემით",
+    hint: "ბოლო 7 დღეში კლიენტი პრობლემას უჩიოდა — გახსენით ჩატები.",
+  },
   lost_open: { title: "დაკარგული გაყიდვები", hint: "კლიენტს სურდა ყიდვა, მაგრამ შეკვეთა ვერ შედგა." },
   unit_cost_missing: {
     title: "თვითღირებულება შეუყვანელია",
@@ -390,6 +396,7 @@ export const HOME_LABELS = {
   links: {
     orders: "ყველა შეკვეთა",
     conversations: "ჩატები",
+    allChats: "ყველა ჩატი",
     campaigns: "ყველა კამპანია",
     inventory: "მარაგი",
     purchasing: "შესყიდვები",
@@ -572,6 +579,22 @@ export const HOME_LABELS = {
     commentsTitle: "კომენტარებზე პასუხები",
     comments: (n: number) => `${n} პასუხი კომენტარზე`,
     empty: "ამ პერიოდში კლიენტებს არ მოუწერიათ",
+  },
+
+  /**
+   * The Chats section: what each finished chat of the last 7 days was (lib/dashboard/chatLabels).
+   * Category names are CATEGORY_KA in lib/chatLabels/categories.ts, shared with the MCP tools.
+   * "7" is CHAT_LABEL_PERIOD ("7d") there; its test keeps the two in step.
+   */
+  chats: {
+    title: "ჩატები კატეგორიების მიხედვით",
+    summary: (chats: number) => `ბოლო 7 დღე: ${chats} დასრულებული ჩატი`,
+    /** Category issue, or a sale whose customer reported a problem (isIssue). */
+    issues: (chats: number) => `${chats} ჩატი პრობლემით`,
+    hotLeads: (chats: number) => `${chats} ცხელი ლიდი შეკვეთის გარეშე`,
+    caption: "ჩატი კატეგორიას იღებს ბოლო შეტყობინებიდან 24 საათის შემდეგ, ამიტომ დღევანდელი ჩატები ჯერ არ ჩანს.",
+    noLabelsYet: "ჩატებს კატეგორიები ჯერ არ მინიჭებია. ჩატი კატეგორიას იღებს ბოლო შეტყობინებიდან 24 საათის შემდეგ.",
+    noChats: "ბოლო 7 დღეში დასრულებული ჩატი არ არის.",
   },
 
   chart: {

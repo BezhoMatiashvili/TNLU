@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { cn } from "@/lib/utils";
 import { ConversationBotToggle } from "@/components/conversation-bot-toggle";
 import { ScrollToButton } from "@/components/scroll-to-button";
+import { detailBadges, formatTbilisiDay } from "@/lib/dashboard/chatLabels";
 
 const SENDER_LABEL: Record<string, string> = {
   customer: "Customer",
@@ -16,7 +17,10 @@ const SENDER_LABEL: Record<string, string> = {
 export default async function ConversationDetailPage(props: PageProps<"/conversations/[conversationId]">) {
   const { conversationId } = await props.params;
 
-  const conversation = await prisma.conversation.findUnique({ where: { conversationId } });
+  const conversation = await prisma.conversation.findUnique({
+    where: { conversationId },
+    include: { label: { select: { category: true, flags: true, labeledAt: true } } },
+  });
   if (!conversation) notFound();
 
   const messages = await prisma.message.findMany({
@@ -24,14 +28,31 @@ export default async function ConversationDetailPage(props: PageProps<"/conversa
     orderBy: { createdTime: "asc" },
   });
 
+  const { label } = conversation;
+  const unread = conversation.unreadCount > 0;
+
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
         back={{ href: "/conversations", label: "All conversations" }}
         title={conversation.participantName ?? "Unknown participant"}
         badges={
-          conversation.unreadCount > 0 ? (
-            <Badge variant="accent">{conversation.unreadCount} unread</Badge>
+          unread || label ? (
+            <>
+              {unread && <Badge variant="accent">{conversation.unreadCount} unread</Badge>}
+              {/* What the finished chat was: the category, every flag, and the Tbilisi day it was labeled. */}
+              {label &&
+                detailBadges(label).map((badge) => (
+                  <Badge key={badge.key} variant={badge.tone} title={badge.title}>
+                    {badge.text}
+                  </Badge>
+                ))}
+              {label && (
+                <span className="text-xs whitespace-nowrap text-foreground-muted">
+                  labeled {formatTbilisiDay(label.labeledAt)}
+                </span>
+              )}
+            </>
           ) : undefined
         }
         description={

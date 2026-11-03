@@ -1,4 +1,6 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, Thead, Tbody, Tr, Th, Td } from "@/components/ui/table";
@@ -9,23 +11,64 @@ import { DateRangePicker } from "@/components/date-range-picker";
 import { daysAgo, parseRangeOrAllParam } from "@/lib/analytics/dateRange";
 import { firstResponseMinutes } from "@/lib/analytics/metrics";
 import { formatDuration, formatNumber, median } from "@/lib/analytics/format";
+import { CATEGORY_FILTERS, filterText, labelWhere, listBadges, parseCategoryFilter } from "@/lib/dashboard/chatLabels";
 import { cn } from "@/lib/utils";
 
 const RANGE_OPTIONS = [7, 30, 90, 365];
 const DEFAULT_RANGE_DAYS = 30;
 const PAGE_SIZE = 50;
 
-function buildHref(params: URLSearchParams, overrides: Record<string, string>): string {
+/** `null` drops a param (the "All" pill drops ?category=). */
+function buildHref(params: URLSearchParams, overrides: Record<string, string | null>): string {
   const next = new URLSearchParams(params);
-  for (const [key, value] of Object.entries(overrides)) next.set(key, value);
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value === null) next.delete(key);
+    else next.set(key, value);
+  }
   return `/conversations?${next.toString()}`;
+}
+
+/** The campaigns page's pill: a link per filter value, so the choice lives in the URL. */
+function FilterPill({ href, active, title, children }: { href: string; active: boolean; title?: string; children: ReactNode }) {
+  return (
+    <Link
+      href={href}
+      title={title}
+      aria-current={active ? "true" : undefined}
+      className={cn(
+        // nowrap + shrink-0: in the phone strip a pill scrolls sideways rather than folding in two.
+        // The hover tint never shows on touch, so on phones the unselected pills are outlined.
+        "inline-flex min-h-9 shrink-0 items-center whitespace-nowrap rounded-full px-3 py-1 font-medium sm:min-h-0 sm:px-2",
+        active
+          ? "bg-accent text-accent-foreground"
+          : "text-foreground-muted ring-1 ring-border ring-inset hover:bg-border/40 active:bg-border/40 sm:ring-0",
+      )}
+    >
+      {children}
+    </Link>
+  );
+}
+
+/** The chat label's category (and "Reports a problem" on a sale with a complaint); nothing until labeled. */
+function LabelBadges({ label }: { label: { category: string; flags: string[] } | null }) {
+  if (!label) return null;
+  return listBadges(label).map((badge) => (
+    <Badge key={badge.key} variant={badge.tone} title={badge.title}>
+      {badge.text}
+    </Badge>
+  ));
 }
 
 export default async function ConversationsPage(props: PageProps<"/conversations">) {
   const searchParams = await props.searchParams;
   const range = parseRangeOrAllParam(searchParams.range, RANGE_OPTIONS, DEFAULT_RANGE_DAYS);
   const since = range === "all" ? undefined : daysAgo(range - 1);
-  const where = since ? { updatedTime: { gte: since } } : {};
+  // ?category= narrows to labeled chats: one category, or "issues" (any chat with a problem).
+  const category = parseCategoryFilter(searchParams.category);
+  const where: Prisma.ConversationWhereInput = {
+    ...(since ? { updatedTime: { gte: since } } : {}),
+    ...labelWhere(category),
+  };
 
   const pageParam = Array.isArray(searchParams.page) ? searchParams.page[0] : searchParams.page;
   const page = Math.max(1, Math.trunc(Number(pageParam)) || 1);
@@ -37,6 +80,7 @@ export default async function ConversationsPage(props: PageProps<"/conversations
       orderBy: { updatedTime: "desc" },
       skip: (page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
+      include: { label: { select: { category: true, flags: true } } },
     }),
   ]);
 
@@ -84,9 +128,11 @@ export default async function ConversationsPage(props: PageProps<"/conversations
 
   const rangeLabel = range === "all" ? "all time" : `the last ${range} days`;
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
-  const baseParams = new URLSearchParams({ range: String(range) });
+  // Paging keeps the filter; a new filter (pills) or range (the picker) starts again at page 1.
+  const baseParams = new URLSearchParams({ range: String(range), ...(category ? { category } : {}) });
   const rangeStart = totalCount === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
   const rangeEnd = Math.min(page * PAGE_SIZE, totalCount);
+  const filter = category ? filterText(category) : null;
 
   return (
     <div className="flex flex-col gap-4">
@@ -95,11 +141,33 @@ export default async function ConversationsPage(props: PageProps<"/conversations
         description={
           <>
             Mirrors Messenger conversations for the TNLU Security page. This view is read-only —
-            reply from Meta Business Suite for now; automated replies come later.
+            reply from Meta Business Suite for now; automated replies come later. Each chat gets a
+            label 24 h after it goes quiet.
           </>
         }
         toolbar={<DateRangePicker options={RANGE_OPTIONS} value={range} allowAll />}
       />
+
+      {/* One swipeable strip bleeding to the screen edges on phones; the wrapping row from sm up. */}
+      <div className="-mx-4 flex flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain px-4 pb-1 text-sm [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0 sm:text-xs [&::-webkit-scrollbar]:hidden">
+        <span className="shrink-0 text-foreground-muted">Label:</span>
+        <FilterPill href={buildHref(baseParams, { category: null })} active={category === null}>
+          All
+        </FilterPill>
+        {CATEGORY_FILTERS.map((value) => {
+          const text = filterText(value);
+          return (
+            <FilterPill
+              key={value}
+              href={buildHref(baseParams, { category: value })}
+              active={category === value}
+              title={text.meaning}
+            >
+              {text.label}
+            </FilterPill>
+          );
+        })}
+      </div>
 
       {medianResponseMinutes != null && (
         <Card>
@@ -111,8 +179,9 @@ export default async function ConversationsPage(props: PageProps<"/conversations
               {formatDuration(medianResponseMinutes)}
             </span>
             <span className="text-xs text-foreground-muted">
-              across {responseTimes.length} answered conversation{responseTimes.length === 1 ? "" : "s"} in{" "}
-              {rangeLabel} (median, not average — overnight gaps would skew an average)
+              across {responseTimes.length} answered {filter ? `“${filter.label}” ` : ""}conversation
+              {responseTimes.length === 1 ? "" : "s"} in {rangeLabel} (median, not average — overnight gaps
+              would skew an average)
             </span>
           </CardContent>
         </Card>
@@ -120,14 +189,24 @@ export default async function ConversationsPage(props: PageProps<"/conversations
 
       <Card>
         <CardHeader>
-          <CardTitle>Conversations in {rangeLabel}</CardTitle>
+          <CardTitle>
+            Conversations in {rangeLabel}
+            {filter && ` · ${filter.label}`}
+          </CardTitle>
         </CardHeader>
         <CardContent>
           {conversations.length === 0 ? (
-            <p className="text-sm text-foreground-muted">
-              No conversations in this window. Complete the Meta API setup in Settings, then run a
-              sync, or widen the date range.
-            </p>
+            filter ? (
+              <p className="text-sm text-foreground-muted">
+                No conversations labeled “{filter.label}” in this window. A chat is labeled 24 h after it
+                goes quiet; widen the date range or pick another label.
+              </p>
+            ) : (
+              <p className="text-sm text-foreground-muted">
+                No conversations in this window. Complete the Meta API setup in Settings, then run a
+                sync, or widen the date range.
+              </p>
+            )
           ) : (
             <>
               <MobileList>
@@ -150,6 +229,7 @@ export default async function ConversationsPage(props: PageProps<"/conversations
                         {conv.snippet ?? "No preview available"}
                       </p>
                       <MobileListMeta>
+                        <LabelBadges label={conv.label} />
                         {unread && <Badge variant="accent">{conv.unreadCount} unread</Badge>}
                         <span>
                           {responseMinutes != null
@@ -165,6 +245,7 @@ export default async function ConversationsPage(props: PageProps<"/conversations
                 <Thead>
                   <Tr>
                     <Th>Participant</Th>
+                    <Th>Label</Th>
                     <Th>Last message</Th>
                     <Th>First response</Th>
                     <Th className="text-right">Updated</Th>
@@ -186,6 +267,13 @@ export default async function ConversationsPage(props: PageProps<"/conversations
                             <Badge variant="accent" className="ml-2">
                               {conv.unreadCount} unread
                             </Badge>
+                          )}
+                        </Td>
+                        <Td>
+                          {conv.label && (
+                            <span className="flex flex-wrap gap-1">
+                              <LabelBadges label={conv.label} />
+                            </span>
                           )}
                         </Td>
                         <Td className="max-w-xs truncate text-foreground-muted">
