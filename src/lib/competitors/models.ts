@@ -103,8 +103,9 @@ export async function remainingCredit(opts: { fresh?: boolean } = {}): Promise<n
 
 export class CreditFloorError extends Error {
   constructor(public readonly remaining: number) {
+    // Generic on purpose: competitor analysis, the ad advisor and the chat-labels job all stop on it.
     super(
-      `OpenRouter credit is $${remaining.toFixed(2)}, below the $${MIN_CREDIT_USD()} kept for the customer bot — competitor analysis is paused until the account is topped up (openrouter.ai/settings/credits).`,
+      `OpenRouter credit is $${remaining.toFixed(2)}, below the $${MIN_CREDIT_USD()} kept for the customer bot — paid model work is paused until the account is topped up (openrouter.ai/settings/credits).`,
     );
     this.name = "CreditFloorError";
   }

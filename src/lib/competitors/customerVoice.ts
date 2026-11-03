@@ -103,8 +103,11 @@ export const VOICE_QUESTIONS: Record<string, DecisionQuestion> = {
 const asLines = (json: unknown): string[] =>
   Array.isArray(json) ? json.filter((l): l is string => typeof l === "string" && l.trim().length > 0).map((l) => l.trim()) : [];
 
-/** Phone numbers and e-mails never go to a model, even inside an LLM summary. */
-function scrubForModel(text: string | null): string | null {
+/**
+ * Phone numbers and e-mails never go to a model, even inside an LLM summary. Also masks the chat
+ * transcripts the chat-labels job sends to Jev (lib/chatLabels/transcript.ts).
+ */
+export function scrubForModel(text: string | null): string | null {
   if (!text) return null;
   return text.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, "[email]").replace(/\+?\d[\d\s()-]{6,}\d/g, "[number]");
 }

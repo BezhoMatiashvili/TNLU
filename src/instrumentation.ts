@@ -26,4 +26,8 @@ export async function register() {
   // also reaps sends a previous process died in the middle of (lib/westore/scheduler.ts).
   const { startWestoreScheduler } = await import("./lib/westore/scheduler");
   startWestoreScheduler();
+  // Jev chat labels every 15 min, off unless TNLU_CHAT_LABELS=1 (lib/chatLabels/scheduler.ts);
+  // the owner's switch (app_setting chat_labels_enabled) is read on every run.
+  const { startChatLabelsScheduler } = await import("./lib/chatLabels/scheduler");
+  startChatLabelsScheduler();
 }

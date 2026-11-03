@@ -175,7 +175,12 @@ export type SyncTypeStatus = {
 
 /** The Meta syncs run by runAllSyncs. */
 export const META_SYNC_TYPES = ["page", "ads", "leads", "conversations", "comments"];
-/** Every sync type with SyncRun rows; "westore" runs on its own scheduler (lib/westore/scheduler.ts). */
+/**
+ * The sync types the Settings page and the freshness banner track; "westore" runs on its own
+ * scheduler (lib/westore/scheduler.ts). "chat_labels" (lib/chatLabels/scheduler.ts) is left out on
+ * purpose: it is off on most servers and paused until its calibration, and the banner would show
+ * that as stale data. Its runs are visible through the MCP get_sync_status tool.
+ */
 export const SYNC_TYPES = [...META_SYNC_TYPES, "westore"];
 
 /** Latest SyncRun per sync type (page/ads/leads/conversations), null where a type has never run. */
