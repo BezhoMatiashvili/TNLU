@@ -193,3 +193,18 @@ test("the stored episode start is read leniently", () => {
   assert.equal(storedEpisodeStart({ episodeStart: "yesterday" }), null);
   assert.equal(storedEpisodeStart(null), null);
 });
+
+test("a page_bot message counts as the bot's only when the reply log has it; the rest are the owner's", async () => {
+  const { asOwnerUnlessBotReply } = await import("@/lib/chatLabels/facts");
+  const rows = [
+    { senderType: "page_bot", messageId: "m_reply", conversationId: "t_1", messageText: "250 ₾" },
+    { senderType: "page_bot", messageId: "m_campaign", conversationId: "t_1", messageText: "მხოლოდ დღეს 220 ₾" },
+    { senderType: "page_bot", conversationId: "t_1", messageText: "no id" },
+    { senderType: "customer", messageId: "m_c", conversationId: "t_1", messageText: "?" },
+    { senderType: "page_bot", messageId: "m_photo", conversationId: "t_1", messageText: "[photo] Solar 4G camera (sku=solar-4g)" },
+    { senderType: "page_bot", messageId: "m_web", conversationId: "web:abc", messageText: "250 ₾, მიწოდება უფასოა" },
+    { senderType: "page_bot", messageId: "m_empty", conversationId: "t_1", messageText: "" },
+  ];
+  const out = asOwnerUnlessBotReply(rows, new Set(["m_reply"]));
+  assert.deepEqual(out.map((m) => m.senderType), ["page_bot", "page_human", "page_bot", "customer", "page_bot", "page_bot", "page_bot"]);
+});

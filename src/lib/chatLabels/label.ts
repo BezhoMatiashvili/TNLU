@@ -170,7 +170,7 @@ export type LabelDb = FactsDb & {
 const asJson = (value: unknown) => value as Prisma.InputJsonValue;
 
 /** The app's Prisma client, or a transaction of it (a check that must leave no rows behind). */
-export type LabelClient = Pick<typeof prisma, "message" | "order" | "conversation" | "conversationLabel" | "syncRun">;
+export type LabelClient = Pick<typeof prisma, "message" | "order" | "conversation" | "conversationLabel" | "syncRun" | "botReplyAttempt">;
 
 export function prismaLabelDbFor(client: LabelClient): LabelDb {
   return {

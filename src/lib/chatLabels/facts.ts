@@ -34,7 +34,7 @@ export const EPISODE_GAP_MS = 14 * DAY_MS;
 export const ORDER_LEAD_MS = DAY_MS;
 
 /** The Message columns facts and transcripts read. */
-export type FactsMessageRow = TranscriptMessage & { conversationId: string; createdTime: Date };
+export type FactsMessageRow = TranscriptMessage & { conversationId: string; createdTime: Date; messageId?: string };
 
 /** The Order columns the facts read: the facts-only pass loads these for every chat order, every run. */
 export type OrderFactRow = {
@@ -233,6 +233,11 @@ export type FactsDb = {
   ordersFor(conversationIds: string[]): Promise<FactsOrderRow[]>;
   /** Conversation.participantName of these chats (the name Meta shows), for masking. */
   participantNames(conversationIds: string[]): Promise<{ conversationId: string; participantName: string | null }[]>;
+  /**
+   * Which of these page_bot message ids are bot ANSWERS (they appear as bot_reply_attempt.sentMessageId).
+   * Optional: without it every page_bot message counts as the bot's.
+   */
+  botReplyMessageIds?(messageIds: string[]): Promise<string[]>;
 };
 
 /** What the facts-only pass reads of every chat order. */
@@ -254,7 +259,7 @@ export const FACTS_ORDER_SELECT = {
 } as const;
 
 /** The app's Prisma client, or a transaction of it (a check that must leave no rows behind). */
-export type FactsClient = Pick<typeof prisma, "message" | "order" | "conversation">;
+export type FactsClient = Pick<typeof prisma, "message" | "order" | "conversation" | "botReplyAttempt">;
 
 export function prismaFactsDbFor(client: FactsClient): FactsDb {
   return {
@@ -262,7 +267,7 @@ export function prismaFactsDbFor(client: FactsClient): FactsDb {
     messagesFor: (conversationIds) =>
       client.message.findMany({
         where: { conversationId: { in: conversationIds } },
-        select: { conversationId: true, senderType: true, messageText: true, rawJson: true, createdTime: true },
+        select: { conversationId: true, messageId: true, senderType: true, messageText: true, rawJson: true, createdTime: true },
         orderBy: [{ conversationId: "asc" }, { createdTime: "asc" }, { messageId: "asc" }],
       }),
     ordersFor: (conversationIds) =>
@@ -272,7 +277,47 @@ export function prismaFactsDbFor(client: FactsClient): FactsDb {
         where: { conversationId: { in: conversationIds } },
         select: { conversationId: true, participantName: true },
       }),
+    // By sentMessageId, not conversationId: private replies to comments have no conversationId.
+    botReplyMessageIds: async (messageIds) => {
+      const out: string[] = [];
+      for (let i = 0; i < messageIds.length; i += 1_000) {
+        const rows = await client.botReplyAttempt.findMany({
+          where: { sentMessageId: { in: messageIds.slice(i, i + 1_000) } },
+          select: { sentMessageId: true },
+        });
+        for (const row of rows) if (row.sentMessageId) out.push(row.sentMessageId);
+      }
+      return out;
+    },
   };
+}
+
+/**
+ * A page_bot row is the bot's ANSWER only when the reply log has it (bot_reply_attempt.sentMessageId).
+ * The rest went out through the bot's send path on the owner's say-so, e.g. the approved 220₾ offer
+ * DMs (21 such rows since 10/24, none in the log): they are the owner's words, so the transcript
+ * shows them as "owner" and Jev's botMistake never blames the bot for them. Exported for tests.
+ */
+export function asOwnerUnlessBotReply<T extends { senderType: string; messageId?: string; conversationId?: string; messageText?: string | null }>(
+  messages: readonly T[],
+  botReplyIds: ReadonlySet<string>,
+): T[] {
+  return messages.map((m) => (isOwnerSentBotRow(m, botReplyIds) ? { ...m, senderType: "page_human" } : m));
+}
+
+/** The bot's photo sends are stored as "[photo] <product> (sku=…)" (lib/inventory/botTool.ts photoLabel). */
+const BOT_PHOTO_PREFIX = "[photo]";
+
+/**
+ * Only Messenger TEXT rows can be owner-sent through the bot's path. Website chats (web:*) log their
+ * replies differently, and photo rows are the bot's own sends without a reply-log row of their own:
+ * both stay the bot's (checked on the 10/31 dump: 67 web and 56 photo rows vs 7 campaign DMs).
+ */
+function isOwnerSentBotRow(m: { senderType: string; messageId?: string; conversationId?: string; messageText?: string | null }, botReplyIds: ReadonlySet<string>): boolean {
+  if (m.senderType !== "page_bot" || !m.messageId || botReplyIds.has(m.messageId)) return false;
+  if (m.conversationId?.startsWith("web:")) return false;
+  const text = (m.messageText ?? "").trim();
+  return text !== "" && !text.startsWith(BOT_PHOTO_PREFIX);
 }
 
 export const prismaFactsDb: FactsDb = prismaFactsDbFor(prisma);
@@ -298,12 +343,17 @@ export async function loadChatFacts(
   const db = opts.db ?? prismaFactsDb;
   const ids = [...new Set(conversationIds)];
   if (ids.length === 0) return new Map();
-  const [messages, orders, participants, isTest] = await Promise.all([
+  const [loadedMessages, orders, participants, isTest] = await Promise.all([
     db.messagesFor(ids),
     db.ordersFor(ids),
     db.participantNames(ids),
     opts.isTest ? Promise.resolve(opts.isTest) : db.exclusions().then(isTestFrom),
   ]);
+  const botMessageIds = loadedMessages.filter((m) => m.senderType === "page_bot" && m.messageId).map((m) => m.messageId!);
+  const messages =
+    db.botReplyMessageIds && botMessageIds.length > 0
+      ? asOwnerUnlessBotReply(loadedMessages, new Set(await db.botReplyMessageIds(botMessageIds)))
+      : loadedMessages;
   const messagesById = new Map<string, FactsMessageRow[]>();
   for (const message of messages) {
     const list = messagesById.get(message.conversationId);
