@@ -89,3 +89,9 @@ test("Georgian mobile numbers in customer text", () => {
   for (const s of ["599213815", "555 52 54 46", "+995 593-140-117", "ტელ: 571141913"]) assert.ok(containsPhone(s), s);
   for (const s of ["250 ლარი", "კამერა 150₾", "64GB", "2026-11-03", "t_1155984556754222", "5 ცალი 250"]) assert.ok(!containsPhone(s), s);
 });
+
+test("botMistake judges the bot's own messages only, never the owner's", () => {
+  const q = CHAT_QUESTIONS.botMistake;
+  assert.match(q.instructions, /BOT \(messages marked bot\)/);
+  assert.match(q.instructions, /Ignore the owner's messages/);
+});

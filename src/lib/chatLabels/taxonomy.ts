@@ -76,10 +76,12 @@ export const CHAT_QUESTIONS = defineQuestions({
     "Too expensive, asks for a discount, or compares with a cheaper offer.",
     "No price objection.",
   ),
+  // The bot only: the owner's own messages (speaker "owner": manual answers, approved special
+  // offers sent as the Page) are never its mistakes, even when they quote another price.
   botMistake: yesNo(
-    "Did the shop (bot or staff) say something wrong or contradictory?",
-    "It confirmed then took back (e.g. an order, then 'out of stock'), gave two prices, promised the impossible, or ignored the question.",
-    "The shop's answers are consistent and on point.",
+    "Did the BOT (messages marked bot) say something wrong or contradictory? Ignore the owner's messages, including prices or offers the owner gave.",
+    "A bot message confirmed then took back (e.g. an order, then 'out of stock'), gave two prices, promised the impossible, or ignored the question.",
+    "The bot's answers are consistent and on point, or only the owner's messages differ.",
   ),
 });
 
