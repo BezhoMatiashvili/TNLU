@@ -254,9 +254,15 @@ model Conversation {
   botEnabled      Boolean  @default(false)
   rawJson         Json
   syncedAt        DateTime @default(now())
+  /// Written only by the conversations sync, and only after every message page of the thread
+  /// was stored: the Graph updated_time those messages cover. The incremental walk skips a thread
+  /// whose updated_time is not newer. Null = never fully synced (the walk fetches it). Never set
+  /// by the webhook, which stores single messages and would hide the rest of the thread.
+  messagesSyncedAt DateTime?
 
   messages Message[]
   analysis ConversationAnalysis?
+  label    ConversationLabel?
 
   @@index([updatedTime])
   // Looked up by the messaging webhook, which only ever has the sender's PSID (never
@@ -389,6 +395,43 @@ model ConversationAnalysis {
 
   @@index([outcomeTier])
   @@map("conversation_analysis")
+}
+
+/// What a finished chat was, one row per Conversation (src/lib/chatLabels). Written only by the
+/// chat-labels job and its backfill script. The sale stages come from the chat's orders (the DB is
+/// the truth, a model never overrides an order); Jev (typesafe/jev-1.13, typed questions with
+/// zod-validated answers) decides the rest. A chat is relabeled when a new message arrives
+/// (lastMessageAt changes) and recomputed without a model call when its orders change (factsHash).
+model ConversationLabel {
+  id                   String       @id @default(uuid())
+  conversationId       String       @unique
+  conversation         Conversation @relation(fields: [conversationId], references: [conversationId], onDelete: Cascade)
+  /// sale_delivered | sale_booked | cancelled_lost | hot_lead | request | issue | support | other
+  category             String
+  /// Any of: issue, support, needsReply, wantsInstallation, priceObjection, botMistake, leftPhone.
+  flags                String[]     @default([])
+  /// The kind of camera the chat is about (PRODUCT_TYPE_V2 keys), null when never said.
+  productInterest      String?
+  /// Jev's typed answers with probabilities; null when no model call was needed (no customer text).
+  answers              Json?
+  /// The facts of the chat's latest episode when labeled: { episodeStart, orders: [{ orderNumber, status,
+  /// totalGel }], earlierOrderNumbers } (older rows may hold the plain orders array).
+  orderFacts           Json
+  factsHash            String
+  /// Newest message the label was computed from (the relabel watermark).
+  lastMessageAt        DateTime
+  messageCount         Int
+  customerMessageCount Int
+  model                String?
+  costUsd              Decimal?     @db.Decimal(10, 6)
+  /// "auto" (scheduler), "backfill" (script) or "facts" (recomputed from orders, no model call).
+  source               String
+  labeledAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  @@index([category, lastMessageAt])
+  @@index([lastMessageAt])
+  @@map("conversation_label")
 }
 
 model SyncRun {
