@@ -8,7 +8,7 @@ import { BTN_SECONDARY } from "@/components/ui/styles";
 
 type SyncJobResult = {
   type: string;
-  status: "success" | "error";
+  status: "success" | "error" | "skipped";
   recordsSynced: number;
   errorMessage?: string;
 };
@@ -45,7 +45,8 @@ export function SyncNowButton() {
         <ul className="flex flex-col gap-1 text-xs">
           {results.map((r) => (
             <li key={r.type} className="flex items-start gap-2">
-              <Badge variant={r.status === "success" ? "success" : "critical"}>{r.type}</Badge>
+              {/* "skipped" = that sync was already running or not due yet: nothing is wrong. */}
+              <Badge variant={r.status === "success" ? "success" : r.status === "skipped" ? "neutral" : "critical"}>{r.type}</Badge>
               {/* Graph errors can carry long URLs and trace ids: wrap them rather than widen the page.
                   mt-0.5 centres the first line on the badge. */}
               <span className="mt-0.5 min-w-0 text-foreground-muted wrap-anywhere">

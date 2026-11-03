@@ -1,16 +1,30 @@
 import { prisma } from "@/lib/db";
-import { graphPaginate, getPageAccessToken, requireEnv } from "@/lib/meta/client";
+import { describeError, graphPaginate, getPageAccessToken, requireEnv } from "@/lib/meta/client";
 
-type LeadgenForm = { id: string; name?: string };
+export type LeadgenForm = { id: string; name?: string };
 
 type LeadFieldDatum = { name: string; values: string[] };
 
-type LeadFields = {
+export type LeadFields = {
   id: string;
   created_time: string;
   ad_id?: string;
   campaign_id?: string;
   field_data: LeadFieldDatum[];
+};
+
+export const FAILED_FORMS_CAP = 50;
+
+export type FailedForm = { id: string; name: string | null; error: string };
+
+/** The run's bookkeeping, stored as the SyncRun's rawLog. */
+export type LeadsSyncLog = { forms: number; failed: number; failedForms: FailedForm[] };
+
+export type LeadsSyncDeps = {
+  pageId: string;
+  listForms: () => AsyncIterable<LeadgenForm[]>;
+  listLeads: (formId: string) => AsyncIterable<LeadFields[]>;
+  upsertLead: (pageId: string, form: LeadgenForm, lead: LeadFields) => Promise<void>;
 };
 
 function extractContact(fieldData: LeadFieldDatum[]) {
@@ -20,6 +34,84 @@ function extractContact(fieldData: LeadFieldDatum[]) {
     email: get("email") ?? null,
     phone: get("phone_number") ?? get("phone") ?? null,
   };
+}
+
+async function prismaUpsertLead(pageId: string, form: LeadgenForm, lead: LeadFields): Promise<void> {
+  const { fullName, email, phone } = extractContact(lead.field_data);
+  const hasContactInfo = Boolean(email || phone);
+
+  await prisma.lead.upsert({
+    where: { leadId: lead.id },
+    create: {
+      leadId: lead.id,
+      pageId,
+      formId: form.id,
+      formName: form.name ?? null,
+      campaignId: lead.campaign_id ?? null,
+      adId: lead.ad_id ?? null,
+      createdTime: new Date(lead.created_time),
+      fullName,
+      email,
+      phone,
+      hasContactInfo,
+      rawFieldData: lead.field_data,
+      rawJson: lead,
+    },
+    update: {
+      fullName,
+      email,
+      phone,
+      hasContactInfo,
+      rawFieldData: lead.field_data,
+      rawJson: lead,
+    },
+  });
+}
+
+/** The walk's bookkeeping rides on the error it stops with, so the failed run's row still lists the forms. */
+function withRawLog(err: unknown, log: LeadsSyncLog): Error {
+  const error = err instanceof Error ? err : new Error(String(err));
+  return Object.assign(error, { rawLog: log });
+}
+
+/**
+ * Every form's leads, one form at a time and each on its own: a form Meta won't serve (archived, an
+ * ad account this token lost) is recorded and the rest still sync. The job fails only when every
+ * form failed — then nothing was collected, and that is what a failed run must say.
+ */
+export async function walkLeads(deps: LeadsSyncDeps): Promise<{ recordsSynced: number; rawLog: LeadsSyncLog }> {
+  const log: LeadsSyncLog = { forms: 0, failed: 0, failedForms: [] };
+  let recordsSynced = 0;
+
+  try {
+    for await (const formsPage of deps.listForms()) {
+      for (const form of formsPage) {
+        log.forms += 1;
+        try {
+          for await (const leadsPage of deps.listLeads(form.id)) {
+            for (const lead of leadsPage) {
+              await deps.upsertLead(deps.pageId, form, lead);
+              recordsSynced += 1;
+            }
+          }
+        } catch (err) {
+          log.failed += 1;
+          if (log.failedForms.length < FAILED_FORMS_CAP) {
+            log.failedForms.push({ id: form.id, name: form.name ?? null, error: describeError(err).slice(0, 300) });
+          }
+        }
+      }
+    }
+  } catch (err) {
+    // The forms listing itself failed: there is no way to go on.
+    throw withRawLog(err, log);
+  }
+
+  if (log.forms > 0 && log.failed === log.forms) {
+    const first = log.failedForms[0];
+    throw withRawLog(new Error(`all ${log.forms} lead form(s) failed — first, form ${first?.id}: ${first?.error}`), log);
+  }
+  return { recordsSynced, rawLog: log };
 }
 
 /**
@@ -35,55 +127,22 @@ function extractContact(fieldData: LeadFieldDatum[]) {
  * returns zero, re-check the Page's leadgen_forms directly before assuming
  * this is the same pre-existing access gap.
  */
-export async function syncLeads(): Promise<{ recordsSynced: number }> {
+export async function syncLeads(): Promise<{ recordsSynced: number; rawLog: LeadsSyncLog }> {
   const pageId = requireEnv("META_PAGE_ID");
   const pageToken = await getPageAccessToken(pageId);
-  let recordsSynced = 0;
 
-  for await (const formsPage of graphPaginate<LeadgenForm>(`${pageId}/leadgen_forms`, {
-    accessToken: pageToken,
-    params: { fields: "name" },
-  })) {
-    for (const form of formsPage) {
-      for await (const leadsPage of graphPaginate<LeadFields>(`${form.id}/leads`, {
+  return walkLeads({
+    pageId,
+    listForms: () =>
+      graphPaginate<LeadgenForm>(`${pageId}/leadgen_forms`, {
+        accessToken: pageToken,
+        params: { fields: "name" },
+      }),
+    listLeads: (formId) =>
+      graphPaginate<LeadFields>(`${formId}/leads`, {
         accessToken: pageToken,
         params: { fields: "created_time,ad_id,campaign_id,field_data" },
-      })) {
-        for (const lead of leadsPage) {
-          const { fullName, email, phone } = extractContact(lead.field_data);
-          const hasContactInfo = Boolean(email || phone);
-
-          await prisma.lead.upsert({
-            where: { leadId: lead.id },
-            create: {
-              leadId: lead.id,
-              pageId,
-              formId: form.id,
-              formName: form.name ?? null,
-              campaignId: lead.campaign_id ?? null,
-              adId: lead.ad_id ?? null,
-              createdTime: new Date(lead.created_time),
-              fullName,
-              email,
-              phone,
-              hasContactInfo,
-              rawFieldData: lead.field_data,
-              rawJson: lead,
-            },
-            update: {
-              fullName,
-              email,
-              phone,
-              hasContactInfo,
-              rawFieldData: lead.field_data,
-              rawJson: lead,
-            },
-          });
-          recordsSynced += 1;
-        }
-      }
-    }
-  }
-
-  return { recordsSynced };
+      }),
+    upsertLead: prismaUpsertLead,
+  });
 }

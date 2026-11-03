@@ -5,6 +5,7 @@ import { runAllSyncs } from "@/lib/sync/runAll";
 // app except /api/ads/* (which the MCP server also calls, hence its extra token check).
 export async function POST() {
   const results = await runAllSyncs();
-  const ok = results.every((r) => r.status === "success");
+  // "skipped" = that sync was already running (e.g. the scheduler's round): nothing failed.
+  const ok = results.every((r) => r.status !== "error");
   return NextResponse.json({ ok, results }, { status: ok ? 200 : 207 });
 }

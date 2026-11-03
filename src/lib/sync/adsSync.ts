@@ -1,6 +1,16 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { graphRequest, graphPaginate, getPageAccessToken, requireEnv } from "@/lib/meta/client";
+import {
+  describeError,
+  graphErrorKind,
+  graphPaginate,
+  graphRequest,
+  getPageAccessToken,
+  MetaApiError,
+  requireEnv,
+  type GraphErrorKind,
+} from "@/lib/meta/client";
+import { addDaysToKey, TBILISI_TZ } from "@/lib/dashboard/tbilisi";
 import { getCampaignKeywords, matchesKeywords } from "./campaignScope";
 
 type AdAccountFields = {
@@ -120,11 +130,121 @@ function toNumber(value: string | undefined): number | null {
   return value !== undefined ? Number(value) : null;
 }
 
-function dateOnly(dateStr: string): Date {
+/**
+ * A Meta day ("YYYY-MM-DD", in the ad account's timezone) as the @db.Date the insight row is keyed
+ * on — so (adId, date) stays one row per ad per account day, and today's row is overwritten by
+ * every refresh instead of piling up.
+ */
+export function dateOnly(dateStr: string): Date {
   return new Date(`${dateStr}T00:00:00.000Z`);
 }
 
-export async function syncAds(datePreset: string = "last_30d"): Promise<{ recordsSynced: number }> {
+/** Days of insights each sync re-reads: Meta restates ad results up to ~28 days back. */
+export const INSIGHTS_WINDOW_DAYS = 30;
+
+/** The calendar day ("YYYY-MM-DD") `at` falls on in an IANA timezone. Throws RangeError for an unknown zone. */
+export function dayKeyInTimeZone(at: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+/**
+ * The rolling insights window: the last INSIGHTS_WINDOW_DAYS days up to and INCLUDING today, as days
+ * of the ad account's own timezone — the one Meta buckets the account's days in, so every row's
+ * date_start is a day of this window. It replaces date_preset=last_30d, which ends yesterday: today's
+ * spend was never stored. An unknown zone name falls back to Tbilisi, TNLU's account timezone.
+ */
+export function insightsTimeRange(timeZone: string | null | undefined, now: Date): { since: string; until: string } {
+  let until: string;
+  try {
+    until = dayKeyInTimeZone(now, timeZone || TBILISI_TZ);
+  } catch {
+    until = dayKeyInTimeZone(now, TBILISI_TZ);
+  }
+  return { since: addDaysToKey(until, -(INSIGHTS_WINDOW_DAYS - 1)), until };
+}
+
+/**
+ * The date params of every insights request for one account. An explicit preset wins — `--full-history`
+ * passes "maximum". The window is computed once per account, so the daily and both breakdown queries
+ * cover the same days even when a sync runs across midnight. time_range is JSON: graphRequest sends
+ * String(value).
+ */
+export function insightsDateParams(
+  datePreset: string | undefined,
+  timeZone: string | null | undefined,
+  now: Date,
+): { date_preset: string } | { time_range: string } {
+  return datePreset ? { date_preset: datePreset } : { time_range: JSON.stringify(insightsTimeRange(timeZone, now)) };
+}
+
+/** A configured ad account that could not be read, as the SyncRun's rawLog lists it. */
+export type FailedAdAccount = { id: string; kind: GraphErrorKind; code?: number; subcode?: number; error: string };
+
+/** "act_123" and "123" name the same ad account, and env values get written both ways. */
+export function sameAdAccount(a: string, b: string): boolean {
+  const bare = (id: string) => id.trim().replace(/^act_/, "");
+  return bare(a) === bare(b);
+}
+
+function failedAdAccount(id: string, err: unknown): FailedAdAccount {
+  const meta = err instanceof MetaApiError ? err : null;
+  return {
+    id,
+    kind: graphErrorKind(err),
+    ...(meta?.code !== undefined ? { code: meta.code } : {}),
+    ...(meta?.subcode !== undefined ? { subcode: meta.subcode } : {}),
+    error: describeError(err).slice(0, 300),
+  };
+}
+
+/** The accounts ride on the error the run stops with, so the failed run's row still lists them. */
+function withRawLog(err: Error, failedAccounts: FailedAdAccount[]): Error {
+  return Object.assign(err, { rawLog: { failedAccounts } });
+}
+
+/**
+ * Reads every configured ad account before any of them is synced. A failed read used to be skipped
+ * silently, whatever the reason. A dead token (#190), a rate limit (#17, #80004) or a lost asset then
+ * ended in a "successful" run that synced nothing, and Ads showed as fresh while spend, statuses and
+ * budgets went stale.
+ *  - The dedicated TNLU account must be readable. If it isn't, the run fails at once, with Meta's
+ *    reason in the message itself: the MCP's sync_ads_now reports err.message alone.
+ *  - Any other account is a read-only extra, such as a shared personal account this System User may
+ *    never have been assigned. Its failure is listed in failedAccounts and the others still sync.
+ *  - When every account fails, the run fails.
+ */
+export async function readAdAccounts<T>(
+  adAccountIds: readonly string[],
+  dedicatedAccountId: string,
+  read: (adAccountId: string) => Promise<T>,
+): Promise<{ accounts: { adAccountId: string; account: T }[]; failedAccounts: FailedAdAccount[] }> {
+  const accounts: { adAccountId: string; account: T }[] = [];
+  const failedAccounts: FailedAdAccount[] = [];
+  for (const adAccountId of adAccountIds) {
+    try {
+      accounts.push({ adAccountId, account: await read(adAccountId) });
+    } catch (err) {
+      failedAccounts.push(failedAdAccount(adAccountId, err));
+      if (sameAdAccount(adAccountId, dedicatedAccountId)) {
+        const message = `the TNLU ad account ${adAccountId} could not be read: ${describeError(err)}`;
+        throw withRawLog(new Error(message, { cause: err }), failedAccounts);
+      }
+    }
+  }
+  if (accounts.length === 0 && failedAccounts.length > 0) {
+    const [first] = failedAccounts;
+    throw withRawLog(new Error(`all ${failedAccounts.length} ad account(s) failed — first, ${first.id}: ${first.error}`), failedAccounts);
+  }
+  return { accounts, failedAccounts };
+}
+
+/**
+ * @param datePreset a Graph date_preset to use instead of the rolling window that ends today
+ *   (runAll passes "maximum" for `--full-history`; every other caller passes nothing).
+ */
+export async function syncAds(datePreset?: string): Promise<{ recordsSynced: number; rawLog: Record<string, unknown> }> {
   const adAccountIds = requireEnv("META_AD_ACCOUNT_IDS")
     .split(",")
     .map((s) => s.trim())
@@ -136,21 +256,17 @@ export async function syncAds(datePreset: string = "last_30d"): Promise<{ record
   const syncedPostIds = new Set<string>();
 
   let recordsSynced = 0;
+  // Which days each account's insights covered, for the SyncRun row.
+  const windows: Record<string, unknown> = {};
 
-  for (const adAccountId of adAccountIds) {
-    let account: AdAccountFields;
-    try {
-      account = await graphRequest<AdAccountFields>(adAccountId, {
-        params: { fields: "name,currency,timezone_name,account_status,business" },
-      });
-    } catch {
-      // Not every configured ad account is necessarily a Business Asset this
-      // System User can read (e.g. a shared/personal account never assigned to
-      // the business) — skip it rather than fail the whole sync run.
-      continue;
-    }
+  const { accounts, failedAccounts } = await readAdAccounts(adAccountIds, dedicatedAccountId, (adAccountId) =>
+    graphRequest<AdAccountFields>(adAccountId, {
+      params: { fields: "name,currency,timezone_name,account_status,business" },
+    }),
+  );
 
-    const isDedicated = adAccountId === dedicatedAccountId;
+  for (const { adAccountId, account } of accounts) {
+    const isDedicated = sameAdAccount(adAccountId, dedicatedAccountId);
 
     await prisma.adAccount.upsert({
       where: { adAccountId: account.id },
@@ -174,6 +290,9 @@ export async function syncAds(datePreset: string = "last_30d"): Promise<{ record
       },
     });
     recordsSynced += 1;
+
+    const dateParams = insightsDateParams(datePreset, account.timezone_name, new Date());
+    windows[account.id] = "time_range" in dateParams ? JSON.parse(dateParams.time_range) : dateParams.date_preset;
 
     for await (const page of graphPaginate<CampaignFields>(`${adAccountId}/campaigns`, {
       params: {
@@ -270,13 +389,13 @@ export async function syncAds(datePreset: string = "last_30d"): Promise<{ record
     }
 
     // Attribution restatement window: Meta revises ad-level results up to ~28 days
-    // back, so every sync re-fetches and UPSERTs the trailing 30-day window on
-    // (adId, date) rather than appending — never treat this as append-only.
+    // back, so every sync re-fetches and UPSERTs the trailing 30-day window (today
+    // included) on (adId, date) rather than appending — never treat this as append-only.
     for await (const page of graphPaginate<InsightFields>(`${adAccountId}/insights`, {
       params: {
         level: "ad",
         time_increment: "1",
-        date_preset: datePreset,
+        ...dateParams,
         fields: "ad_id,adset_id,campaign_id,spend,impressions,clicks,actions,cpc,cpm,ctr,reach",
       },
     })) {
@@ -342,7 +461,7 @@ export async function syncAds(datePreset: string = "last_30d"): Promise<{ record
           params: {
             level: "ad",
             time_increment: "1",
-            date_preset: datePreset,
+            ...dateParams,
             breakdowns: breakdownParam,
             fields: "ad_id,adset_id,campaign_id,spend,impressions,clicks,actions,cpc,cpm,ctr,reach",
           },
@@ -407,5 +526,5 @@ export async function syncAds(datePreset: string = "last_30d"): Promise<{ record
     }
   }
 
-  return { recordsSynced };
+  return { recordsSynced, rawLog: { insightsWindow: windows, failedAccounts } };
 }

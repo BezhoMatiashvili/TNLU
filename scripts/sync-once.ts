@@ -15,8 +15,9 @@ const REQUIRED_ENV = [
 ] as const;
 
 // `--full-history` re-pulls the entire available ad-insights window
-// (date_preset=maximum) instead of the default rolling last_30d — use this to
-// backfill/verify complete historical ad spend, e.g. after a fresh DB.
+// (date_preset=maximum) instead of the default rolling 30 days ending today, and
+// walks every conversation in full instead of only the threads that changed — use
+// this to backfill/verify complete history, e.g. after a fresh DB.
 const fullHistory = process.argv.includes("--full-history");
 
 async function main() {
@@ -33,6 +34,8 @@ async function main() {
   for (const r of results) {
     if (r.status === "success") {
       console.log(`[${r.type}] synced ${r.recordsSynced} records`);
+    } else if (r.status === "skipped") {
+      console.log(`[${r.type}] ${r.errorMessage}`);
     } else {
       console.error(`[${r.type}] failed: ${r.errorMessage}`);
     }
