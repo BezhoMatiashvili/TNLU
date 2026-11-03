@@ -16,6 +16,25 @@ export class DashboardApiError extends Error {
 }
 
 /**
+ * The dashboard did not answer in time. The request may still have been applied: callers that
+ * can (on/off writes) re-read the live state instead of reporting a plain failure.
+ */
+export class DashboardTimeoutError extends Error {
+  constructor(
+    message: string,
+    readonly timeoutMs: number,
+  ) {
+    super(message);
+    this.name = "DashboardTimeoutError";
+  }
+}
+
+/** On/off writes are one Graph call plus an audit row: 60 s is generous and well under the 230 s MCP limit. */
+export const STATUS_WRITE_TIMEOUT_MS = 60_000;
+/** Everything else (Westore sends, catalog writes) stays under the bridge's 230 s tool-call limit. */
+const DEFAULT_TIMEOUT_MS = 200_000;
+
+/**
  * All writes go through the dashboard's own API routes over HTTP,
  * never a direct Marketing API call from this process — one implementation
  * of scope enforcement, the ADS_WRITE_ENABLED double-gate, and the
@@ -27,6 +46,7 @@ export async function dashboardRequest(
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<unknown> {
   const internalToken = process.env.INTERNAL_API_TOKEN;
   if (!internalToken) {
@@ -39,8 +59,15 @@ export async function dashboardRequest(
       method,
       headers: { "Content-Type": "application/json", "x-internal-api-token": internalToken },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
+    if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      throw new DashboardTimeoutError(
+        `The dashboard did not answer ${method} ${path} within ${Math.round(timeoutMs / 1000)} s; the request may or may not have been applied.`,
+        timeoutMs,
+      );
+    }
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(
       `Could not reach the dashboard at ${DASHBOARD_URL} — is it running (\`npm run dev\` or \`npm run start\`)? (${message})`,
@@ -54,8 +81,8 @@ export async function dashboardRequest(
   return json;
 }
 
-function callDashboardApi(path: string, body: unknown): Promise<unknown> {
-  return dashboardRequest("POST", path, body);
+function callDashboardApi(path: string, body: unknown, timeoutMs?: number): Promise<unknown> {
+  return dashboardRequest("POST", path, body, timeoutMs);
 }
 
 export type CreateCampaignArgs = {
@@ -71,11 +98,11 @@ export function createCampaignTool(args: CreateCampaignArgs) {
 }
 
 export function pauseCampaignTool(campaignId: string, adAccountId: string, confirm: boolean) {
-  return callDashboardApi(`/api/ads/campaigns/${campaignId}`, { action: "pause", adAccountId, confirm });
+  return callDashboardApi(`/api/ads/campaigns/${campaignId}`, { action: "pause", adAccountId, confirm }, STATUS_WRITE_TIMEOUT_MS);
 }
 
 export function resumeCampaignTool(campaignId: string, adAccountId: string, confirm: boolean) {
-  return callDashboardApi(`/api/ads/campaigns/${campaignId}`, { action: "resume", adAccountId, confirm });
+  return callDashboardApi(`/api/ads/campaigns/${campaignId}`, { action: "resume", adAccountId, confirm }, STATUS_WRITE_TIMEOUT_MS);
 }
 
 export type DuplicateAdArgs = {
@@ -103,12 +130,12 @@ export function inspectAdTool(adId: string) {
 
 /** Pauses one ad directly — the companion to duplicate_ad for retiring the ad it replaced. */
 export function pauseAdTool(adId: string, adAccountId: string, confirm: boolean) {
-  return callDashboardApi(`/api/ads/ads/${adId}`, { action: "pause", adAccountId, confirm });
+  return callDashboardApi(`/api/ads/ads/${adId}`, { action: "pause", adAccountId, confirm }, STATUS_WRITE_TIMEOUT_MS);
 }
 
 /** Activates one ad directly — duplicate_ad always creates its new ad PAUSED, this is the step to launch it. */
 export function resumeAdTool(adId: string, adAccountId: string, confirm: boolean) {
-  return callDashboardApi(`/api/ads/ads/${adId}`, { action: "resume", adAccountId, confirm });
+  return callDashboardApi(`/api/ads/ads/${adId}`, { action: "resume", adAccountId, confirm }, STATUS_WRITE_TIMEOUT_MS);
 }
 
 export function updateBudgetTool(

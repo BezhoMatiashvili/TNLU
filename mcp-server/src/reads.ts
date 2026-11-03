@@ -6,7 +6,22 @@ import { listPurchaseOrders, getPurchaseOrder } from "../../src/lib/purchasing/o
 import { listSuppliers } from "../../src/lib/purchasing/suppliers";
 import { isPoStatus } from "../../src/lib/purchasing/status";
 import { getRestockPlan } from "../../src/lib/purchasing/restock";
+import { formatTime } from "../../src/lib/dashboard/format";
+import type { IsTest } from "../../src/lib/dashboard/filters";
+import { isTestFrom, loadExclusions } from "../../src/lib/dashboard/orders";
+import { cashDateOf, classifyOrder, isBooked, type OrderOutcome } from "../../src/lib/dashboard/outcome";
+import { addDaysToKey, dayStartFromKey, isDayKey, tbilisiDayKey } from "../../src/lib/dashboard/tbilisi";
 import { estimateTokens } from "./result.js";
+
+/** "2026-10-30 23:30": an instant as the owner reads it, on the Tbilisi clock. */
+export function tbilisiStamp(at: Date): string {
+  return `${tbilisiDayKey(at)} ${formatTime(at)}`;
+}
+
+/** Whole minutes from `at` to `now` (never negative), or null when there is no `at`. */
+export function minutesSince(at: Date | null | undefined, now: Date): number | null {
+  return at ? Math.max(0, Math.round((now.getTime() - at.getTime()) / 60_000)) : null;
+}
 
 /**
  * Every Prisma-mapped table. Dedicated tools cover the usual questions;
@@ -476,6 +491,11 @@ const SCOPE_NOTE =
   "submissions only. The account is shared with other businesses: scope tnlu keeps TNLU's ads (campaign override, " +
   "else the promoted post is on TNLU's Page); totals shows every scope so they reconcile with the account.";
 
+/** The ads sync stores today's spend so far too (re-read about every 15 min), so it must not be counted twice. */
+const TODAY_PARTIAL_NOTE =
+  "Today's day, when listed, is today so far as of the last ads sync, not a whole day: to use get_today's live " +
+  "spend for today instead, leave that day out — never add both.";
+
 export async function getAdPerformance(opts: { campaignId?: string; days?: number; scope?: "tnlu" | "all" } = {}) {
   const days = opts.days ?? 30;
   const scope = opts.scope ?? "tnlu";
@@ -541,7 +561,7 @@ export async function getAdPerformance(opts: { campaignId?: string; days?: numbe
       .map(([key, t]) => ({ campaignId: key.split("|")[0], name: campaignName(key.split("|")[0]), scope: t.scope, ...finish(t) }))
       .sort((a, b) => b.spend - a.spend),
     daily: [...byDay.entries()].map(([date, t]) => ({ date, ...finish(t) })).sort((a, b) => b.date.localeCompare(a.date)),
-    note: SCOPE_NOTE,
+    note: `${SCOPE_NOTE} ${TODAY_PARTIAL_NOTE}`,
   };
 }
 
@@ -608,6 +628,12 @@ export async function getAdDemographics(opts: { campaignId?: string; days?: numb
   };
 }
 
+/**
+ * What the finished chat was (conversation_label, written ~24 h after its last message): the
+ * category, flags and product. Null until the chat has been labeled.
+ */
+const LABEL_SELECT = { select: { category: true, flags: true, productInterest: true, labeledAt: true } } as const;
+
 export async function listConversations(opts: { limit?: number } = {}) {
   return prisma.conversation.findMany({
     take: opts.limit ?? 50,
@@ -626,6 +652,7 @@ export async function listConversations(opts: { limit?: number } = {}) {
           confidence: true,
         },
       },
+      label: LABEL_SELECT,
     },
     orderBy: { updatedTime: "desc" },
   });
@@ -659,6 +686,7 @@ export async function getConversation(conversationId: string, opts: { limit?: nu
           analyzedAt: true,
         },
       },
+      label: LABEL_SELECT,
     },
   });
   if (!conversation) throw new Error(`No conversation with id "${conversationId}". list_conversations shows the ids.`);
@@ -1002,11 +1030,34 @@ export async function getPageStats() {
   return { page, latestSnapshot };
 }
 
-export async function getSyncStatus() {
-  const types = ["page", "ads", "leads", "conversations", "comments", "westore"];
+/**
+ * A run still "running" this long after it started is stuck: its process died (a deploy, a crash)
+ * without closing the row. The slowest real run, the conversations walk, takes about 40 minutes.
+ */
+export const STUCK_RUNNING_AFTER_MS = 2 * 3_600_000;
+
+/** The Meta syncs in the order the owner thinks of them; any other type (westore, chat_labels, …) follows. */
+const SYNC_TYPE_ORDER = ["page", "ads", "leads", "conversations", "comments"];
+
+export function sortSyncTypes(types: readonly string[]): string[] {
+  const rank = (type: string) => {
+    const i = SYNC_TYPE_ORDER.indexOf(type);
+    return i < 0 ? SYNC_TYPE_ORDER.length : i;
+  };
+  return [...types].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
+/**
+ * The newest run of every sync type sync_run has ever seen (not a fixed list, so westore,
+ * chat_labels and whatever comes next show up by themselves), how long ago data last landed, and
+ * how many runs are stuck "running".
+ */
+export async function getSyncStatus(now = new Date()) {
+  const types = sortSyncTypes((await prisma.syncRun.groupBy({ by: ["syncType"] })).map((row) => row.syncType));
+  const stuckBefore = new Date(now.getTime() - STUCK_RUNNING_AFTER_MS);
   const latest = await Promise.all(
     types.map(async (syncType) => {
-      const [run, lastSuccess] = await Promise.all([
+      const [run, lastSuccess, stuck] = await Promise.all([
         prisma.syncRun.findFirst({
           where: { syncType },
           orderBy: { startedAt: "desc" },
@@ -1017,13 +1068,27 @@ export async function getSyncStatus() {
         prisma.syncRun.findFirst({
           where: { syncType, status: "success" },
           orderBy: { startedAt: "desc" },
-          select: { finishedAt: true },
+          select: { startedAt: true, finishedAt: true },
+        }),
+        prisma.syncRun.aggregate({
+          where: { syncType, status: "running", startedAt: { lt: stuckBefore } },
+          _count: { _all: true },
+          _max: { startedAt: true },
         }),
       ]);
-      return run ? { ...run, lastSuccessAt: lastSuccess?.finishedAt ?? null } : null;
+      if (!run) return null;
+      const lastSuccessAt = lastSuccess ? (lastSuccess.finishedAt ?? lastSuccess.startedAt) : null;
+      return {
+        ...run,
+        lastSuccessAt,
+        ageMinutes: { sinceLastSuccess: minutesSince(lastSuccessAt, now), sinceNewestRun: minutesSince(run.startedAt, now) },
+        stuckRunning: stuck._count._all,
+        // Old crashed runs stay "running" forever: when the newest of them is days old, it is history.
+        ...(stuck._count._all > 0 ? { newestStuckStartedAt: stuck._max.startedAt } : {}),
+      };
     }),
   );
-  return latest.filter(Boolean);
+  return latest.filter((row): row is NonNullable<typeof row> => row !== null);
 }
 
 // --- Sales & stock -----------------------------------------------------------
@@ -1031,9 +1096,33 @@ export async function getSyncStatus() {
 // or order MUTATION goes through the dashboard API (see writes.ts), so the ledger
 // has exactly one writer no matter which client asked.
 
-export async function listOrders(opts: { status?: string; limit?: number } = {}) {
+/**
+ * since/until as Tbilisi calendar days, both inclusive, turned into a createdAt range. The days
+ * are Tbilisi's, not UTC's: until 2026-10-30 runs to the Tbilisi midnight that opens the 31st
+ * (2026-10-30T20:00Z), so an order placed at 23:30 on the 30th is in and one at 00:30 on the 31st
+ * is out. Undefined when neither bound is given.
+ */
+export function tbilisiDayBounds(since?: string, until?: string): { gte?: Date; lt?: Date } | undefined {
+  const key = (name: string, value: string | undefined) => {
+    const text = value?.trim();
+    if (!text) return undefined;
+    if (!isDayKey(text)) throw new Error(`${name} must be a Tbilisi calendar day YYYY-MM-DD, got ${JSON.stringify(value)}.`);
+    return text;
+  };
+  const from = key("since", since);
+  const to = key("until", until);
+  if (from && to && from > to) throw new Error(`since (${from}) is after until (${to}).`);
+  if (!from && !to) return undefined;
+  return {
+    ...(from ? { gte: dayStartFromKey(from) } : {}),
+    ...(to ? { lt: dayStartFromKey(addDaysToKey(to, 1)) } : {}),
+  };
+}
+
+export async function listOrders(opts: { status?: string; limit?: number; since?: string; until?: string } = {}) {
+  const createdAt = tbilisiDayBounds(opts.since, opts.until);
   const orders = await prisma.order.findMany({
-    where: opts.status ? { status: opts.status } : undefined,
+    where: { ...(opts.status ? { status: opts.status } : {}), ...(createdAt ? { createdAt } : {}) },
     take: opts.limit ?? 50,
     orderBy: { createdAt: "desc" },
     include: { items: { include: { product: { select: { sku: true, name: true } } } } },
@@ -1058,6 +1147,8 @@ export async function listOrders(opts: { status?: string; limit?: number } = {})
     evidenceQuote: order.evidenceQuote,
     conversationId: order.conversationId,
     createdAt: order.createdAt,
+    /** createdAt is UTC; this is the same instant on the Tbilisi clock, which is what the owner means by a day. */
+    createdTbilisi: tbilisiStamp(order.createdAt),
   }));
 }
 
@@ -1122,64 +1213,110 @@ function listStockMovements(where: { product: { sku: string } } | undefined, tak
   });
 }
 
-export async function getSalesSummary(opts: { days?: number } = {}) {
-  const days = opts.days ?? 30;
-  const since = new Date();
-  since.setDate(since.getDate() - days);
+/** The order fields the sales summary reads; Decimals arrive as Prisma Decimals and Number() reads them. */
+export type SalesOrderRow = {
+  id: string;
+  orderNumber: number;
+  conversationId: string | null;
+  status: string;
+  source: string;
+  totalGel: unknown;
+  createdAt: Date;
+  updatedAt: Date;
+  deliveredAt: Date | null;
+  items: { quantity: number; unitPriceGel: unknown; product: { sku: string; name: string } }[];
+};
 
-  const orders = await prisma.order.findMany({
-    where: { createdAt: { gte: since } },
-    include: { items: { include: { product: { select: { sku: true, name: true } } } } },
-  });
+/** Whole tetri while summing, so 3 × 83.33 doesn't drift. */
+function sumOrdersGel(orders: readonly { totalGel: unknown }[]): number {
+  return orders.reduce((tetri, order) => tetri + Math.round(Number(order.totalGel) * 100), 0) / 100;
+}
 
-  // An ALLOWLIST of the statuses that hold stock, not "everything except cancelled".
-  // Totals must move exactly as the shelf does, and there is now a third outcome that
-  // holds no stock: "lost" — a customer who committed to something the shop had run out
-  // of, recorded so the demand survives. It is real evidence and worthless revenue, so it
-  // is reported separately rather than folded into either the booked or cancelled figure.
-  const live = orders.filter((order) => order.status === "pending" || order.status === "delivered");
-  const lost = orders.filter((order) => order.status === "lost");
-
-  const sumBySku = (rows: typeof orders) => {
-    const bySku = new Map<string, { name: string; units: number; valueGel: number }>();
-    for (const order of rows) {
-      for (const item of order.items) {
-        const entry = bySku.get(item.product.sku) ?? { name: item.product.name, units: 0, valueGel: 0 };
-        entry.units += item.quantity;
-        entry.valueGel += item.quantity * Number(item.unitPriceGel);
-        bySku.set(item.product.sku, entry);
-      }
+function unitsBySku(orders: readonly SalesOrderRow[]) {
+  const bySku = new Map<string, { name: string; units: number; valueGel: number }>();
+  for (const order of orders) {
+    for (const item of order.items) {
+      const entry = bySku.get(item.product.sku) ?? { name: item.product.name, units: 0, valueGel: 0 };
+      entry.units += item.quantity;
+      entry.valueGel += item.quantity * Number(item.unitPriceGel);
+      bySku.set(item.product.sku, entry);
     }
-    return [...bySku.entries()].map(([sku, value]) => ({
-      sku,
-      ...value,
-      valueGel: Math.round(value.valueGel * 100) / 100,
-    }));
-  };
+  }
+  return [...bySku.entries()].map(([sku, value]) => ({ sku, ...value, valueGel: round2(value.valueGel) }));
+}
 
-  // A lost sale that was later recovered is retired by re-sourcing it (see recordOrder in
-  // src/lib/sales/orders.ts, LOST_SUPERSEDED_SOURCE). It is stored as cancelled so no
-  // reader counts it as revenue or as demand — but it is not a customer changing their
-  // mind, and reporting it as one would turn every recovered sale into a cancellation.
-  const recovered = orders.filter((order) => order.source === "bot-safety-net-booked");
+/**
+ * The sales summary's arithmetic over already-loaded orders. Pure. Every order goes through Home's
+ * one classifier (lib/dashboard/outcome.ts), so this tool and Home agree on what an order is:
+ * analysis-backfill history and test orders/chats are left out, a recovered lost sale is not a
+ * cancellation, and a lost sale a human dismissed (cancelled + bot-safety-net-lost) is still lost.
+ *
+ * Money is an ALLOWLIST, never "everything except cancelled": booked = pending or delivered (what
+ * holds stock), sold = delivered. "lost" — a customer who committed to something the shop had run
+ * out of — is real demand and worthless revenue, so it is reported on its own.
+ */
+export function summarizeSales(orders: readonly SalesOrderRow[], since: Date, isTest: IsTest) {
+  const rows = orders.map((order) => ({ order, ...classifyOrder(order, isTest) }));
+  const created = rows.filter((row) => row.order.createdAt.getTime() >= since.getTime());
+  const createdAs = (outcome: OrderOutcome) => created.filter((row) => row.outcome === outcome).map((row) => row.order);
+  const booked = created.filter((row) => isBooked(row.outcome)).map((row) => row.order);
+  const lost = createdAs("lost");
+  // The window's sales: delivered (cash collected) inside it, whenever they were booked.
+  const sold = rows
+    .filter((row) => row.outcome === "delivered" && cashDateOf(row.order).at.getTime() >= since.getTime())
+    .map((row) => row.order);
+  const excluded = { test: 0, backfill: 0, unknownStatus: 0 };
+  for (const row of created) {
+    if (row.reason === "test") excluded.test += 1;
+    else if (row.reason === "backfill") excluded.backfill += 1;
+    else if (row.reason === "unknown_status") excluded.unknownStatus += 1;
+  }
 
   return {
-    windowDays: days,
-    ordersBooked: live.length,
-    ordersCancelled: orders.filter(
-      (order) => order.status === "cancelled" && order.source !== "bot-safety-net-booked",
-    ).length,
-    /** Sales that were recorded as lost and then actually booked once stock arrived. */
-    ordersRecovered: recovered.length,
+    ordersBooked: booked.length,
+    ordersCancelled: createdAs("cancelled").length,
+    /** Sales that were recorded as lost and then actually booked once stock arrived (a superseded duplicate). */
+    ordersRecovered: createdAs("recovered").length,
     ordersLost: lost.length,
-    ordersPending: orders.filter((order) => order.status === "pending").length,
-    ordersDelivered: orders.filter((order) => order.status === "delivered").length,
-    valueBookedGel: Math.round(live.reduce((sum, order) => sum + Number(order.totalGel), 0) * 100) / 100,
-    valueLostGel: Math.round(lost.reduce((sum, order) => sum + Number(order.totalGel), 0) * 100) / 100,
-    byProduct: sumBySku(live),
+    ordersPending: createdAs("pending").length,
+    ordersDelivered: createdAs("delivered").length,
+    valueBookedGel: sumOrdersGel(booked),
+    valueLostGel: sumOrdersGel(lost),
+    byProduct: unitsBySku(booked),
     /** Demand that walked away, by sku — what to restock first. */
-    lostByProduct: sumBySku(lost),
+    lostByProduct: unitsBySku(lost),
+    deliveredInWindow: { orders: sold.length, valueGel: sumOrdersGel(sold), byProduct: unitsBySku(sold) },
+    excluded,
   };
+}
+
+/**
+ * The last `days` Tbilisi calendar days, today (so far) included: days=1 is today, days=7 is today
+ * and the six days before it — Tbilisi midnights, not a rolling now − N × 24 h on the server's clock.
+ */
+export async function getSalesSummary(opts: { days?: number } = {}, now = new Date()) {
+  const days = Math.max(1, Math.floor(opts.days ?? 30));
+  const to = tbilisiDayKey(now);
+  const from = addDaysToKey(to, -(days - 1));
+  const since = dayStartFromKey(from);
+
+  const [orders, exclusions] = await Promise.all([
+    prisma.order.findMany({
+      // Created in the window, or delivered in it: a sale delivered today may have been booked last week.
+      // A delivered order without a deliveredAt is dated by updatedAt, as on Home (outcome.ts cashDateOf).
+      where: {
+        OR: [
+          { createdAt: { gte: since } },
+          { deliveredAt: { gte: since } },
+          { status: "delivered", deliveredAt: null, updatedAt: { gte: since } },
+        ],
+      },
+      include: { items: { include: { product: { select: { sku: true, name: true } } } } },
+    }),
+    loadExclusions(),
+  ]);
+
+  return { windowDays: days, from, to, ...summarizeSales(orders, since, isTestFrom(exclusions)) };
 }
 
 /**

@@ -13,23 +13,24 @@ import { expandOrder } from "../src/lib/dashboard/expand";
 import { loadDeliveryView } from "../src/lib/dashboard/fulfilment";
 import { loadKpiStrip } from "../src/lib/dashboard/kpis";
 import { buildModelRows, loadModelRows } from "../src/lib/dashboard/models";
-import { bookedIn, inWindow, loadDashOrders, loadSalesView, ordersHorizon, sumGel, type DashOrder } from "../src/lib/dashboard/orders";
-import { ORDER_OUTCOMES } from "../src/lib/dashboard/outcome";
+import { bookedIn, cashIn, inWindow, loadDashOrders, loadSalesView, lostIn, ordersHorizon, sumGel, type DashOrder } from "../src/lib/dashboard/orders";
+import { ORDER_OUTCOMES, type OrderOutcome } from "../src/lib/dashboard/outcome";
 import { PERIOD_KEYS, resolvePeriod } from "../src/lib/dashboard/period";
 import { loadProfitView } from "../src/lib/dashboard/pnl";
 import { loadTrackingStart } from "../src/lib/dashboard/request";
 import { dateSql, ident, inWindowSql, tbilisiDayKeySql } from "../src/lib/dashboard/sql";
-import { addDaysToKey, tbilisiDayKey } from "../src/lib/dashboard/tbilisi";
+import { addDaysToKey, dayStartFromKey, tbilisiDayKey } from "../src/lib/dashboard/tbilisi";
 import { readManualUnitCosts } from "../src/lib/dashboard/unitCostStore";
 
 /**
  * Proof that Home's numbers are the database's numbers. READ-ONLY: it writes nothing, anywhere.
  *
- * (a) MCP parity: get_sales_summary's own 30-day arithmetic (rolling now − 30 days on createdAt,
- *     raw statuses, offer lines unexpanded, nothing excluded) recomputed from Home's order load must
- *     match it EXACTLY; then every difference between that and Home's 30 days is attributed —
- *     history rows, tests, recovered rows, dismissed lost sales, the tracking start, the Tbilisi
- *     midnight boundary and offer expansion.
+ * (a) MCP parity: get_sales_summary's 30 days (the Tbilisi midnight 29 days back onward, never
+ *     clipped to the tracking start; Home's one classifier, so tests and history rows are left out,
+ *     recovered rows kept apart and dismissed lost sales counted as lost; offer lines unexpanded)
+ *     recomputed from Home's own order load with Home's slicers (bookedIn, lostIn, cashIn) must
+ *     match it EXACTLY; then what Home's 30 days show differently is listed — the orders before the
+ *     tracking start and offer expansion.
  * (b) Raw SQL vs Prisma: the same window counted both ways (timestamps are TIMESTAMP(3) holding
  *     UTC, so a wrong cast shows up here), and Tbilisi days bucketed in SQL vs in TypeScript.
  * (c) Ad scope: TNLU + other + unattributed = the account's total, per day.
@@ -82,13 +83,23 @@ async function main() {
 
   // --- (a) MCP parity -------------------------------------------------------------------------
   console.log("\n(a) get_sales_summary parity (30 days)");
-  const summary = await getSalesSummary({ days: 30 });
-  // The MCP tool's own window: server-local setDate − 30, createdAt ≥ since, taken right after it ran.
-  const since = new Date();
-  since.setDate(since.getDate() - 30);
-  const inMcp = orders.filter((o) => o.createdAt.getTime() >= since.getTime());
-  const live = inMcp.filter((o) => o.status === "pending" || o.status === "delivered");
-  const lost = inMcp.filter((o) => o.status === "lost");
+  const summary = await getSalesSummary({ days: 30 }, now);
+  // The MCP tool's window: 30 Tbilisi days, today included, from the midnight that opens the first.
+  // It is not clipped to the tracking start (Home's own 30 days are: see below).
+  const todayKey = tbilisiDayKey(now);
+  const since = dayStartFromKey(addDaysToKey(todayKey, -29));
+  const mcpWindow = { gte: since, lt: dayStartFromKey(addDaysToKey(todayKey, 1)) };
+  const period = resolvePeriod("30d", now, trackingStart);
+  check(
+    "MCP window = Home's unclipped 30 days",
+    summary.from === addDaysToKey(todayKey, -29) && period.unclipped.event.current.gte.getTime() === since.getTime(),
+    `from ${summary.from} (${since.toISOString()}) · Home ${period.unclipped.event.current.gte.toISOString()}`,
+  );
+  const created = orders.filter((o) => inWindow(o.createdAt, mcpWindow));
+  const createdAs = (outcome: OrderOutcome) => created.filter((o) => o.outcome === outcome);
+  const booked = bookedIn(orders, mcpWindow);
+  const lost = lostIn(orders, mcpWindow);
+  const sold = cashIn(orders, mcpWindow);
   const bySku = (rows: DashOrder[]) => {
     const map = new Map<string, { units: number; valueGel: number }>();
     for (const o of rows) {
@@ -103,17 +114,25 @@ async function main() {
   };
   const mcpBySku = (rows: { sku: string; units: number; valueGel: number }[]) =>
     rows.map((r) => ({ sku: r.sku, units: r.units, valueGel: r.valueGel })).sort((a, b) => a.sku.localeCompare(b.sku));
+  const excluded = { test: 0, backfill: 0, unknownStatus: 0 };
+  for (const o of created) {
+    if (o.reason === "test") excluded.test += 1;
+    else if (o.reason === "backfill") excluded.backfill += 1;
+    else if (o.reason === "unknown_status") excluded.unknownStatus += 1;
+  }
   const mine = {
-    ordersBooked: live.length,
-    ordersCancelled: inMcp.filter((o) => o.status === "cancelled" && o.source !== "bot-safety-net-booked").length,
-    ordersRecovered: inMcp.filter((o) => o.source === "bot-safety-net-booked").length,
+    ordersBooked: booked.length,
+    ordersCancelled: createdAs("cancelled").length,
+    ordersRecovered: createdAs("recovered").length,
     ordersLost: lost.length,
-    ordersPending: inMcp.filter((o) => o.status === "pending").length,
-    ordersDelivered: inMcp.filter((o) => o.status === "delivered").length,
-    valueBookedGel: round2(live.reduce((s, o) => s + o.totalGel, 0)),
-    valueLostGel: round2(lost.reduce((s, o) => s + o.totalGel, 0)),
-    byProduct: bySku(live),
+    ordersPending: createdAs("pending").length,
+    ordersDelivered: createdAs("delivered").length,
+    valueBookedGel: sumGel(booked),
+    valueLostGel: sumGel(lost),
+    byProduct: bySku(booked),
     lostByProduct: bySku(lost),
+    deliveredInWindow: { orders: sold.length, valueGel: sumGel(sold), byProduct: bySku(sold) },
+    excluded,
   };
   const theirs = {
     ordersBooked: summary.ordersBooked,
@@ -126,28 +145,26 @@ async function main() {
     valueLostGel: summary.valueLostGel,
     byProduct: mcpBySku(summary.byProduct),
     lostByProduct: mcpBySku(summary.lostByProduct),
+    deliveredInWindow: {
+      orders: summary.deliveredInWindow.orders,
+      valueGel: summary.deliveredInWindow.valueGel,
+      byProduct: mcpBySku(summary.deliveredInWindow.byProduct),
+    },
+    excluded: summary.excluded,
   };
   for (const key of Object.keys(mine) as (keyof typeof mine)[]) {
     check(`MCP ${key}`, isDeepStrictEqual(mine[key], theirs[key]), `home load ${JSON.stringify(mine[key])} · mcp ${JSON.stringify(theirs[key])}`);
   }
 
-  const period = resolvePeriod("30d", now, trackingStart);
   const homeWindow = period.event.current;
   const homeBooked = bookedIn(orders, homeWindow);
-  const inBoth = (o: DashOrder) => o.createdAt.getTime() >= since.getTime() && inWindow(o.createdAt, homeWindow);
   console.log("     where Home's 30 days differ from the MCP's (booked = pending/delivered):");
-  console.log(`       history rows (excluded):   ${nums(live.filter((o) => o.reason === "backfill"))}`);
-  console.log(`       test orders (excluded):    ${nums(live.filter((o) => o.reason === "test"))}`);
-  console.log(`       recovered (superseded):    ${nums(inMcp.filter((o) => o.outcome === "recovered"))}`);
-  console.log(`       dismissed lost (lost here, cancelled there): ${nums(inMcp.filter((o) => o.dismissedLost))}`);
-  console.log(`       before tracking start:     ${nums(live.filter((o) => o.reason == null && o.createdAt < trackingStart))}`);
-  console.log(
-    `       rolling vs Tbilisi-midnight window: only MCP ${nums(live.filter((o) => o.reason == null && !inWindow(o.createdAt, homeWindow) && o.createdAt >= trackingStart))} · only Home ${nums(homeBooked.filter((o) => !inBoth(o)))}`,
-  );
+  console.log(`       before the tracking start (Home's 30 days are clipped to it): ${nums(booked.filter((o) => !inWindow(o.createdAt, homeWindow)))}`);
+  console.log(`       excluded on both: ${JSON.stringify(excluded)}; dismissed lost (counted as lost): ${nums(lost.filter((o) => o.dismissedLost))}`);
   const expanded = new Map<string, number>();
   for (const o of homeBooked) for (const u of expandOrder(o, catalog.expand).units) expanded.set(skuOf(u.productId), (expanded.get(skuOf(u.productId)) ?? 0) + u.units);
   console.log(`       offers expanded into items: ${JSON.stringify(Object.fromEntries(expanded))} (MCP lists the offer sku)`);
-  console.log(`     Home 30 days: ${homeBooked.length} booked, ${sumGel(homeBooked)} ₾ booked`);
+  console.log(`     Home 30 days: ${homeBooked.length} booked, ${sumGel(homeBooked)} ₾ booked · MCP: ${booked.length} booked, ${summary.valueBookedGel} ₾`);
 
   // --- (b) raw SQL vs Prisma -------------------------------------------------------------------
   console.log("\n(b) raw SQL vs Prisma");
