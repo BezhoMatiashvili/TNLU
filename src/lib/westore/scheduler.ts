@@ -1,4 +1,5 @@
 import { cabinetEnabled, sanitize } from "@/lib/westore/cabinet/http";
+import { runSetupVideoPass } from "@/lib/westore/setupVideo";
 import { isFullSyncDue, reapInterruptedSends, runLightPass, runWestoreSync } from "@/lib/westore/sync";
 
 /**
@@ -7,8 +8,11 @@ import { isFullSyncDue, reapInterruptedSends, runLightPass, runWestoreSync } fro
  * ~45 min, while a parcel's status should land within minutes.
  *
  * Every 2 minutes a light pass (sends whose process died, unknown sends looked for by marker);
- * every 10 minutes the full sync instead (it includes the light pass). One tick at a time, and
+ * every hour the full sync instead (it includes the light pass). One tick at a time, and
  * sync.ts keeps one full sync per process; withCabinet serializes the cabinet itself.
+ *
+ * Every tick then runs the setup-video pass (setupVideo.ts): database reads unless a delivered
+ * camera's buyer is due the video, so a customer who writes again gets a waiting one within minutes.
  *
  * Opt-in per server with TNLU_WESTORE_SYNC=1 (the droplet), on top of WESTORE_CABINET=1 (this
  * machine may talk to Westore at all): the laptop's copy of the database must never log in to
@@ -42,6 +46,10 @@ async function tick(state: SchedulerState) {
     }
   } catch (err) {
     console.error("[westore] sync tick failed:", errorText(err));
+  }
+  try {
+    // After the sync, so a status that just turned "delivered" is acted on in the same tick.
+    await runSetupVideoPass();
   } finally {
     state.running = false;
   }
@@ -72,7 +80,7 @@ export function startWestoreScheduler() {
   }, BOOT_REAP_MS);
 
   if (process.env.TNLU_WESTORE_SYNC !== "1") return;
-  console.info("[westore] status sync enabled (TNLU_WESTORE_SYNC=1): light pass every 2 min, full sync every 10 min");
+  console.info("[westore] status sync enabled (TNLU_WESTORE_SYNC=1): light pass every 2 min, full sync hourly, setup videos every 2 min");
   setTimeout(() => void tick(state), FIRST_TICK_MS);
   setInterval(() => void tick(state), TICK_MS);
 }

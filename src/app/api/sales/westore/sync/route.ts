@@ -5,7 +5,7 @@ import { startManualWestoreSync, type WestoreSyncSummary } from "@/lib/westore/s
 
 /**
  * "Check Westore now": the full status sync (light pass included), the same run the scheduler
- * makes every 10 minutes, recorded as a `westore` SyncRun. One per process at a time: a call
+ * makes every hour, recorded as a `westore` SyncRun. One per process at a time: a call
  * while one runs gets that run's result; one within 60 s of the last start gets "throttled" with
  * the last result. Used by Settings and by scripts/westore-sync-once.ts (internal token).
  *

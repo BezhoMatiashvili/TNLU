@@ -4,7 +4,7 @@ import { timeAgo } from "@/lib/analytics/format";
 import { META_SYNC_TYPES } from "@/lib/analytics/metrics";
 
 export async function SyncStatusBadge() {
-  // Meta syncs only: the Westore job runs every 10 minutes and would otherwise own this badge.
+  // Meta syncs only: the Westore job runs hourly and would otherwise own this badge.
   const lastRun = await prisma.syncRun.findFirst({
     where: { syncType: { in: META_SYNC_TYPES } },
     orderBy: { startedAt: "desc" },

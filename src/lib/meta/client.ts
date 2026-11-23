@@ -353,6 +353,12 @@ type GraphRequestOptions = {
   params?: Record<string, string | number | boolean | undefined>;
   accessToken?: string;
   maxRetries?: number;
+  /**
+   * Per-attempt deadline for a GET, in place of GET_TIMEOUT_MS. For a read that sits in front of a
+   * customer's reply (lib/bot/threadRefresh.ts), where a minute's wait is the reply not going out.
+   * Ignored for POSTs, which never get a deadline: one that timed out may still have been applied.
+   */
+  timeoutMs?: number;
 };
 
 /**
@@ -369,7 +375,7 @@ export async function graphRequest<T = unknown>(
   options: GraphRequestOptions = {},
 ): Promise<T> {
   const { token, version } = getConfig();
-  const { method = "GET", params = {}, accessToken, maxRetries = 3 } = options;
+  const { method = "GET", params = {}, accessToken, maxRetries = 3, timeoutMs } = options;
 
   const cleanPath = path.replace(/^\/+/, "");
   const url = new URL(`${GRAPH_HOST}/${version}/${cleanPath}`);
@@ -386,12 +392,16 @@ export async function graphRequest<T = unknown>(
     }
   }
 
-  return fetchGraphJson<T>(url.toString(), {
-    method,
-    body: method !== "GET" ? body : undefined,
-    label: requestLabel(method, cleanPath),
-    maxRetries,
-  });
+  return fetchGraphJson<T>(
+    url.toString(),
+    {
+      method,
+      body: method !== "GET" ? body : undefined,
+      label: requestLabel(method, cleanPath),
+      maxRetries,
+    },
+    timeoutMs !== undefined ? { ...defaultGraphFetchDeps, getTimeoutMs: timeoutMs } : defaultGraphFetchDeps,
+  );
 }
 
 /**

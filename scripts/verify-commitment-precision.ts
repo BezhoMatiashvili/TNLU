@@ -74,7 +74,16 @@ async function main() {
         unreadable += 1;
         continue;
       }
-      const verdict = await classifyCommitment(transcript, skus);
+      // classifyCommitment has a deadline now (CLASSIFIER_TIMEOUT_MS), so a stalled provider rejects
+      // like any failed fetch. One conversation the model could not read must cost one line here,
+      // not the whole measurement: without the catch the rejection ends this worker, Promise.all
+      // rejects and every verdict already counted is lost.
+      let verdict: Awaited<ReturnType<typeof classifyCommitment>> = null;
+      try {
+        verdict = await classifyCommitment(transcript, skus);
+      } catch (err) {
+        console.warn(`  ${conv.conversationId}: the classifier call failed (${err instanceof Error ? err.message : String(err)}); counted as unreadable`);
+      }
       if (!verdict) {
         unreadable += 1;
         continue;
@@ -110,7 +119,7 @@ async function main() {
     `\n${falsePositives.length}/${checked} labelled non-buyers came back committed (${rate.toFixed(1)}%).` +
       `\n${wouldWrite.length}/${checked} would actually reach customer_order (${writeRate.toFixed(1)}%) — ` +
       "the rest lack a phone or a sku and are dropped." +
-      (unreadable > 0 ? `\n${unreadable} conversation(s) had no readable transcript or no verdict.` : ""),
+      (unreadable > 0 ? `\n${unreadable} conversation(s) had no readable transcript, no verdict or a failed call.` : ""),
   );
   console.log(`\n${wouldWrite.length === 0 ? "PASS" : "REVIEW"} — precision against ${checked} known non-buyers\n`);
 

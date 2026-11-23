@@ -380,17 +380,24 @@ export async function sendMessageTool(args: SendMessageArgs) {
       const mid = await sendMessengerMessage(page, state.psid!, text);
       // First, before anything else can fail or the process can stop: the record a resend checks.
       await logRecipient(page, tag, recipient.conversationId, text, mid);
+      // Upserts, here and for the photo below: the app reads the thread from Meta before the bot
+      // answers and may have stored this message first. A create would then fail on Meta's id and
+      // the photo's row would stay without its "[photo]" label — read by the bot as a picture the
+      // owner sent by hand.
+      const sentRow = { sentVia: "mcp", by: "owner via Claude", campaign: tag };
       await prisma.message
-        .create({
-          data: {
+        .upsert({
+          where: { messageId: mid },
+          create: {
             messageId: mid,
             conversationId: recipient.conversationId,
             senderId: page,
             senderType: "page_human",
             messageText: text,
             createdTime: new Date(),
-            rawJson: { sentVia: "mcp", by: "owner via Claude", campaign: tag },
+            rawJson: sentRow,
           },
+          update: { senderType: "page_human", messageText: text, rawJson: sentRow },
         })
         .catch((err: unknown) => console.error("[mcp] sent, but the message row failed:", err));
       let photosSent = 0;
@@ -398,17 +405,20 @@ export async function sendMessageTool(args: SendMessageArgs) {
         try {
           const { mid: photoMid, attachmentId } = await sendProductImageToMessenger(page, state.psid!, photo.id);
           photosSent += 1;
+          const photoRow = { sentVia: "mcp", campaign: tag, productImage: { imageId: photo.id, sku: photo.sku, attachmentId } };
           await prisma.message
-            .create({
-              data: {
+            .upsert({
+              where: { messageId: photoMid },
+              create: {
                 messageId: photoMid,
                 conversationId: recipient.conversationId,
                 senderId: page,
                 senderType: "page_human",
                 messageText: photoLabel(photo.name, photo.sku),
                 createdTime: new Date(),
-                rawJson: { sentVia: "mcp", campaign: tag, productImage: { imageId: photo.id, sku: photo.sku, attachmentId } },
+                rawJson: photoRow,
               },
+              update: { senderType: "page_human", messageText: photoLabel(photo.name, photo.sku), rawJson: photoRow },
             })
             .catch(() => undefined);
         } catch (err) {

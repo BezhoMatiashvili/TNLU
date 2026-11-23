@@ -4,14 +4,14 @@ import { unexpectedErrorResponse } from "@/lib/http/errorResponse";
 import { readWestoreToggles, saveWestoreToggle, type WestoreToggleName } from "@/lib/westore/toggles";
 
 /**
- * The owner's two Westore kill switches (lib/westore/toggles.ts): sendEnabled and syncApply.
+ * The owner's Westore kill switches (lib/westore/toggles.ts): sendEnabled, syncApply and setupVideo.
  *
  * The owner's only, from a logged-in browser. src/proxy.ts already keeps the MCP token away from
  * /api/settings/*; this handler checks again, so a later proxy rule can't hand a model that reads
  * customer chats the switch that lets parcels go out.
  */
 
-const NAMES: readonly WestoreToggleName[] = ["sendEnabled", "syncApply"];
+const NAMES: readonly WestoreToggleName[] = ["sendEnabled", "syncApply", "setupVideo"];
 
 async function ownerOnly(request: NextRequest): Promise<NextResponse | null> {
   if (request.headers.has("x-internal-api-token")) {
@@ -32,14 +32,14 @@ export async function GET(request: NextRequest) {
   }
 }
 
-/** { name: "sendEnabled" | "syncApply", enabled: boolean } → { toggles } */
+/** { name: "sendEnabled" | "syncApply" | "setupVideo", enabled: boolean } → { toggles } */
 export async function PUT(request: NextRequest) {
   const refused = await ownerOnly(request);
   if (refused) return refused;
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const name = body?.name;
   if (typeof name !== "string" || !NAMES.includes(name as WestoreToggleName) || typeof body?.enabled !== "boolean") {
-    return NextResponse.json({ error: 'Expected { name: "sendEnabled" | "syncApply", enabled: true | false }.' }, { status: 400 });
+    return NextResponse.json({ error: 'Expected { name: "sendEnabled" | "syncApply" | "setupVideo", enabled: true | false }.' }, { status: 400 });
   }
   try {
     const toggles = await saveWestoreToggle(name as WestoreToggleName, body.enabled, "dashboard-ui");

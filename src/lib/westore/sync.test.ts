@@ -1397,3 +1397,56 @@ test("check now on an unknown send looks for its marker; nothing to check, busy 
   assert.equal(await refreshShipmentForOrder("no-such-order", w.d), null);
   assert.deepEqual(cabinetWrites(w.westore.calls), []);
 });
+
+// ─── stock follows Westore (stockFollow.ts), as the sync hands it its facts ───────────────────
+
+test("the stock follower is given this run's unclaimed cabinet orders that are still at Westore and name no order", async () => {
+  const seen: { rows: { westoreOrderId: string; statusId: number | null; phoneDigits: string }[]; unlinkedLive: number }[] = [];
+  const w = world({
+    over: {
+      stockFollow: async (ctx) => {
+        seen.push({ rows: ctx.cabinetRows.map((r) => ({ westoreOrderId: r.westoreOrderId, statusId: r.statusId, phoneDigits: r.phoneDigits })), unlinkedLive: ctx.unlinkedLive });
+        return { outcome: "nothing", reason: null, changed: 0, warnings: ["stock_follow_shelf_unreadable"] };
+      },
+    },
+  });
+  const linked = w.db.order({ orderNumber: 160 });
+  w.westore.add({ id: "21000", comment: "TNLU #160" }); // links by its marker: claimed, so not offered
+  w.westore.add({ id: "21001", comment: "TNLU #161", phone: OTHER_PHONE }); // names another order: left to its marker
+  w.westore.add({ id: "21002", phone: "555000007", statusId: 6 }); // finished by hand and never linked: still counts for the match
+  w.westore.add({ id: "21003", phone: "555000008", statusId: 3 }); // cancelled: the goods are back on the shelf
+  w.westore.add({ id: "21004", phone: "555000009" });
+
+  const summary = await sync(w);
+  assert.equal(summary.status, "success");
+  assert.equal(w.db.rows.filter((r) => r.orderId === linked.id).length, 1);
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0].rows.map((r) => r.westoreOrderId).sort(), ["21002", "21004"]);
+  assert.equal(seen[0].unlinkedLive, 2, "the owner's list: 21001 and 21004 are live and unlinked");
+  assert.ok(summary.warnings.includes("stock_follow_shelf_unreadable"), "the follower's own warnings reach the run");
+});
+
+test("a stock follower that throws is a warning: the run still succeeds and its statuses stay applied", async () => {
+  const w = world({
+    over: {
+      stockFollow: async () => {
+        throw new Error("boom");
+      },
+    },
+  });
+  const o = w.db.order({ orderNumber: 170 });
+  tracked(w, "21100", { orderId: o.id, orderNumber: 170 });
+  w.westore.add({ id: "21100", statusId: 6 });
+  const summary = await sync(w);
+  assert.equal(summary.status, "success");
+  assert.ok(summary.warnings.includes("stock_follow_error"));
+  assert.equal(w.db.orders.get(o.id)!.status, "delivered");
+});
+
+test("with no stock follower wired in the sync is unchanged", async () => {
+  const w = world();
+  w.westore.add({ id: "21200" });
+  const summary = await sync(w);
+  assert.equal(summary.status, "success");
+  assert.ok(!summary.warnings.some((x) => x.startsWith("stock_follow")));
+});

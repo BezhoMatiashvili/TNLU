@@ -3,7 +3,14 @@ import type { IsTest } from "@/lib/dashboard/filters";
 import { isTestFrom, loadExclusions, type Exclusions } from "@/lib/dashboard/orders";
 import { DAY_MS, tbilisiDayKey } from "@/lib/dashboard/tbilisi";
 import { containsPhone, factsHashOf, type LabelFacts, type OrderFact } from "@/lib/chatLabels/taxonomy";
-import { isCustomerText, viewMessage, type ChatOrder, type EarlierOrder, type TranscriptMessage } from "@/lib/chatLabels/transcript";
+import {
+  isCustomerText,
+  viewMessage,
+  type ChatOrder,
+  type EarlierOrder,
+  type TranscriptMedia,
+  type TranscriptMessage,
+} from "@/lib/chatLabels/transcript";
 
 /**
  * What the database says about a chat, independent of any model: its orders, how much the
@@ -238,6 +245,12 @@ export type FactsDb = {
    * Optional: without it every page_bot message counts as the bot's.
    */
   botReplyMessageIds?(messageIds: string[]): Promise<string[]>;
+  /**
+   * What the bot understood of these chats' photos and voice notes (message_media), one row per
+   * attachment, for the transcript to show instead of "[attachment]". Optional: without it a chat reads
+   * exactly as it did before photos and voice notes were understood.
+   */
+  mediaFor?(conversationIds: string[]): Promise<(TranscriptMedia & { messageId: string })[]>;
 };
 
 /** What the facts-only pass reads of every chat order. */
@@ -258,8 +271,13 @@ export const FACTS_ORDER_SELECT = {
   items: { select: { quantity: true, product: { select: { name: true } } } },
 } as const;
 
-/** The app's Prisma client, or a transaction of it (a check that must leave no rows behind). */
-export type FactsClient = Pick<typeof prisma, "message" | "order" | "conversation" | "botReplyAttempt">;
+/**
+ * The app's Prisma client, or a transaction of it (a check that must leave no rows behind).
+ * `messageMedia` is optional: a client without it still builds the facts it always did.
+ */
+export type FactsClient = Pick<typeof prisma, "message" | "order" | "conversation" | "botReplyAttempt"> & {
+  messageMedia?: Pick<typeof prisma.messageMedia, "findMany">;
+};
 
 export function prismaFactsDbFor(client: FactsClient): FactsDb {
   return {
@@ -289,6 +307,16 @@ export function prismaFactsDbFor(client: FactsClient): FactsDb {
       }
       return out;
     },
+    // One query for all the chats. Only photos and voice notes: a sticker's marker row says nothing.
+    ...(client.messageMedia
+      ? {
+          mediaFor: (conversationIds: string[]) =>
+            client.messageMedia!.findMany({
+              where: { conversationId: { in: conversationIds }, kind: { in: ["image", "audio"] } },
+              select: { messageId: true, kind: true, status: true, position: true, reason: true, text: true, details: true },
+            }),
+        }
+      : {}),
   };
 }
 
@@ -322,6 +350,38 @@ function isOwnerSentBotRow(m: { senderType: string; messageId?: string; conversa
 
 export const prismaFactsDb: FactsDb = prismaFactsDbFor(prisma);
 
+let mediaReadWarned = false;
+
+/**
+ * The messages with what was understood of their photos and voice notes attached. An optional read
+ * in front of every label: if it fails (the table is not there yet) the chat is labelled from its
+ * messages alone, as before, and the failure is logged once.
+ */
+async function withMedia<T extends FactsMessageRow>(db: FactsDb, conversationIds: string[], messages: readonly T[]): Promise<T[]> {
+  if (!db.mediaFor) return [...messages];
+  let rows: Awaited<ReturnType<NonNullable<FactsDb["mediaFor"]>>>;
+  try {
+    rows = await db.mediaFor(conversationIds);
+  } catch (err) {
+    if (!mediaReadWarned) {
+      mediaReadWarned = true;
+      console.error("[labels] could not read what was understood of photos and voice notes; chats are labelled without it:", err instanceof Error ? err.message : String(err));
+    }
+    return [...messages];
+  }
+  if (rows.length === 0) return [...messages];
+  const byMessage = new Map<string, TranscriptMedia[]>();
+  for (const { messageId, ...media } of rows) {
+    const list = byMessage.get(messageId);
+    if (list) list.push(media);
+    else byMessage.set(messageId, [media]);
+  }
+  return messages.map((message) => {
+    const media = message.messageId ? byMessage.get(message.messageId) : undefined;
+    return media ? { ...message, media } : message;
+  });
+}
+
 export type LoadedChat = {
   facts: ChatFacts;
   /** Every message of the chat, oldest first. */
@@ -350,10 +410,11 @@ export async function loadChatFacts(
     opts.isTest ? Promise.resolve(opts.isTest) : db.exclusions().then(isTestFrom),
   ]);
   const botMessageIds = loadedMessages.filter((m) => m.senderType === "page_bot" && m.messageId).map((m) => m.messageId!);
-  const messages =
+  const withOwners =
     db.botReplyMessageIds && botMessageIds.length > 0
       ? asOwnerUnlessBotReply(loadedMessages, new Set(await db.botReplyMessageIds(botMessageIds)))
       : loadedMessages;
+  const messages = await withMedia(db, ids, withOwners);
   const messagesById = new Map<string, FactsMessageRow[]>();
   for (const message of messages) {
     const list = messagesById.get(message.conversationId);

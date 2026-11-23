@@ -49,6 +49,10 @@ export function coverageTotal(coverage: BotCoverage): number {
  * the negative hue), and the rest muted — Meta's block is not the bot's failure, and "pending"
  * plus "no attempt recorded" plus unknown statuses read as one quiet "other" (share-bar.tsx asks
  * for extra categories to be folded). Every count stays in the legend.
+ *
+ * "Answered by the owner" has a segment of its own, muted like Meta's block: the customer did get
+ * an answer, it just was not the bot's doing. Folded into "no reply recorded" — where an unknown
+ * status lands — every chat the owner handled would read as one the bot ignored.
  */
 export function coverageSegments(coverage: BotCoverage): ShareSegment[] {
   const s = HOME_LABELS.bot.statuses;
@@ -58,6 +62,7 @@ export function coverageSegments(coverage: BotCoverage): ShareSegment[] {
     { key: "sent", label: s.sent, value: coverage.sent, valueText: formatCount(coverage.sent), tone: "primary" },
     { key: "sent_fallback", label: s.sent_fallback, value: coverage.sent_fallback, valueText: formatCount(coverage.sent_fallback), tone: "secondary" },
     { key: "failed", label: s.failed, value: failed, valueText: formatCount(failed), tone: "negative" },
+    { key: "owner_answered", label: s.owner_answered, value: coverage.owner_answered, valueText: formatCount(coverage.owner_answered), tone: "muted" },
     { key: "blocked_by_meta", label: s.blocked_by_meta, value: coverage.blocked_by_meta, valueText: formatCount(coverage.blocked_by_meta), tone: "muted" },
     { key: "none", label: s.none, value: quiet, valueText: formatCount(quiet), tone: "muted" },
   ];

@@ -4,6 +4,7 @@ import { MAX_NBG_STALE_DAYS, daysBetween, type FxBook } from "@/lib/fx/core";
 import type { DashShipment } from "@/lib/westore/feed";
 import { loadFxBookSafe, loadHomeAds, rowsInRange, summarizeAds, type AdDaily } from "./ads";
 import { loadBotHealth, type BotHealth } from "./bot";
+import { LESSONS_HREF, loadPendingLessons, type PendingLessons } from "./botLessons";
 import { displayName, loadCatalog, type DashProduct } from "./catalog";
 import { CHAT_ISSUES_HREF, loadChatIssues, type ChatIssues } from "./chatLabels";
 import { loadUnitCosts, type UnitCost } from "./costs";
@@ -31,6 +32,8 @@ import { addDaysToKey, tbilisiDayKey } from "./tbilisi";
  *   our answer;
  * - info: unread chats, an unknown Westore status, a stale rate, problem chats we have all answered
  *   (still worth a look, but nothing to clear: the chip would otherwise stay lit for the whole week),
+ *   lessons the bot drew from the owner's replies and that wait for his OK (a warning once the
+ *   oldest has waited two days: until he decides, the bot keeps answering the old way),
  *   and Meta blocking the bot — that one muted unless it is rising, since the owner can't act on it
  *   (critique S18).
  *
@@ -39,6 +42,8 @@ import { addDaysToKey, tbilisiDayKey } from "./tbilisi";
  */
 
 export const NOT_SENT_CRITICAL_AFTER_MS = 24 * 3_600_000;
+/** A lesson card nobody has decided on for this long turns its row from info into a warning. */
+export const LESSON_WARNING_AFTER_MS = 48 * 3_600_000;
 export const MAX_REFS = 10;
 
 export type AttentionRef = { key: string; label: string; href: string; ageMs: number | null; note: string | null };
@@ -76,6 +81,8 @@ export type AttentionInput = {
   bot: BotHealth | null;
   /** Chats with an issue in the last 7 days (lib/dashboard/chatLabels); null when labels couldn't be read. */
   chatIssues: ChatIssues | null;
+  /** Lesson cards waiting for the owner (lib/dashboard/botLessons); null when they couldn't be read. */
+  botLessons: PendingLessons | null;
 };
 
 const SEVERITY_RANK: Record<TodoSeverity, number> = { critical: 0, warning: 1, info: 2 };
@@ -102,6 +109,8 @@ const GROUP_HREF: Partial<Record<TodoKind, string>> = {
   // The filtered list, so the row carries no refs: with several, the card would fold it into a
   // <details> whose own links only know the plain pages.
   chat_issues: CHAT_ISSUES_HREF,
+  // No refs either: the cards are approved or rejected on their own page, one after another.
+  bot_lessons: LESSONS_HREF,
 };
 
 type Draft = {
@@ -111,6 +120,8 @@ type Draft = {
   count: number;
   amountGel?: number | null;
   refs?: AttentionRef[];
+  /** For a group without refs: how long its oldest item has waited. */
+  oldestAgeMs?: number | null;
 };
 
 function orderRef(order: Pick<DashOrder, "id" | "orderNumber">, ageMs: number | null, note: string | null = null): AttentionRef {
@@ -138,7 +149,7 @@ function finish(draft: Draft): AttentionItem {
   // Oldest first: the order waiting longest is the one to open first.
   const refs = [...(draft.refs ?? [])].sort((a, b) => (b.ageMs ?? -1) - (a.ageMs ?? -1));
   const ages = refs.map((r) => r.ageMs).filter((a): a is number => a != null);
-  const oldest = ages.length > 0 ? Math.max(...ages) : null;
+  const oldest = ages.length > 0 ? Math.max(...ages) : (draft.oldestAgeMs ?? null);
   const amount = draft.amountGel ?? null;
   return {
     kind: draft.kind,
@@ -302,6 +313,17 @@ export function buildAttention(input: AttentionInput): AttentionItem[] {
       count: input.chatIssues.count,
     });
   }
+  if (input.botLessons) {
+    // Nothing breaks while a card waits: the bot simply keeps answering as before. So it is info,
+    // and only a card left for two days asks for attention.
+    const waited = ageOf(input.botLessons.oldestAt);
+    push({
+      kind: "bot_lessons",
+      severity: waited != null && waited > LESSON_WARNING_AFTER_MS ? "warning" : "info",
+      count: input.botLessons.count,
+      oldestAgeMs: waited,
+    });
+  }
 
   return sortAttention(drafts.map(finish));
 }
@@ -325,9 +347,10 @@ export function restockAttention(
 /**
  * Groups whose count is days or occurrences rather than things to handle: a missing exchange rate
  * is ONE thing to set however many spend days it covers. Counted whole, it alone would open the
- * chip at ~30 on a server without rates yet and drown the orders that need sending.
+ * chip at ~30 on a server without rates yet and drown the orders that need sending. Lesson cards
+ * are one sitting on one page too: the first run over two weeks of replies makes about fifteen at once.
  */
-const ONE_ACTION_KINDS: ReadonlySet<TodoKind> = new Set(["fx_missing", "fx_stale"]);
+const ONE_ACTION_KINDS: ReadonlySet<TodoKind> = new Set(["fx_missing", "fx_stale", "bot_lessons"]);
 
 /** What the nav's To-do chip counts: everything critical or a warning (info doesn't ask for action). */
 export function todoBadgeCount(items: readonly AttentionItem[]): number {
@@ -385,12 +408,12 @@ async function settled<T>(label: string, load: () => Promise<T>): Promise<T | nu
  * Every To-do group except the restock plan's — the fast path for a layout that streams restock
  * behind its own Suspense (loadRestockAttention), merging the two with sortAttention. Orders, the
  * Westore feed and the catalog are required; the side checks (costs, rates, chats, bot, chat
- * labels) each degrade to "skipped" rather than blanking the list.
+ * labels, bot lessons) each degrade to "skipped" rather than blanking the list.
  */
 export const loadAttentionWithoutRestock = cache(async (): Promise<AttentionItem[]> => {
   const { requestNow } = await import("./request");
   const now = requestNow();
-  const [orders, feed, catalog, costs, fx, unreadChats, bot, chatIssues] = await Promise.all([
+  const [orders, feed, catalog, costs, fx, unreadChats, bot, chatIssues, botLessons] = await Promise.all([
     loadHomeOrders(),
     loadFulfilmentFeed(),
     loadCatalog(),
@@ -403,6 +426,7 @@ export const loadAttentionWithoutRestock = cache(async (): Promise<AttentionItem
     settled("bot health", () => loadBotHealth(now.toISOString())),
     // Same request-cached load as Home's Chats section, so the two counts agree.
     settled("chat labels", () => loadChatIssues(now.toISOString())),
+    settled("bot lessons", () => loadPendingLessons()),
   ]);
   return buildAttention({
     now,
@@ -415,6 +439,7 @@ export const loadAttentionWithoutRestock = cache(async (): Promise<AttentionItem
     unreadChats,
     bot,
     chatIssues,
+    botLessons,
   });
 });
 

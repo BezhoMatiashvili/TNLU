@@ -10,7 +10,7 @@ const MAX_GREETINGS = 5;
 
 // A 40px target in an always-visible red on phones (hover never fires on touch) — the negative
 // margins reach into the row's padding so the row keeps its height; the quiet text link from sm up.
-const REMOVE_BUTTON =
+export const REMOVE_BUTTON =
   "-my-2 -mr-2 inline-flex min-h-10 shrink-0 items-center px-2 text-xs font-medium text-critical sm:my-0 sm:mr-0 sm:min-h-0 sm:px-0 sm:font-normal sm:text-foreground-muted sm:hover:text-critical";
 
 export function BotSettingsForm() {

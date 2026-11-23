@@ -6,7 +6,11 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { BTN_DANGER, BTN_PRIMARY, BTN_SECONDARY, INPUT, INPUT_SM, LABEL } from "@/components/ui/styles";
 import { useTwoTap } from "@/components/westore/westore-send-panel";
+import { StockFollowRow } from "@/components/westore/westore-stock-follow";
 import {
+  SETUP_VIDEO_REASON_KA,
+  SETUP_VIDEO_STATE_KA,
+  SETUP_VIDEO_TRIGGER_KA,
   STATE_KA,
   actorKa,
   attentionKa,
@@ -20,9 +24,9 @@ import {
 import type { WestoreOverview } from "@/lib/westore/catalog";
 
 /**
- * Settings → Westore: the cabinet login, the sync's health, the owner's two switches, what needs
- * attention, cabinet orders waiting for a link, how each item ships, and the places the send
- * panel learned. Georgian, like every Westore panel. The root carries id="westore" so the order
+ * Settings → Westore: the cabinet login, the sync's health, the owner's switches, what needs
+ * attention, cabinet orders waiting for a link, the setup videos sent after delivery, how each
+ * item ships, and the places the send panel learned. Georgian, like every Westore panel. The root carries id="westore" so the order
  * card can link here.
  */
 
@@ -59,7 +63,7 @@ const T = {
   syncOff: "ამ სერვერზე ავტომატური შემოწმება გამორთულია (TNLU_WESTORE_SYNC).",
   syncRunning: (ago: string) => `მიმდინარეობს — დაიწყო ${ago}.`,
   syncOk: (ago: string) => `ბოლო შემოწმება ${ago} ✓`,
-  syncStale: "ერთ საათზე მეტია არ შემოწმებულა — შეიძლება შემოწმება შეჩერდა.",
+  syncStale: "ორ საათზე მეტია არ შემოწმებულა — შეიძლება შემოწმება შეჩერდა.",
   syncError: (ago: string) => `ბოლო შემოწმება ვერ მოხერხდა (${ago}):`,
   syncChanged: (n: number) => `ცვლილებები: ${n}`,
   syncOther: (ago: string) => `ბოლო შემოწმება: ${ago}.`,
@@ -80,8 +84,16 @@ const T = {
   turnOn: "ჩართვა",
   turnOff: "გამორთვა",
   confirmOn: "დაადასტურეთ ჩართვა",
+  videoTitle: "კამერის დაყენების ვიდეო",
+  videoHelp:
+    "როცა Westore-ში შეკვეთა „დასრულებული“ გახდება, ან თქვენ შეკვეთას მიწოდებულად მონიშნავთ, კამერის მყიდველს Messenger-ში ავტომატურად ეგზავნება დაყენების ვიდეო (ერთხელ). Messenger-ი ამას მხოლოდ კლიენტის ბოლო შეტყობინებიდან 24 საათში უშვებს (რეკლამიდან მოსულზე — 7 დღემდე); თუ ვადა გასულია, ვიდეო გაიგზავნება, როგორც კი კლიენტი ისევ მოგწერთ.",
   changedBy: (who: string, at: string) => `ბოლოს შეცვალა: ${who}, ${at}`,
   switchFailed: "ვერ შეიცვალა.",
+  // setup videos
+  videosTitle: "დაყენების ვიდეოები",
+  videosNone: "ჯერ არცერთი.",
+  videoFileMissing: "ვიდეოს ფაილი სერვერზე ვერ მოიძებნა (SETUP_VIDEO_PATH) — ვიდეოები არ იგზავნება.",
+  videoDelivered: (at: string) => `მიწოდება: ${at}`,
   // attention
   attentionTitle: "საჭიროებს თქვენს ყურადღებას",
   attentionNone: "ყველაფერი რიგზეა.",
@@ -371,8 +383,11 @@ export function WestoreSettings() {
             <Section title={T.switchesTitle}>
               <SwitchRow name="sendEnabled" title={T.sendTitle} help={T.sendHelp} state={ops.toggles.sendEnabled} onChanged={reloadOps} />
               <SwitchRow name="syncApply" title={T.applyTitle} help={T.applyHelp} state={ops.toggles.syncApply} onChanged={reloadOps} />
+              <StockFollowRow />
+              <SwitchRow name="setupVideo" title={T.videoTitle} help={T.videoHelp} state={ops.toggles.setupVideo} onChanged={reloadOps} />
             </Section>
           )}
+          {ops.setupVideo && <SetupVideos view={ops.setupVideo} />}
           <Section title={T.attentionTitle}>
             {ops.attention.length === 0 ? (
               <p className="text-sm text-foreground-muted">{T.attentionNone}</p>
@@ -563,7 +578,8 @@ function Health({ ops, now }: { ops: WestoreOps; now: number }) {
   const { health } = ops;
   const run = health.lastRun;
   const finished = run ? (run.finishedAt ?? run.startedAt) : null;
-  const stale = run?.status === "success" && finished !== null && now - Date.parse(finished) > 3_600_000;
+  // The sync is hourly: two hours without one means a run was missed.
+  const stale = run?.status === "success" && finished !== null && now - Date.parse(finished) > 2 * 3_600_000;
   return (
     <Section title={T.syncTitle}>
       <div className="flex flex-col gap-1 text-sm">
@@ -594,7 +610,7 @@ function Health({ ops, now }: { ops: WestoreOps; now: number }) {
   );
 }
 
-/** One of the owner's two kill switches. Off is one tap (it stops automation); on takes two. */
+/** One of the owner's kill switches. Off is one tap (it stops automation); on takes two. */
 function SwitchRow({
   name,
   title,
@@ -602,7 +618,7 @@ function SwitchRow({
   state,
   onChanged,
 }: {
-  name: "sendEnabled" | "syncApply";
+  name: "sendEnabled" | "syncApply" | "setupVideo";
   title: string;
   help: string;
   state: WestoreToggleView;
@@ -650,6 +666,37 @@ function SwitchRow({
         {busy ? "…" : state.enabled ? T.turnOff : tap.armed ? T.confirmOn : T.turnOn}
       </button>
     </div>
+  );
+}
+
+/** Who got the setup video, who is waiting for the customer to write, and who can't get it. */
+function SetupVideos({ view }: { view: NonNullable<WestoreOps["setupVideo"]> }) {
+  return (
+    <Section title={T.videosTitle}>
+      {!view.fileReady && <p className="text-sm text-warning">{T.videoFileMissing}</p>}
+      {view.rows.length === 0 ? (
+        <p className="text-sm text-foreground-muted">{T.videosNone}</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-border">
+          {view.rows.map((row) => {
+            const tone = row.state === "sent" ? "text-success-text" : row.state === "waiting" || row.state === "sending" ? "text-warning" : "text-critical";
+            return (
+              <li key={row.orderId}>
+                <Link href={`/orders/${row.orderId}`} className="flex min-h-12 flex-col justify-center gap-0.5 py-2 text-sm hover:underline">
+                  <span className="font-medium wrap-anywhere">
+                    {T.orderRef(row.orderNumber)} · <span className={tone}>{SETUP_VIDEO_STATE_KA[row.state] ?? row.state}</span>
+                  </span>
+                  <span className="text-xs text-foreground-muted wrap-anywhere">
+                    {SETUP_VIDEO_TRIGGER_KA[row.trigger] ?? row.trigger} · {T.videoDelivered(kaDateTime(row.deliveredAt))}
+                    {row.reason ? ` · ${SETUP_VIDEO_REASON_KA[row.reason] ?? row.reason}` : ""}
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Section>
   );
 }
 

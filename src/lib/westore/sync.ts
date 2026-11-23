@@ -4,6 +4,7 @@ import { listOrders, readStats, readStorage, viewOrder, type CabinetClient } fro
 import { isCabinetError, sanitize } from "@/lib/westore/cabinet/http";
 import type { OrdersListPage, WestoreOrderDetail, WestoreOrderRow } from "@/lib/westore/cabinet/parse";
 import { compareWestoreIds, markerLinkPairs, markersIn, searchDateFrom, suggestLinkPairs } from "@/lib/westore/core/matching";
+import type { FollowContext, FollowResult } from "@/lib/westore/stockFollow";
 import { normalizeGeorgianMobile, samePhone } from "@/lib/westore/core/phone";
 import { decideTnluAction, shipmentStateFor, stageOf, type WestoreAttentionCode } from "@/lib/westore/core/statusMap";
 import {
@@ -26,7 +27,7 @@ import type { ShipmentEventInput, ShipmentEventRecord, ShipmentRecord, ShipmentS
  *  - the light pass (every 2 min): reap sends whose process died, then look for "unknown" sends
  *    by their marker. Found → "sent". Not found → counted and, after a while, put in front of the
  *    owner. Never failed automatically: only the owner can say "not in Westore, send again".
- *  - the full sync (every 10 min, one at a time per process): the orders list, each tracked
+ *  - the full sync (hourly, one at a time per process): the orders list, each tracked
  *    order's own page when its status moved, then on EVERY run every tracked shipment is weighed
  *    against its current Westore status (core/statusMap.ts decideTnluAction) — repeats are no-ops,
  *    so nothing is stranded when westore_sync_apply is switched on later or after downtime.
@@ -43,8 +44,12 @@ import type { ShipmentEventInput, ShipmentEventRecord, ShipmentRecord, ShipmentS
 export const SYNC_ACTOR = "westore-sync";
 export const WESTORE_SYNC_TYPE = "westore";
 
-/** The scheduler's cadence for the full sync; a manual "check now" may come between. */
-export const FULL_SYNC_EVERY_MS = 10 * 60_000;
+/**
+ * The scheduler's cadence for the full sync; a manual "check now" may come between. Hourly by the
+ * owner's choice (2026-10-31): a parcel's status isn't urgent to the minute, and every sync is a
+ * round of requests on the owner's own cabinet account.
+ */
+export const FULL_SYNC_EVERY_MS = 60 * 60_000;
 /** A manual sync this soon after the last one answers with that one instead. */
 export const MANUAL_SYNC_MIN_GAP_MS = 60_000;
 /** "Check now" on one order. */
@@ -154,6 +159,8 @@ export type SyncDeps = {
   /** The owner's Settings switch (toggles.ts westore_sync_apply). Off: only would_apply events. */
   syncApplyEnabled(): Promise<boolean>;
   setOrderStatus: ApplyTnluStatus;
+  /** Stock follows Westore's shelf (stockFollow.ts), run at the end of every full sync. Left out where there is nothing to follow. */
+  stockFollow?(ctx: FollowContext): Promise<FollowResult>;
   now(): Date;
   log(message: string): void;
 };
@@ -350,7 +357,7 @@ async function productionDeps(): Promise<SyncDeps> {
     import("@/lib/westore/account"),
     import("@/lib/sales/orders"),
   ]);
-  return {
+  const deps: SyncDeps = {
     store: shipments.shipmentStore,
     db: prismaSyncDb(prisma, shipments.toShipmentRecord),
     withCabinet: (fn) => session.withCabinet((c) => fn(bindSyncOps(c))),
@@ -358,9 +365,20 @@ async function productionDeps(): Promise<SyncDeps> {
     accountConnected: async () => (await account.readWestoreAccount()) !== null,
     syncApplyEnabled: toggles.isWestoreSyncApplyEnabled,
     setOrderStatus: (orderId, status, actor, opts) => orders.setOrderStatus(orderId, status, actor, opts),
+    stockFollow: async (ctx) => {
+      const [{ runStockFollow }, { productionFollowDeps }] = await Promise.all([import("@/lib/westore/stockFollow"), import("@/lib/westore/stockFollowDb")]);
+      // A shelf read of its own, after the sync's holds: the freshest the database snapshot can be matched with.
+      const readShelf = () =>
+        deps.withCabinet(async (ops) => {
+          const stock = await ops.readStorage();
+          return new Map(stock.kind === "rows" ? stock.rows.map((row) => [row.number, row.qty] as const) : []);
+        });
+      return runStockFollow(productionFollowDeps(readShelf), ctx);
+    },
     now: () => new Date(),
     log: (message) => console.error(message),
   };
+  return deps;
 }
 
 /** The real dependencies with some replaced: database-level checks run the Prisma side against a fake cabinet. */
@@ -1153,6 +1171,23 @@ async function fullSync(d: SyncDeps, trigger: SyncTrigger): Promise<WestoreSyncS
     }
     for (const w of seen.finance?.warnings ?? []) run.warn(w);
 
+    // f. Stock follows the shelf. Its own trouble is a warning: everything above is already applied.
+    if (d.stockFollow) {
+      try {
+        const result = await d.stockFollow({
+          // Unclaimed, still at Westore, and not already naming a TNLU order: what a pending order's phone may belong to.
+          cabinetRows: stillOpen
+            .filter((r) => !isDeadAtWestore(r.statusId) && (seen.markers.get(r.westoreOrderId) ?? []).length === 0)
+            .map((r) => ({ westoreOrderId: r.westoreOrderId, createdAt: r.createdAt, statusId: r.statusId, phoneDigits: r.phoneDigits })),
+          unlinkedLive: listedOpen.length,
+        });
+        for (const w of result.warnings) run.warn(w);
+      } catch (err) {
+        run.warn("stock_follow_error");
+        logUnexpected(d, "stock follow", err);
+      }
+    }
+
     const finishedAt = d.now();
     await d.db.finishRun(runId, { status: "success", recordsSynced: recordsSynced(), errorMessage: null, rawLog: rawLog() }, finishedAt);
     return summary({ status: "success", syncRunId: runId, finishedAt: finishedAt.toISOString(), applyEnabled });
@@ -1217,7 +1252,7 @@ export function startManualWestoreSync(deps?: SyncDeps): ManualSyncStart {
   return { kind: "running", run: runWestoreSync({ trigger: "manual" }, deps), joined: false };
 }
 
-/** Whether the scheduler should run the full sync now: none recorded yet, or the last began 10 minutes ago. */
+/** Whether the scheduler should run the full sync now: none recorded yet, or the last began an hour ago. */
 export async function isFullSyncDue(deps?: SyncDeps): Promise<boolean> {
   const d = deps ?? (await productionDeps());
   const last = await d.db.lastRunStartedAt();

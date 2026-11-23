@@ -9,6 +9,7 @@ import {
   loadBundleContents,
 } from "@/lib/sales/bundles";
 import { ORDER_CHANNELS, type OrderDto, type OrderProductPick } from "@/lib/sales/orderDto";
+import { specialOffersFor } from "@/lib/sales/specialOffers";
 import { lockingWestoreShipment, westoreLockMessage } from "@/lib/westore/guard";
 
 export { ORDER_CHANNELS, type OrderChannel, type OrderDto, type OrderItemDto, type OrderProductPick } from "@/lib/sales/orderDto";
@@ -221,6 +222,16 @@ export async function recordOrder(input: RecordOrderInput): Promise<RecordOrderR
       // keyed by conversationId, held for the transaction, and released automatically at
       // commit or rollback.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${input.conversationId}))`;
+    }
+
+    // A personal price this conversation was offered (lib/sales/specialOffers.ts), unless the
+    // caller set a price itself. Applied here rather than in the bot's tool so the safety net
+    // books the same price the bot quoted.
+    if (input.conversationId) {
+      for (const offer of await specialOffersFor(input.conversationId, tx)) {
+        const sku = offer.sku.toLowerCase();
+        if (wanted.has(sku) && !priceBySku.has(sku)) priceBySku.set(sku, offer.priceGel);
+      }
     }
 
     const catalog = await tx.product.findMany({

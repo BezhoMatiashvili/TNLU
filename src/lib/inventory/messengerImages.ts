@@ -80,19 +80,27 @@ export async function dispatchMessengerImages(args: {
   for (const image of planned) {
     try {
       const { mid, attachmentId } = await sendProductImageToMessenger(args.pageId, args.recipientPsid, image.imageId);
-      await prisma.message.create({
-        data: {
+      const label = photoLabel(image.name, image.sku);
+      const rawJson = {
+        sentByBot: true,
+        productImage: { imageId: image.imageId, productId: image.productId, sku: image.sku, attachmentId },
+      };
+      // An upsert that forces the sender and the label, not a create: a thread read or an echo
+      // can store this photo under Meta's id before this line runs, as a page_human row with no
+      // text. A create would then fail on the id and the photo be recorded as not sent — so the
+      // next turn would send it again — while the row left behind read as a photo from the owner.
+      await prisma.message.upsert({
+        where: { messageId: mid },
+        create: {
           messageId: mid,
           conversationId: args.conversationId,
           senderId: args.pageId,
           senderType: "page_bot",
-          messageText: photoLabel(image.name, image.sku),
+          messageText: label,
           createdTime: new Date(),
-          rawJson: {
-            sentByBot: true,
-            productImage: { imageId: image.imageId, productId: image.productId, sku: image.sku, attachmentId },
-          },
+          rawJson,
         },
+        update: { senderType: "page_bot", messageText: label, rawJson },
       });
       result.sent.push(image);
     } catch (err) {

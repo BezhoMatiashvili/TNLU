@@ -36,7 +36,7 @@ function fakeCatalog(): ProductWithImages[] {
     sku: `sku-${i}`,
     name: `Product ${i}`,
     nameKa: null,
-    images: ["a", "b", "c"].map((s) => ({ id: `i${i}${s}`, width: 4, height: 3 })),
+    images: ["a", "b", "c", "d", "e"].map((s) => ({ id: `i${i}${s}`, width: 4, height: 3 })),
   }));
 }
 
@@ -51,7 +51,7 @@ async function main() {
   const five = planImageSends([{ type: SEND_PRODUCT_IMAGES, productIds: fake.map((p) => p.id) }], fake, new Set());
   check("caps at 3 products, primary photo each", five.length === 3 && five.every((p, i) => p.imageId === `i${i}a`));
   const all = planImageSends([{ type: SEND_PRODUCT_IMAGES, productIds: ["p0"], allPhotos: true }], fake, new Set());
-  check("allPhotos sends up to 3 photos of ONE product", all.length === 3 && all.every((p) => p.productId === "p0"));
+  check("allPhotos sends EVERY photo of ONE product", all.length === 5 && all.every((p) => p.productId === "p0"));
   const skip = planImageSends([{ type: SEND_PRODUCT_IMAGES, productIds: ["p0", "p1"] }], fake, new Set(["sku-0"]));
   check("already-sent sku is skipped", skip.length === 1 && skip[0].sku === "sku-1");
   check("other actions are ignored", planImageSends([{ type: "record_order" }], fake, new Set()).length === 0);

@@ -6,14 +6,16 @@ import { cabinetEnabled } from "@/lib/westore/cabinet/http";
 import { getWestoreOverview } from "@/lib/westore/catalog";
 import { readCityAliases } from "@/lib/westore/cityAliases";
 import { WestoreError } from "@/lib/westore/client";
+import { readSetupVideoView } from "@/lib/westore/setupVideo";
 import { readWestoreToggles } from "@/lib/westore/toggles";
 import type { WestoreOps } from "@/components/westore/westore-ui";
 
 // Session-protected by src/proxy.ts like every /api/settings route. No response ever carries
 // the Westore password or API token — only the ID number, Westore's company ID and dates.
 //
-// Every reply carries `ops` next to the overview: the sync's health, the owner's two switches,
-// what needs attention, cabinet orders waiting for a link and the places the send panel learned.
+// Every reply carries `ops` next to the overview: the sync's health, the owner's switches,
+// what needs attention, cabinet orders waiting for a link, the places the send panel learned and
+// the setup videos sent after delivery.
 // All of it is read from the database — the overview's reference and product reads are the only
 // calls to Westore — and `GET ?only=ops` returns just that part, for a cheap refresh.
 
@@ -130,7 +132,7 @@ async function readAliases(): Promise<WestoreOps["aliases"]> {
 }
 
 async function readOps(): Promise<WestoreOps> {
-  const [lastRun, lastSuccess, toggles, attention, linkable, aliases] = await Promise.allSettled([
+  const [lastRun, lastSuccess, toggles, attention, linkable, aliases, setupVideo] = await Promise.allSettled([
     prisma.syncRun.findFirst({
       where: { syncType: "westore" },
       orderBy: { startedAt: "desc" },
@@ -150,6 +152,7 @@ async function readOps(): Promise<WestoreOps> {
     }),
     readLinkableOrders(),
     readAliases(),
+    readSetupVideoView(),
   ]);
 
   // `problems` is shown to the owner, so it is worded in Georgian; the log keeps the English.
@@ -200,6 +203,7 @@ async function readOps(): Promise<WestoreOps> {
     unlinked,
     linkableOrders,
     aliases: value(aliases, "learned places", "დამახსოვრებული ადგილები", []),
+    setupVideo: value(setupVideo, "the setup videos", "დაყენების ვიდეოები", null),
     problems,
   };
 }

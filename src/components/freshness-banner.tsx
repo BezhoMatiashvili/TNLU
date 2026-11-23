@@ -17,8 +17,8 @@ const LABELS: Record<string, string> = {
   comments: "Comments",
   westore: "Westore",
 };
-// Westore syncs every 10 minutes, so an hour without a run already means it has stopped.
-const STALE_AFTER_HOURS_BY_TYPE: Record<string, number> = { westore: 1 };
+// Westore syncs hourly, so two hours without a run already means it has stopped.
+const STALE_AFTER_HOURS_BY_TYPE: Record<string, number> = { westore: 2 };
 // Which problem the one-line phone summary names first; 0 = not a problem (a sync still inside
 // RUNNING_TOO_LONG_HOURS is fine).
 const SEVERITY = { error: 3, stale: 2, never: 1, running: 0, fresh: 0 } as const;

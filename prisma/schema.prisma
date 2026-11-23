@@ -1275,3 +1275,152 @@ model WestoreSnapshot {
   @@index([kind, capturedAt])
   @@map("westore_snapshot")
 }
+
+// ---------------------------------------------------------------------------
+// Owner messages, media understanding and learning (src/lib/bot, src/lib/botLearning).
+// Four side tables keyed by Meta's message id as a plain string: no relation to Message or
+// Conversation, so nothing here can lock, cascade into or break a query on the hot tables.
+// Every read of them in the reply path fails open.
+// ---------------------------------------------------------------------------
+
+/// One Page message echo as Meta delivered it (webhook field message_echoes): which app sent the
+/// message and when it reached us. Message.rawJson cannot hold this (the conversations sync
+/// overwrites it) and Message has no arrival time. Written by handlePageEcho (lib/bot/webhookInbox.ts).
+model PageEcho {
+  id             String    @id @default(uuid())
+  messageId      String    @unique
+  conversationId String?
+  /// The sending app's id as Meta reports it: the Page inbox, one of our two apps, an automation.
+  appId          String?
+  metadata       String?
+  hasText        Boolean   @default(false)
+  attachments    Int       @default(0)
+  /// stored (a page_human row was created) | exists | own_app | known_bot | unknown_chat | not_configured | log_only
+  outcome        String
+  /// Meta's own timestamp of the message.
+  sentAt         DateTime?
+  receivedAt     DateTime  @default(now())
+
+  @@index([receivedAt])
+  @@index([conversationId, receivedAt])
+  @@map("page_echo")
+}
+
+/// What the bot understood from a photo or a voice note (lib/bot/media.ts). One row per attachment;
+/// the file itself is never stored. Only media.ts writes it, which is why the text is not in
+/// Message.messageText / rawJson: the sync and duplicate webhook deliveries overwrite both.
+/// Any row for a messageId means "its attachments were looked at": stickers and messages without
+/// an attachment get a skipped marker row, so discovery runs once per message.
+model MessageMedia {
+  id             String    @id @default(uuid())
+  /// Message.messageId (Meta's mid). Plain string, no FK: rows are written before the message row exists.
+  messageId      String
+  conversationId String
+  /// Index within the message's attachments.
+  position       Int       @default(0)
+  /// image | audio | video | file | sticker | other
+  kind           String
+  /// customer | page_human
+  senderType     String
+  mimeType       String?
+  /// pending | done | failed | skipped
+  status         String    @default("pending")
+  /// Why it is skipped or failed: sticker, unsupported_kind, old, over_limit, budget, too_large, too_long,
+  /// own_send, expired_url, download_failed, model_failed, not_heard, no_speech, refused, stale,
+  /// discovery_failed, no_attachment, disabled.
+  reason         String?
+  /// Voice: the transcript in the language spoken. Image: a Georgian description. Null until done.
+  text           String?
+  /// Image: { category, visibleText[], brandOrModelRead, sensitive }. Voice: { speech, language, uncertain[], seconds }.
+  details        Json?
+  /// Signed Meta CDN url while pending (a bearer link to private media: never logged); nulled at a terminal status.
+  sourceUrl      String?
+  /// webhook | graph
+  source         String
+  model          String?
+  costUsd        Decimal?  @db.Decimal(10, 6)
+  errorMessage   String?
+  attempts       Int       @default(0)
+  startedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([messageId, position])
+  @@index([conversationId, createdAt])
+  @@index([status, createdAt])
+  @@map("message_media")
+}
+
+/// One thing the bot learned, or was offered to learn, from the owner's hand-typed Messenger replies
+/// (src/lib/botLearning). Only "active" rows reach the bot's prompt (lib/bot/context.ts). The text is
+/// Georgian and never carries a price in GEL, a phone number or a link (core/lint.ts).
+model BotLesson {
+  id              String        @id @default(uuid())
+  /// pending | active | rejected | retired
+  status          String        @default("pending")
+  /// ready (nothing risky found) | needs_ok | blocked (contradicts an FAQ, a product fact, a rule or a lesson)
+  lane            String
+  question        String
+  answer          String
+  /// Product.sku the answer is about; null = the whole shop. Plain string, no FK.
+  sku             String?
+  /// fact | policy | manner
+  kind            String
+  risks           String[]      @default([])
+  /// [{ with: "faq"|"product"|"rule"|"lesson", ref, why }]
+  conflicts       Json?
+  scanId          String
+  scan            BotLessonScan @relation(fields: [scanId], references: [id])
+  conversationId  String
+  ownerMessageIds String[]      @default([])
+  /// The owner's own words, copied from the message rows (masked), never the model's transcription.
+  ownerQuote      String
+  customerQuote   String?
+  botSaid         String?
+  /// bot_did_not_know | bot_said_differently | no_bot_answer
+  relation        String
+  confidence      Decimal       @db.Decimal(3, 2)
+  /// Owner replies that said the same again.
+  seenCount       Int           @default(1)
+  lastSeenAt      DateTime      @default(now())
+  /// The owner changed the wording before approving.
+  edited          Boolean       @default(false)
+  /// auto | owner | mcp
+  decidedBy       String?
+  decidedAt       DateTime?
+  decisionNote    String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([status, createdAt])
+  @@index([scanId])
+  @@map("bot_lesson")
+}
+
+/// One examined sitting of owner-typed messages in one chat: the learner's idempotency ledger (a
+/// Message row has no arrival time and owner replies can arrive late) and the record of what was
+/// not learned and why.
+model BotLessonScan {
+  id              String      @id @default(uuid())
+  /// Message.messageId of the first owner message covered.
+  turnKey         String      @unique
+  conversationId  String
+  ownerMessageIds String[]
+  turnAt          DateTime
+  /// lesson | known | ignored | error
+  outcome         String
+  /// [{ action: create|repeat|known|ignore, reason, ownerQuote, lessonId? }]
+  items           Json?
+  attempts        Int         @default(1)
+  errorMessage    String?
+  model           String?
+  costUsd         Decimal?    @db.Decimal(10, 6)
+  promptVersion   Int         @default(1)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  lessons         BotLesson[]
+
+  @@index([turnAt])
+  @@index([conversationId])
+  @@map("bot_lesson_scan")
+}

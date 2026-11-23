@@ -6,6 +6,7 @@ import { CampaignScopeForm } from "@/components/campaign-scope-form";
 import { ConnectionTest } from "@/components/connection-test";
 import { SyncNowButton } from "@/components/sync-now-button";
 import { BotSettingsForm } from "@/components/bot-settings-form";
+import { BotSkillsForm } from "@/components/bot-skills-form";
 import { MessengerLoginForm } from "@/components/messenger-login-form";
 import { WestoreSettings } from "@/components/westore-settings";
 import { FxSettings } from "@/components/fx-settings";
@@ -169,6 +170,15 @@ export default async function SettingsPage() {
         </CardHeader>
         <CardContent>
           <BotSettingsForm />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Bot skills</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <BotSkillsForm />
         </CardContent>
       </Card>
     </div>

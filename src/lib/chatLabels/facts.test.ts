@@ -14,6 +14,8 @@ import {
   orderFactsByChat,
   storedEpisodeStart,
   storedOrderFactsOf,
+  prismaFactsDbFor,
+  type FactsClient,
   type FactsDb,
   type FactsMessageRow,
   type FactsOrderRow,
@@ -207,4 +209,73 @@ test("a page_bot message counts as the bot's only when the reply log has it; the
   ];
   const out = asOwnerUnlessBotReply(rows, new Set(["m_reply"]));
   assert.deepEqual(out.map((m) => m.senderType), ["page_bot", "page_human", "page_bot", "customer", "page_bot", "page_bot", "page_bot"]);
+});
+
+// --- photos and voice notes the bot understood -----------------------------------------------------------
+
+const voice = (messageId: string, text: string) => ({ messageId, kind: "audio", status: "done", position: 0, reason: null, text, details: { speech: "clear", language: "ka", uncertain: [], seconds: 3 } });
+
+function dbWithMedia(mediaFor?: FactsDb["mediaFor"]): FactsDb {
+  return {
+    exclusions: async () => ({ conversationIds: [], orderRefs: [] }),
+    messagesFor: async () => [
+      { ...row("t_1", "customer", "[მომხმარებელმა გამოგზავნა: ხმოვანი შეტყობინება; შინაარსი არ ჩანს — სთხოვეთ, კითხვა ტექსტით მოგწეროთ]", 0), messageId: "m_voice" },
+      { ...row("t_1", "customer", "", 1), messageId: "m_photo" },
+      { ...row("t_1", "customer", "გამარჯობა", 2), messageId: "m_text" },
+    ],
+    ordersFor: async () => [],
+    participantNames: async () => [{ conversationId: "t_1", participantName: null }],
+    ...(mediaFor ? { mediaFor } : {}),
+  };
+}
+
+test("loadChatFacts: a voice note counts as something the customer said, with the number in it; a photo is a tag", async () => {
+  const asked: string[][] = [];
+  const db = dbWithMedia(async (ids) => {
+    asked.push(ids);
+    return [voice("m_voice", "ნომერია 555 52 54 46"), { messageId: "m_photo", kind: "image", status: "done", position: 0, reason: null, text: "კამერა", details: { category: "product", visibleText: [], brandOrModelRead: null, sensitive: false } }];
+  });
+  const loaded = (await loadChatFacts(["t_1"], { db })).get("t_1")!;
+  assert.deepEqual(asked, [["t_1"]], "one query for the batch");
+  assert.equal(loaded.facts.customerMessageCount, 2, "the voice note and the typed hello; the photo is not words");
+  assert.equal(loaded.facts.leftPhone, true, "a number said aloud was left");
+  assert.deepEqual(loaded.messages.map((m) => m.media?.length ?? 0), [1, 1, 0]);
+  const state = (await import("./transcript")).buildChatState(loaded.episode, { orders: [] }).state;
+  assert.deepEqual(state.messages.map((m) => m.who), ["customer", "customer", "customer"]);
+  assert.ok(state.messages[0]!.text.startsWith("(voice message, auto-transcribed)"));
+  assert.equal(state.messages[1]!.text, "[photo]");
+});
+
+test("loadChatFacts without a media reader, or with one that fails, reads the chat as before", async () => {
+  const plain = (await loadChatFacts(["t_1"], { db: dbWithMedia() })).get("t_1")!;
+  assert.equal(plain.facts.customerMessageCount, 1);
+  assert.equal(plain.facts.leftPhone, false);
+  assert.ok(plain.messages.every((m) => m.media === undefined));
+
+  const realError = console.error;
+  console.error = () => undefined;
+  try {
+    const failing = (await loadChatFacts(["t_1"], { db: dbWithMedia(async () => Promise.reject(new Error('relation "message_media" does not exist'))) })).get("t_1")!;
+    assert.deepEqual([failing.facts.customerMessageCount, failing.facts.leftPhone], [1, false]);
+  } finally {
+    console.error = realError;
+  }
+});
+
+test("prismaFactsDbFor reads the media only from a client that has the table's delegate", async () => {
+  const none = { message: {}, order: {}, conversation: {}, botReplyAttempt: {} } as unknown as FactsClient;
+  assert.equal(prismaFactsDbFor(none).mediaFor, undefined);
+  const queries: unknown[] = [];
+  const withTable = {
+    ...none,
+    messageMedia: {
+      findMany: async (args: unknown) => {
+        queries.push(args);
+        return [voice("m_1", "გამარჯობა")];
+      },
+    },
+  } as unknown as FactsClient;
+  const rows = await prismaFactsDbFor(withTable).mediaFor!(["t_1", "t_2"]);
+  assert.equal(rows.length, 1);
+  assert.deepEqual((queries[0] as { where: unknown }).where, { conversationId: { in: ["t_1", "t_2"] }, kind: { in: ["image", "audio"] } });
 });

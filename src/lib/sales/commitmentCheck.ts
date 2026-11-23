@@ -10,9 +10,29 @@ import {
 import { prisma } from "@/lib/db";
 import { lockingWestoreShipment } from "@/lib/westore/guard";
 import type { ChatTurn } from "@/lib/bot/llm";
+import { phoneSeenInWriting } from "@/lib/bot/mediaCore";
+import { pricesToKeep } from "@/lib/sales/ownerTerms";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const SAFETY_NET_SETTING = "bot_sale_safety_net";
+
+/**
+ * The longest one classification may take. The request had no deadline, so a provider that accepted it
+ * and went silent held the caller for the runtime's five minutes: inside a turn that is a held turn slot
+ * (three stalls in a row and no customer is answered until they end) and the post-turn drain waiting behind
+ * it. 45 s, and not 15, because this one call also serves the detached net for what the owner answered
+ * (replyQueue.leaveToOwner): there the messages are already stamped owner_answered, so a call that is
+ * dropped is never made again, and an order the owner closed by hand and nobody else books is lost with it.
+ * A slow provider that still answers in half a minute must keep booking those; 45 s still cuts a stalled
+ * hold from five minutes. A timeout rejects like any failed fetch, and every caller catches and logs it.
+ * BOT_CLASSIFIER_TIMEOUT_MS changes it without a deploy (the unit test shortens it).
+ */
+export const CLASSIFIER_TIMEOUT_MS = 45_000;
+
+function classifierTimeoutMs(): number {
+  const value = Number(process.env.BOT_CLASSIFIER_TIMEOUT_MS);
+  return Number.isFinite(value) && value > 0 ? value : CLASSIFIER_TIMEOUT_MS;
+}
 
 /**
  * The safety net behind the record_order tool.
@@ -97,6 +117,12 @@ export const COMMITMENT_HISTORY_TURNS = 12;
  */
 export const COMMITMENT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
+/** Adds a line to an order's notes once, keeping whatever is already there. */
+export function appendNote(existing: string | null, line: string): string {
+  if (!existing) return line;
+  return existing.includes(line) ? existing : `${existing}\n${line}`;
+}
+
 function buildTranscript(history: ChatTurn[], userMessage: string, botReply: string): string {
   const lines = history
     .slice(-COMMITMENT_HISTORY_TURNS)
@@ -124,6 +150,7 @@ export async function classifyCommitment(transcript: string, skus: string[]): Pr
   const response = await fetch(OPENROUTER_URL, {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(classifierTimeoutMs()),
     body: JSON.stringify({
       model,
       temperature: 0,
@@ -151,6 +178,72 @@ export async function classifyCommitment(transcript: string, skus: string[]): Pr
   }
 }
 
+/** The open order as getOpenOrderForConversation returns it, trimmed to what the net reads. */
+type NetOrder = {
+  customerName: string | null;
+  customerPhone: string | null;
+  deliveryAddress: string | null;
+  notes: string | null;
+  items: { quantity: number; unitPriceGel: unknown; product: { sku: string } }[];
+};
+
+/**
+ * What the net hands recordOrder when it books or completes an order, decided from the order as it is
+ * RIGHT BEFORE the write (`latest`), never from the one read before the classifier ran.
+ *
+ * The classifier takes seconds, and a turn can book (or correct) the same order in them. The net used to write
+ * the older reading over it: the turn's [camera, card] became the net's [camera] and the card went back on the
+ * shelf, the customer's corrected phone became the first one again (ORDER-RACE-1). So:
+ *  - an existing order's basket is the basket it has now, and the classifier names a product only when nothing is booked;
+ *  - a detail the order already has is passed as null, which recordOrder reads as "keep what is there": the net fills
+ *    gaps, it never replaces what a person or a turn saved;
+ *  - an order that carries what the owner arranged keeps the price each of its lines stands at: recordOrder puts an
+ *    active personal offer ahead of a line's own price, so a restate with no price turned the owner's 200 into the
+ *    offer's 220 (OFFER-7, MUT-2, PT-10 — the same pin record_order applies, lib/bot/tools.ts).
+ * Null when there is nothing to write: no order, and no product the classifier could name.
+ */
+export function planNetBooking(args: {
+  latest: NetOrder | null;
+  verdict: Pick<Verdict, "customerName" | "customerPhone" | "deliveryAddress">;
+  product: { sku: string } | undefined;
+  quantity: number;
+}): {
+  items: { sku: string; quantity: number; unitPriceGel?: number }[];
+  customerName: string | null;
+  customerPhone: string | null;
+  deliveryAddress: string | null;
+  note: string;
+} | null {
+  const { latest, verdict } = args;
+  if (!latest && !args.product) return null;
+  const fill = (incoming: string | null, existing: string | null | undefined) => (latest && existing?.trim() ? null : incoming);
+
+  let items: { sku: string; quantity: number; unitPriceGel?: number }[];
+  if (latest) {
+    const kept = pricesToKeep({
+      requested: latest.items.map((item) => ({ sku: item.product.sku })),
+      verified: new Map(),
+      openNotes: latest.notes,
+      openLines: latest.items.map((item) => ({ sku: item.product.sku, unitPriceGel: Number(item.unitPriceGel) })),
+    });
+    items = latest.items.map((item) => {
+      const price = kept.get(item.product.sku.trim().toLowerCase());
+      return { sku: item.product.sku, quantity: item.quantity, ...(price !== undefined ? { unitPriceGel: price } : {}) };
+    });
+  } else {
+    items = [{ sku: args.product!.sku, quantity: args.quantity }];
+  }
+  return {
+    items,
+    customerName: fill(verdict.customerName, latest?.customerName),
+    customerPhone: fill(verdict.customerPhone, latest?.customerPhone),
+    deliveryAddress: fill(verdict.deliveryAddress, latest?.deliveryAddress),
+    note: latest
+      ? "Details completed by the safety net — the assistant collected them without calling record_order."
+      : "Booked by the safety net — the assistant confirmed a sale in chat without calling record_order.",
+  };
+}
+
 /**
  * Book the sale the model failed to book, if there really was one. Returns null when the
  * customer had not committed — which is the overwhelmingly common case and the one this
@@ -162,6 +255,22 @@ export async function recordSaleIfMissed(args: {
   history: ChatTurn[];
   userMessage: string;
   botReply: string;
+  /**
+   * Asked with the phone number the classifier read, right before an order is written. False says the
+   * number came only by voice and the customer has not seen it in writing yet (lib/bot/tools.ts
+   * voiceGateOf): nothing is booked, and the next turn — after the bot has read the number back and
+   * the customer has confirmed it — books it. Absent for a chat with no voice message in it.
+   */
+  phoneGate?: (phone: string | null) => boolean;
+  /**
+   * Asked right after the re-read of the open order and before anything is written: false says the customer wrote
+   * again after the burst this pass is reading, and nothing is booked. The pass for a burst the owner answered runs
+   * detached with no lease, from a transcript taken before its classifier call, and a live turn that answers the
+   * customer's next message books from the whole thread (lib/bot/reply.ts customerWroteAfter, R2-SILENT-RACE-1). The
+   * order re-read above sees a booking or a correction; only this sees a withdrawal, which leaves nothing to re-read.
+   * Absent for every other caller: the pass is then exactly as it was.
+   */
+  stillCurrent?: () => Promise<boolean>;
 }): Promise<RecordOrderResult | null> {
   const products = await listActiveProducts();
   if (products.length === 0) return null;
@@ -191,6 +300,24 @@ export async function recordSaleIfMissed(args: {
   // tools hand change requests to the owner, so classifying here would only cost a call.
   if (openOrder && (await lockingWestoreShipment(prisma, openOrder.id))) return null;
 
+  // An order this conversation cancelled inside the commitment window means the "yes" in the
+  // transcript was already acted on and then withdrawn (the customer, the bot's cancel_order or
+  // the owner). Re-reading that same "yes" would rebook a sale the customer walked away from, so
+  // after a cancellation only the latest exchange is classified: a NEW "send it" is still caught,
+  // the old one is not. The two safety-net sources are cancelled rows that are not withdrawals
+  // (a lost sale superseded by a real booking, or one the owner dismissed).
+  const recentlyCancelled = openOrder
+    ? null
+    : await prisma.order.findFirst({
+        where: {
+          conversationId: args.conversationId,
+          status: "cancelled",
+          source: { notIn: ["bot-safety-net-booked", "bot-safety-net-lost"] },
+          cancelledAt: { gte: new Date(Date.now() - COMMITMENT_MAX_AGE_MS) },
+        },
+        select: { orderNumber: true },
+      });
+
   // There is deliberately NO matching early return for an already-recorded LOST sale.
   // The obvious one — "this conversation has a complete lost row, stop classifying" —
   // silences the fallback for the whole rest of the thread, including for a different
@@ -200,7 +327,7 @@ export async function recordSaleIfMissed(args: {
   // inserting: the same protection, without a blind spot.
 
   const verdict = await classifyCommitment(
-    buildTranscript(args.history, args.userMessage, args.botReply),
+    buildTranscript(recentlyCancelled ? [] : args.history, args.userMessage, args.botReply),
     products.map((p) => p.sku),
   );
   if (!verdict?.committed) return null;
@@ -283,7 +410,13 @@ export async function recordSaleIfMissed(args: {
       evidenceQuote: verdict.evidenceQuote,
       notes:
         `Customer committed to ${product.sku} when the shelf held ${Math.max(product.stockQty, 0)}. ` +
-        "Nothing was reserved and no stock moved — recorded so the demand is not thrown away.",
+        "Nothing was reserved and no stock moved — recorded so the demand is not thrown away." +
+        // The demand row is kept (an out-of-stock customer is never read the number back, so holding it
+        // would lose the lead), but a number that is only a voice transcription may be a digit off: the
+        // owner is told before calling it.
+        (args.phoneGate && verdict.customerPhone?.trim() && !args.phoneGate(verdict.customerPhone)
+          ? " The phone number was heard only in a voice message and has not been confirmed in writing: check it before calling."
+          : ""),
       rawToolCall: verdict as unknown,
     });
 
@@ -308,33 +441,60 @@ export async function recordSaleIfMissed(args: {
   );
   if (details.length < 2) return null;
 
-  // An existing order's basket is re-stated verbatim, never re-derived: this pass exists
-  // to fill in the customer details the tool path missed, not to revise what was bought.
-  // Restating it unchanged makes the stock delta exactly zero. Only when nothing is
-  // booked yet does the classifier's own reading of the product decide the basket.
-  const items = openOrder
-    ? openOrder.items.map((item) => ({ sku: item.product.sku, quantity: item.quantity }))
-    : [{ sku: product!.sku, quantity }];
+  // Read the open order again, right before writing. Everything above was decided from the read made before the
+  // classifier ran, and the classifier takes seconds: a turn that books (or corrects) the same order in them
+  // would be written over (planNetBooking). A booking that already holds phone and address needs nothing from
+  // this pass; a parcel that went to Westore in the meantime cannot be touched; and an order that was open when
+  // this pass began and is gone now (cancelled, shipped) must not be re-booked from a reading that predates it.
+  const latest = await getOpenOrderForConversation(args.conversationId);
+  if (latest?.customerPhone && latest.deliveryAddress) return null;
+  if (latest && (await lockingWestoreShipment(prisma, latest.id))) return null;
+  if (openOrder && !latest) return null;
+  if (args.stillCurrent && !(await args.stillCurrent())) return null;
+
+  // An existing order's basket is re-stated, never re-derived: this pass exists to fill in the customer
+  // details the tool path missed, not to revise what was bought. Restating it unchanged makes the stock
+  // delta exactly zero. Only when nothing is booked yet does the classifier's own reading of the product
+  // decide the basket.
+  const plan = planNetBooking({ latest, verdict, product, quantity });
+  if (!plan) return null;
+
+  // A number heard in a voice message is a transcription: one digit wrong books a courier to nobody.
+  // The tool path refuses it until it has been written (lib/bot/tools.ts), and this pass is the way
+  // round that if it is not checked too — it reads the same transcript as a customer line. A number
+  // the open order holds already is not asked about again. The number stays out of the log.
+  if (
+    args.phoneGate &&
+    verdict.customerPhone?.trim() &&
+    !args.phoneGate(verdict.customerPhone) &&
+    !(latest?.customerPhone && phoneSeenInWriting(verdict.customerPhone, latest.customerPhone))
+  ) {
+    console.warn(
+      `[sales] a committed sale in ${args.conversationId} has a phone number heard only in a voice message — ` +
+        "not booked until the customer has seen it in writing",
+    );
+    return null;
+  }
 
   const result = await recordOrder({
-    items,
+    items: plan.items,
     conversationId: args.conversationId,
     channel: args.channel,
     source: "bot-safety-net",
     actor: "bot-safety-net",
-    customerName: verdict.customerName,
-    customerPhone: verdict.customerPhone,
-    deliveryAddress: verdict.deliveryAddress,
+    customerName: plan.customerName,
+    customerPhone: plan.customerPhone,
+    deliveryAddress: plan.deliveryAddress,
     evidenceQuote: verdict.evidenceQuote,
-    notes: openOrder
-      ? "Details completed by the safety net — the assistant collected them without calling record_order."
-      : "Booked by the safety net — the assistant confirmed a sale in chat without calling record_order.",
+    // Appended, never written over: the notes may hold a delivery wish the bot saved
+    // (record_order deliveryNote) that the courier still needs.
+    notes: appendNote(latest?.notes ?? null, plan.note),
     rawToolCall: verdict as unknown,
   });
 
   console.warn(
-    `[sales] safety net ${openOrder ? "completed" : "booked"} order #${result.orderNumber} ` +
-      `(${items.map((i) => `${i.sku} x${i.quantity}`).join(", ")}) for ${args.conversationId} — ` +
+    `[sales] safety net ${latest ? "completed" : "booked"} order #${result.orderNumber} ` +
+      `(${plan.items.map((i) => `${i.sku} x${i.quantity}`).join(", ")}) for ${args.conversationId} — ` +
       "the model did not call record_order",
   );
   return result;

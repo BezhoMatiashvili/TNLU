@@ -217,6 +217,135 @@ async function main() {
     );
   }
 
+  console.log("\nMessages that land while a turn is running (post-turn drain)");
+  const answered = async (id: string, secondsAgo: number) =>
+    prisma.botReplyAttempt.create({
+      data: {
+        channel: "messenger",
+        conversationId: CONVERSATION_ID,
+        replyingToMessageId: `${PREFIX}-${id}`,
+        status: "sent",
+        createdAt: new Date(Date.now() - secondsAgo * 1000),
+      },
+    });
+  {
+    // Observed live (Beso, 28 Oct): "როგორ შევუკვეთო?" arrived 2 s into the turn answering the
+    // first question; the reply went out after it, and it was never answered.
+    await reset([
+      { id: "a", sender: "customer", text: "როგორ მუშაობს?", secondsAgo: 30 },
+      { id: "b", sender: "customer", text: "როგორ შევუკვეთო?", secondsAgo: 27 },
+      { id: "r", sender: "page_bot", text: "მზის პანელით მუშაობს…", secondsAgo: 22 },
+    ]);
+    await answered("a", 29);
+    const outcome = await claimReadyBurst(CONVERSATION_ID, { skipGlobalFlag: true });
+    check(
+      "a question that landed mid-turn is answered after the turn",
+      outcome.kind === "claimed" && outcome.burst.messageIds.join(",") === `${PREFIX}-b`,
+      outcome.kind === "claimed" ? `burst ${outcome.burst.messageIds.join(",")}` : `got ${outcome.kind}`,
+    );
+  }
+  {
+    await reset([
+      { id: "a", sender: "customer", text: "როგორ მუშაობს?", secondsAgo: 31 },
+      { id: "b", sender: "customer", text: "როგორ მუშაობს? ", secondsAgo: 28 },
+      { id: "r", sender: "page_bot", text: "მზის პანელით მუშაობს…", secondsAgo: 22 },
+    ]);
+    await answered("a", 30);
+    const outcome = await claimReadyBurst(CONVERSATION_ID, { skipGlobalFlag: true });
+    const skipped = await prisma.botReplyAttempt.findFirst({ where: { replyingToMessageId: `${PREFIX}-b` }, select: { status: true } });
+    check(
+      "the same button tapped again mid-turn is not answered twice",
+      outcome.kind === "none" && skipped?.status === "skipped_repeat",
+      `got ${outcome.kind}, attempt ${skipped?.status ?? "none"}`,
+    );
+  }
+  {
+    await reset([
+      { id: "a", sender: "customer", text: "კი", secondsAgo: 120 },
+      { id: "r", sender: "page_bot", text: "მომწერეთ მისამართი. დაგიჯავშნოთ?", secondsAgo: 110 },
+      { id: "b", sender: "customer", text: "კი", secondsAgo: 30 },
+    ]);
+    await answered("a", 118);
+    const outcome = await claimReadyBurst(CONVERSATION_ID, { skipGlobalFlag: true });
+    check(
+      "the same short answer typed AFTER the reply is a new answer",
+      outcome.kind === "claimed" && outcome.burst.messageIds.join(",") === `${PREFIX}-b`,
+      outcome.kind === "claimed" ? `burst ${outcome.burst.messageIds.join(",")}` : `got ${outcome.kind}`,
+    );
+  }
+  {
+    // Pre-deploy review case: "კი" answered by turn 1; a question rescued into turn 2; a NEW
+    // "კი" typed after turn 1's reply, while turn 2 runs. It answers a new question and must
+    // not be swallowed as a repeat of the first "კი".
+    await reset([
+      { id: "a", sender: "customer", text: "კი", secondsAgo: 60 },
+      { id: "q", sender: "customer", text: "რამდენ ხანს ძლებს ბატარეა?", secondsAgo: 50 },
+      { id: "r1", sender: "page_bot", text: "აი ფოტოები… შევუკვეთოთ?", secondsAgo: 45 },
+      { id: "c", sender: "customer", text: "კი", secondsAgo: 35 },
+      { id: "r2", sender: "page_bot", text: "ბატარეა თვემდე ძლებს.", secondsAgo: 30 },
+    ]);
+    await answered("a", 59);
+    await answered("q", 44);
+    const outcome = await claimReadyBurst(CONVERSATION_ID, { skipGlobalFlag: true });
+    check(
+      "a new “yes” typed after a reply is answered, not taken for a repeat",
+      outcome.kind === "claimed" && outcome.burst.messageIds.join(",") === `${PREFIX}-c`,
+      outcome.kind === "claimed" ? `burst ${outcome.burst.messageIds.join(",")}` : `got ${outcome.kind}`,
+    );
+  }
+  {
+    // Changed on purpose (CLAIM-2 of the review of the owner-messages release). This check used to say that a
+    // message stamped 0.2 s AFTER the claim was "already shown to the model" and must not be answered: with the
+    // margin at +1 s it was dropped — in neither the burst (read before the claim) nor the history (read about
+    // 50 ms after it) — and passed because nothing answered it. It reached the database after the turn's history
+    // read, so the turn never saw it, and the next burst must answer it (CLAIM_MARGIN_MS is now -2 s).
+    await reset([
+      { id: "a", sender: "customer", text: "როგორ მუშაობს?", secondsAgo: 30 },
+      { id: "b", sender: "customer", text: "და რა ღირს", secondsAgo: 29.6 },
+      { id: "r", sender: "page_bot", text: "მზის პანელით მუშაობს… 250 ₾", secondsAgo: 22 },
+    ]);
+    await answered("a", 29.8);
+    const outcome = await claimReadyBurst(CONVERSATION_ID, { skipGlobalFlag: true });
+    check(
+      "a message stamped just after the claim is answered by the next burst, not dropped",
+      outcome.kind === "claimed" && outcome.burst.messageIds.join(",") === `${PREFIX}-b`,
+      outcome.kind === "claimed" ? `burst ${outcome.burst.messageIds.join(",")}` : `got ${outcome.kind}`,
+    );
+  }
+  {
+    // The other side of the same number: stamped more than two seconds BEFORE the claim, a message that is in the
+    // database is in the turn's history, so the next burst must not answer it again.
+    await reset([
+      { id: "a", sender: "customer", text: "როგორ მუშაობს?", secondsAgo: 40 },
+      { id: "b", sender: "customer", text: "და რა ღირს", secondsAgo: 32.3 },
+      { id: "r", sender: "page_bot", text: "მზის პანელით მუშაობს… 250 ₾", secondsAgo: 22 },
+    ]);
+    await answered("a", 29.8);
+    const outcome = await claimReadyBurst(CONVERSATION_ID, { skipGlobalFlag: true });
+    check(
+      "a message stamped 2.5 s before the claim was in the history and is not answered twice",
+      outcome.kind === "none",
+      `got ${outcome.kind}`,
+    );
+  }
+  {
+    await reset([
+      { id: "a", sender: "customer", text: "ძველი კითხვა", secondsAgo: 3 * 3600 },
+      { id: "r", sender: "page_bot", text: "გამარჯობა 😊 მხოლოდ დღეს…", secondsAgo: 2 * 3600 },
+    ]);
+    const old = await claimReadyBurst(CONVERSATION_ID, { skipGlobalFlag: true });
+    await reset([
+      { id: "a", sender: "customer", text: "ძველი კითხვა", secondsAgo: 8 * 60 },
+      { id: "r", sender: "page_bot", text: "პასუხი", secondsAgo: 3 * 60 },
+    ]);
+    const farFromReply = await claimReadyBurst(CONVERSATION_ID, { skipGlobalFlag: true });
+    check(
+      "nothing old behind a bot message is answered late",
+      old.kind === "none" && farFromReply.kind === "none",
+      `3 h old: ${old.kind}; 5 min before the bot message: ${farFromReply.kind}`,
+    );
+  }
+
   console.log("\nKill switch");
   {
     await reset(quiet(WORD_BY_WORD));

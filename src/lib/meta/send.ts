@@ -122,6 +122,75 @@ export async function uploadMessengerImageAttachment(
   return result.attachment_id;
 }
 
+/**
+ * Uploads a video to the Attachment Upload API — the same route as product photos, for the same
+ * reason — and returns a reusable attachment_id. lib/westore/setupVideo.ts caches it in
+ * app_setting, so the camera setup video goes up once, not once per customer.
+ */
+export async function uploadMessengerVideoAttachment(
+  pageId: string,
+  bytes: Uint8Array<ArrayBuffer>,
+  filename: string,
+): Promise<string> {
+  const pageToken = await getMessengerPageAccessToken(pageId);
+  const result = await graphMultipartRequest<{ attachment_id: string }>("me/message_attachments", {
+    accessToken: pageToken,
+    fields: {
+      message: JSON.stringify({ attachment: { type: "video", payload: { is_reusable: true } } }),
+    },
+    file: { field: "filedata", bytes, mimeType: "video/mp4", filename },
+  });
+  return result.attachment_id;
+}
+
+/**
+ * Sends a previously uploaded video to a PSID, unprompted: messaging_type UPDATE, the documented
+ * type for a message the business starts (inside the standard messaging window). Returns the mid.
+ */
+export async function sendMessengerVideoUpdate(
+  pageId: string,
+  recipientPsid: string,
+  attachmentId: string,
+): Promise<string> {
+  const pageToken = await getMessengerPageAccessToken(pageId);
+
+  // maxRetries: 0, as everywhere a customer receives something: a retry could deliver it twice.
+  const result = await graphRequest<{ message_id: string }>("me/messages", {
+    method: "POST",
+    accessToken: pageToken,
+    maxRetries: 0,
+    params: {
+      recipient: JSON.stringify({ id: recipientPsid }),
+      message: JSON.stringify({ attachment: { type: "video", payload: { attachment_id: attachmentId } } }),
+      messaging_type: "UPDATE",
+    },
+  });
+
+  return result.message_id;
+}
+
+/** sendMessengerMessage for a text the business starts (UPDATE) rather than a reply (RESPONSE). */
+export async function sendMessengerUpdateText(
+  pageId: string,
+  recipientPsid: string,
+  text: string,
+): Promise<string> {
+  const pageToken = await getMessengerPageAccessToken(pageId);
+
+  const result = await graphRequest<{ message_id: string }>("me/messages", {
+    method: "POST",
+    accessToken: pageToken,
+    maxRetries: 0,
+    params: {
+      recipient: JSON.stringify({ id: recipientPsid }),
+      message: JSON.stringify({ text: truncateForSend(toMessengerPlainText(text)) }),
+      messaging_type: "UPDATE",
+    },
+  });
+
+  return result.message_id;
+}
+
 /** Sends a previously uploaded image (by attachment_id) to a PSID. Returns the mid. */
 export async function sendMessengerImage(
   pageId: string,

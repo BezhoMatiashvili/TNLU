@@ -424,7 +424,7 @@ export type WestoreOps = {
     lastRun: { status: string; startedAt: string; finishedAt: string | null; recordsSynced: number; errorMessage: string | null } | null;
     lastSuccessAt: string | null;
   };
-  toggles: { sendEnabled: WestoreToggleView; syncApply: WestoreToggleView } | null;
+  toggles: { sendEnabled: WestoreToggleView; syncApply: WestoreToggleView; setupVideo: WestoreToggleView } | null;
   /** Hand-overs the owner must look at: an attention code, or a send still unconfirmed. */
   attention: {
     shipmentId: string;
@@ -456,6 +456,48 @@ export type WestoreOps = {
   linkableOrders: { orderId: string; orderNumber: number; customerName: string | null; totalGel: number }[];
   /** Places the send panel learned (westore_city_aliases); the city's name comes from past sends. */
   aliases: { place: string; cityId: string; cityName: string | null; approximate: boolean; addedAt: string | null }[];
+  /** The camera setup video after delivery (lib/westore/setupVideo.ts), newest activity first. */
+  setupVideo: {
+    /** The server has the video file (SETUP_VIDEO_PATH). */
+    fileReady: boolean;
+    rows: {
+      orderId: string;
+      orderNumber: number;
+      state: string;
+      reason: string | null;
+      /** westore | marked_delivered */
+      trigger: string;
+      deliveredAt: string;
+      updatedAt: string;
+      attempts: number;
+    }[];
+  } | null;
   /** Parts that couldn't be read, so an empty list isn't mistaken for "nothing there". */
   problems: string[];
+};
+
+export const SETUP_VIDEO_STATE_KA: Record<string, string> = {
+  sending: "იგზავნება…",
+  sent: "გაიგზავნა",
+  waiting: "ელოდება კლიენტის შეტყობინებას",
+  failed: "ვერ გაიგზავნა",
+  unknown: "გაურკვეველია — შეამოწმეთ ჩატი",
+  skipped: "არ გაიგზავნა",
+  expired: "ვადა გავიდა",
+};
+
+export const SETUP_VIDEO_REASON_KA: Record<string, string> = {
+  outside_window: "Messenger-ის ვადა გასულია",
+  gated: "Meta-მ ამ კლიენტისთვის მიწერა შეზღუდა — შეამოწმეთ Messenger-ის კავშირი",
+  no_messenger_chat: "შეკვეთას Messenger-ის ჩატი არ აქვს",
+  already_sent_to_chat: "ამ კლიენტს ვიდეო უკვე გაეგზავნა",
+  sent_by_hand: "ვიდეო ჩატში უკვე ხელით იყო გაგზავნილი",
+  meta_error: "Meta-მ უარი თქვა",
+  network: "Meta-მ არ უპასუხა — შეიძლება მივიდა",
+  text_failed: "ვიდეო გაიგზავნა, ტექსტი — ვერა",
+};
+
+export const SETUP_VIDEO_TRIGGER_KA: Record<string, string> = {
+  westore: "Westore: დასრულებული",
+  marked_delivered: "მონიშნეთ მიწოდებულად",
 };

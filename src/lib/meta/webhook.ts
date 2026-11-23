@@ -13,11 +13,32 @@ export function verifyWebhookSignature(rawBody: string, signatureHeader: string 
   return safeCompare(expected, signatureHeader);
 }
 
+/** A photo, voice note, video, file, location or shared link arrives as an attachment, with no text. */
+export type MessengerAttachment = {
+  type?: string;
+  title?: string;
+  payload?: { url?: string; title?: string; sticker_id?: number | string | null } | null;
+};
+
+/**
+ * One `messaging` event. A message the Page itself sent comes back as an echo (is_echo) once an
+ * app is subscribed to `message_echoes`: there the SENDER is the Page and the recipient the
+ * customer, `app_id` says which app sent it (ours, the Page inbox, a Meta automation) and
+ * `metadata` is whatever the sender attached to the Send API call.
+ */
 export type MessengerEvent = {
   sender?: { id?: string };
   recipient?: { id?: string };
   timestamp?: number;
-  message?: { mid?: string; text?: string; is_echo?: boolean };
+  message?: {
+    mid?: string;
+    text?: string;
+    is_echo?: boolean;
+    /** Meta documents a number; kept loose because app ids exceed what some JSON readers keep exact. */
+    app_id?: number | string;
+    metadata?: string;
+    attachments?: MessengerAttachment[];
+  };
 };
 
 export type FeedChangeValue = {

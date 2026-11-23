@@ -44,6 +44,8 @@ type TableSpec = {
   module: TableModule;
   description: string;
   bulkyFields: string[];
+  /** Never returned, listed, filtered or sorted on, whatever the caller asks: a value that works as a key by itself. */
+  secretFields?: string[];
   defaultOrder: Record<string, "asc" | "desc">;
   delegate: () => Delegate;
 };
@@ -293,6 +295,52 @@ const TABLE_CATALOG: TableSpec[] = [
     defaultOrder: { at: "desc" },
     delegate: () => asDelegate(westoreDelegate("westoreShipmentEvent")),
   },
+  {
+    table: "page_echo",
+    module: "conversations",
+    description:
+      "Every message the Page sent, as Meta echoed it to the webhook: which app sent it (appId), when it reached us " +
+      "(receivedAt) and what became of it (outcome: stored = saved as the owner's message, exists, own_app, known_bot, " +
+      "unknown_chat, not_configured, log_only). Shows how soon the bot saw an owner's reply.",
+    bulkyFields: [],
+    defaultOrder: { receivedAt: "desc" },
+    delegate: () => asDelegate(sideTableDelegate("pageEcho")),
+  },
+  {
+    table: "message_media",
+    module: "conversations",
+    description:
+      "What the bot understood from a photo or a voice note, one row per attachment: kind, status (pending / done / " +
+      "failed / skipped), reason, and text (the voice transcript, or a description of the photo). position -1 is a " +
+      "marker that the message was looked at, not an attachment. The file itself is never stored. get_conversation " +
+      "shows these with each message.",
+    bulkyFields: ["details"],
+    // A signed CDN link to a customer's private photo or voice note: whoever holds it can open the file.
+    secretFields: ["sourceUrl"],
+    defaultOrder: { createdAt: "desc" },
+    delegate: () => asDelegate(sideTableDelegate("messageMedia")),
+  },
+  {
+    table: "bot_lesson",
+    module: "ops",
+    description:
+      "What the bot learned, or was offered to learn, from the owner's hand-typed replies: status pending / active / " +
+      "rejected / retired, lane, question, answer, sku, the owner's own words. Prefer list_bot_lessons.",
+    bulkyFields: [],
+    defaultOrder: { createdAt: "desc" },
+    delegate: () => asDelegate(sideTableDelegate("botLesson")),
+  },
+  {
+    table: "bot_lesson_scan",
+    module: "ops",
+    description:
+      "One row per examined sitting of the owner's replies in one chat: outcome (lesson / known / ignored / error), items " +
+      "(what became of each of his lines and why), attempts, the model and its cost. The learner's record of what it " +
+      "read; list_bot_lessons with notLearned:true shows the newest in words.",
+    bulkyFields: [],
+    defaultOrder: { turnAt: "desc" },
+    delegate: () => asDelegate(sideTableDelegate("botLessonScan")),
+  },
 ];
 
 /** The Westore tables arrive with their own release; until then say so instead of a TypeError. */
@@ -300,6 +348,20 @@ function westoreDelegate(model: "westoreShipment" | "westoreShipmentEvent"): obj
   const delegate = (prisma as unknown as Record<string, object | undefined>)[model];
   if (!delegate) throw new Error("The Westore tables aren't on this server yet (they arrive with the Westore release).");
   return delegate;
+}
+
+/** Likewise the owner-message, media and lesson tables: an MCP built before their release has no client for them. */
+function sideTableDelegate(model: "pageEcho" | "messageMedia" | "botLesson" | "botLessonScan"): object {
+  const delegate = (prisma as unknown as Record<string, object | undefined>)[model];
+  if (!delegate) throw new Error("That table isn't on this server yet (it arrives with the owner-messages and lessons release).");
+  return delegate;
+}
+
+/** Whether a Prisma-style filter names one of these fields, at any depth (inside AND / OR / NOT too). */
+function namesField(filter: unknown, fields: ReadonlySet<string>): boolean {
+  if (Array.isArray(filter)) return filter.some((entry) => namesField(entry, fields));
+  if (!filter || typeof filter !== "object") return false;
+  return Object.entries(filter).some(([key, nested]) => fields.has(key) || namesField(nested, fields));
 }
 
 const TABLES_BY_NAME = new Map(TABLE_CATALOG.map((spec) => [spec.table, spec]));
@@ -344,7 +406,7 @@ export function listDbSchema() {
         table: spec.table,
         description: spec.description,
         fields: MODEL_BY_TABLE.get(spec.table)
-          ?.fields.filter((field) => field.kind !== "object")
+          ?.fields.filter((field) => field.kind !== "object" && !spec.secretFields?.includes(field.name))
           .map((field) => `${field.name}:${field.type}`),
         bulkyFieldsOmittedByDefault: spec.bulkyFields,
       })),
@@ -368,10 +430,13 @@ export async function queryTable(opts: {
 
   const take = Math.min(Math.max(opts.take ?? 50, 1), 200);
   const skip = Math.max(opts.skip ?? 0, 0);
-  const omit =
-    !opts.includeBulkyJson && spec.bulkyFields.length > 0
-      ? Object.fromEntries(spec.bulkyFields.map((field) => [field, true]))
-      : undefined;
+  const secret = new Set(spec.secretFields ?? []);
+  // Left out of the rows is not enough: a filter or a sort on the field would still tell what it holds.
+  if (secret.size > 0 && ((opts.orderBy !== undefined && secret.has(opts.orderBy)) || namesField(opts.where, secret))) {
+    throw new Error(`${[...secret].join(", ")} of ${spec.table} cannot be read, filtered or sorted on.`);
+  }
+  const omitted = [...(opts.includeBulkyJson ? [] : spec.bulkyFields), ...secret];
+  const omit = omitted.length > 0 ? Object.fromEntries(omitted.map((field) => [field, true])) : undefined;
   // order alone flips the table's default sort ("the earliest messages": order asc, no orderBy).
   const orderBy = opts.orderBy
     ? { [opts.orderBy]: opts.order ?? "desc" }
@@ -658,6 +723,41 @@ export async function listConversations(opts: { limit?: number } = {}) {
   });
 }
 
+type UnderstoodMedia = { kind: string; status: string; text: string | null };
+
+let mediaReadFailed = false;
+
+/**
+ * What the bot understood from these messages' photos and voice notes (message_media), by message
+ * id, in attachment order. A chat must stay readable where that table cannot be read (a database
+ * the migration has not reached, an MCP whose Prisma client predates it), so any failure yields no
+ * media, said once per process.
+ */
+async function mediaByMessage(messageIds: readonly string[]): Promise<Map<string, UnderstoodMedia[]>> {
+  const byMessage = new Map<string, UnderstoodMedia[]>();
+  if (messageIds.length === 0) return byMessage;
+  try {
+    const rows = await prisma.messageMedia.findMany({
+      // position -1 marks "this message was looked at"; it is not an attachment (src/lib/bot/media.ts).
+      where: { messageId: { in: [...messageIds] }, position: { gte: 0 } },
+      select: { messageId: true, kind: true, status: true, text: true },
+      orderBy: [{ messageId: "asc" }, { position: "asc" }],
+    });
+    for (const { messageId, ...media } of rows) {
+      const list = byMessage.get(messageId);
+      if (list) list.push(media);
+      else byMessage.set(messageId, [media]);
+    }
+    return byMessage;
+  } catch (err) {
+    if (!mediaReadFailed) {
+      mediaReadFailed = true;
+      console.error("[mcp] message_media could not be read; conversations are shown without it:", err instanceof Error ? err.message : err);
+    }
+    return new Map();
+  }
+}
+
 export async function getConversation(conversationId: string, opts: { limit?: number; before?: string } = {}) {
   const conversation = await prisma.conversation.findUnique({
     where: { conversationId },
@@ -696,15 +796,22 @@ export async function getConversation(conversationId: string, opts: { limit?: nu
   const take = Math.min(Math.max(opts.limit ?? 150, 1), 500);
   const before = opts.before ? new Date(opts.before) : null;
   if (before && Number.isNaN(before.getTime())) throw new Error(`before must be an ISO date-time, got "${opts.before}".`);
-  const [totalMessages, newest] = await Promise.all([
+  const [totalMessages, stored] = await Promise.all([
     prisma.message.count({ where: { conversationId } }),
     prisma.message.findMany({
       where: { conversationId, ...(before ? { createdTime: { lt: before } } : {}) },
-      select: { senderType: true, senderName: true, messageText: true, createdTime: true },
+      select: { messageId: true, senderType: true, senderName: true, messageText: true, createdTime: true },
       orderBy: { createdTime: "desc" },
       take,
     }),
   ]);
+  const understood = await mediaByMessage(stored.map((message) => message.messageId));
+  // The id is only the key to the media and stays out of the reply: a long Meta id on every
+  // message would crowd real messages out of the token budget below.
+  const newest = stored.map(({ messageId, ...message }) => {
+    const media = understood.get(messageId);
+    return media ? { ...message, media } : message;
+  });
   const messages: typeof newest = [];
   let tokens = 0;
   for (const message of newest) {

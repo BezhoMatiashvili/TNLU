@@ -4,6 +4,7 @@ import { buildFxBook } from "@/lib/fx/core";
 import type { DashShipment } from "@/lib/westore/feed";
 import type { AdDayRow } from "./ads";
 import {
+  LESSON_WARNING_AFTER_MS,
   MAX_REFS,
   buildAttention,
   fxHealth,
@@ -14,7 +15,7 @@ import {
 } from "./attention";
 import type { DashProduct } from "./catalog";
 import { makeIsTest } from "./filters";
-import { formatGel } from "./format";
+import { formatAgeShort, formatGel } from "./format";
 import { HOME_LABELS, attentionLabel } from "./labels";
 import { toDashOrder, type DashOrder, type OrderRow } from "./orders";
 
@@ -126,6 +127,7 @@ function input(over: Partial<AttentionInput> = {}): AttentionInput {
     unreadChats: 4,
     bot: { failures24h: 2, blocked24h: 3, blockedDailyAvgPrior7d: 2 },
     chatIssues: { count: 2, awaitingReply: 1 },
+    botLessons: { count: 3, oldestAt: new Date(NOW.getTime() - 5 * HOUR) },
     ...over,
   };
 }
@@ -148,6 +150,7 @@ test("critical first, then warnings, then info (muted last); kinds in dictionary
       ["unit_cost_missing", "warning", 2],
       ["fx_missing", "warning", 3],
       ["bot_failures", "warning", 2],
+      ["bot_lessons", "info", 3],
       ["unknown_status", "info", 1],
       ["unread_chats", "info", 4],
       ["bot_blocked", "info", 3],
@@ -185,15 +188,17 @@ test("rising Meta blocks stop being muted; skipped checks don't invent items", (
   const rising = buildAttention(input({ bot: { failures24h: 0, blocked24h: 9, blockedDailyAvgPrior7d: 2 } }));
   assert.equal(rising.find((i) => i.kind === "bot_blocked")?.muted, false);
   assert.equal(rising.some((i) => i.kind === "bot_failures"), false);
-  const skipped = buildAttention(input({ costs: null, fx: null, unreadChats: null, bot: null, chatIssues: null }));
-  for (const kind of ["unit_cost_missing", "fx_missing", "unread_chats", "bot_blocked", "bot_failures", "chat_issues"]) {
+  const skipped = buildAttention(input({ costs: null, fx: null, unreadChats: null, bot: null, chatIssues: null, botLessons: null }));
+  for (const kind of ["unit_cost_missing", "fx_missing", "unread_chats", "bot_blocked", "bot_failures", "chat_issues", "bot_lessons"]) {
     assert.equal(skipped.some((i) => i.kind === kind), false, kind);
   }
 });
 
 test("problem chats: a warning on the chip while a customer waits for us, info once all are answered", () => {
   const only = (chatIssues: AttentionInput["chatIssues"]) =>
-    buildAttention(input({ orders: [], feed: { available: true, shipments: [] }, products: [], fx: null, unreadChats: null, bot: null, chatIssues }));
+    buildAttention(
+      input({ orders: [], feed: { available: true, shipments: [] }, products: [], fx: null, unreadChats: null, bot: null, botLessons: null, chatIssues }),
+    );
 
   const waiting = only({ count: 3, awaitingReply: 1 });
   assert.deepEqual(
@@ -220,7 +225,51 @@ test("problem chats: a warning on the chip while a customer waits for us, info o
   // Among the info rows it sorts first: a customer's complaint before Westore and rate housekeeping.
   const mixed = buildAttention(input({ chatIssues: { count: 1, awaitingReply: 0 } }));
   const infos = mixed.filter((i) => i.severity === "info").map((i) => i.kind);
-  assert.deepEqual(infos, ["chat_issues", "unknown_status", "unread_chats", "bot_blocked"]);
+  assert.deepEqual(infos, ["chat_issues", "bot_lessons", "unknown_status", "unread_chats", "bot_blocked"]);
+});
+
+test("lessons waiting for the owner: info, a warning once the oldest has waited two days, one on the chip", () => {
+  const only = (botLessons: AttentionInput["botLessons"]) =>
+    buildAttention(
+      input({ orders: [], feed: { available: true, shipments: [] }, products: [], fx: null, unreadChats: null, bot: null, chatIssues: null, botLessons }),
+    );
+  const ago = (ms: number) => new Date(NOW.getTime() - ms);
+
+  const fresh = only({ count: 4, oldestAt: ago(47 * HOUR) });
+  assert.deepEqual(
+    fresh.map((i) => [i.kind, i.severity, i.muted, i.count]),
+    [["bot_lessons", "info", false, 4]],
+  );
+  const [item] = fresh;
+  assert.equal(item.href, "/lessons");
+  assert.deepEqual(item.refs, [], "no refs: the row links straight to the page");
+  assert.equal(item.title, HOME_LABELS.todo.kinds.bot_lessons.title);
+  assert.equal(item.hint, HOME_LABELS.todo.kinds.bot_lessons.hint);
+  assert.equal(item.oldestAgeMs, 47 * HOUR);
+  assert.equal(item.oldestText, HOME_LABELS.todo.oldest(formatAgeShort(47 * HOUR)), "how long the oldest card has waited");
+  assert.equal(todoBadgeCount(fresh), 0, "nothing breaks while a card waits: info stays off the chip");
+  assert.deepEqual(JSON.parse(JSON.stringify(fresh)), fresh);
+
+  assert.equal(LESSON_WARNING_AFTER_MS, 48 * HOUR);
+  assert.equal(only({ count: 4, oldestAt: ago(48 * HOUR) })[0].severity, "info", "exactly two days is not yet over");
+  const old = only({ count: 15, oldestAt: ago(48 * HOUR + 60_000) });
+  assert.deepEqual(
+    old.map((i) => [i.kind, i.severity, i.count]),
+    [["bot_lessons", "warning", 15]],
+  );
+  assert.equal(todoBadgeCount(old), 1, "fifteen cards are one sitting on one page, not fifteen things on the chip");
+
+  assert.deepEqual(only({ count: 0, oldestAt: null }), [], "no cards, no row");
+  // A count without a date (the read raced an approval) still shows, as info.
+  assert.deepEqual(
+    only({ count: 1, oldestAt: null }).map((i) => [i.severity, i.oldestText]),
+    [["info", null]],
+  );
+
+  // As a warning it sorts after the bot's failed answers and before Westore housekeeping.
+  const mixed = buildAttention(input({ botLessons: { count: 2, oldestAt: ago(72 * HOUR) } })).map((i) => i.kind);
+  assert.equal(mixed.indexOf("bot_lessons"), mixed.indexOf("bot_failures") + 1);
+  assert.ok(mixed.indexOf("bot_lessons") < mixed.indexOf("unknown_status"));
 });
 
 test("a long list shows ten orders and says how many more", () => {

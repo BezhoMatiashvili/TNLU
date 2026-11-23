@@ -272,6 +272,27 @@ test("bot replies: sent by channel, the rest by status, test chats left out", ()
   assert.deepEqual(tallyBotReplies([], makeIsTestConversation()), { sent: 0, sentByChannel: {} });
 });
 
+test("messages the owner answered first are listed under notSent, and the note says they are not failures", () => {
+  const chats = summarizeChats(
+    {
+      firstMessages: [],
+      customerMessages: [{ conversationId: "t_1", count: 5 }],
+      botAttempts: [
+        { channel: "messenger", status: "sent", conversationId: "t_1", count: 3 },
+        { channel: "messenger", status: "owner_answered", conversationId: "t_1", count: 2 },
+      ],
+      recentMessages: [],
+      conversations: new Map([["t_1", { name: "Nino", platform: "facebook", botEnabled: true }]]),
+    },
+    DAY,
+    makeIsTestConversation(),
+  );
+  assert.deepEqual(chats.botReplies, { sent: 3, sentByChannel: { messenger: 3 }, notSent: { owner_answered: 2 } });
+  // Without the sentence a reader of get_today counts those two as messages the bot dropped.
+  assert.match(chats.note, /notSent\.owner_answered is not a failure/);
+  assert.match(chats.note, /the owner\s+replied to those messages/);
+});
+
 test("the day's chats: new chats by platform, messages, and who is waiting, as of the day's end", () => {
   const isTestConversation = makeIsTestConversation(["t_owner"]);
   const chats = summarizeChats(

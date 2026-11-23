@@ -45,9 +45,21 @@ export type BotTool = {
 export type BotTurnResult = {
   text: string;
   actions: BotAction[];
-  /** Every tool the model actually invoked this turn — the audit trail for "why did it say that". */
-  toolCalls: { name: string; args: Record<string, unknown>; ok: boolean; error?: string }[];
+  /**
+   * Every tool the model actually invoked this turn — the audit trail for "why did it say that".
+   *
+   * `ok` only means the tool did not throw. `resultOk` means the tool itself reported success
+   * (`ok: true` in its result): record_order answers `ok: false` without throwing when the order
+   * is already with the courier, and cancel_order answers `{ error }` when there is nothing to
+   * cancel. Anything that asks "did this turn change an order?" must read `resultOk`.
+   */
+  toolCalls: { name: string; args: Record<string, unknown>; ok: boolean; resultOk: boolean; error?: string }[];
 };
+
+/** The tool's own verdict: its result is an object that says `ok: true`. */
+function reportsOk(payload: unknown): boolean {
+  return typeof payload === "object" && payload !== null && (payload as { ok?: unknown }).ok === true;
+}
 
 type ProviderToolCall = {
   id: string;
@@ -88,8 +100,9 @@ const MAX_TOOL_ROUNDS = 4;
  * Messenger conversation's reply lease. 90s is comfortably above a real turn (10-30s
  * including tool rounds) and comfortably below the 120s lease in replyQueue.ts, which is
  * the relationship that keeps a lease from expiring under a turn that is still running.
+ * Exported so a caller that has already spent part of that lease can pass a shorter deadline.
  */
-const DEFAULT_TURN_DEADLINE_MS = 90_000;
+export const DEFAULT_TURN_DEADLINE_MS = 90_000;
 
 /**
  * Gemini intermittently answers a tool-enabled request with no text AND no tool call —
@@ -548,7 +561,7 @@ export async function runBotTurn({
             console.error(`[bot] tool ${codeCall.name} failed:`, error);
           }
 
-          toolCalls.push({ name: codeCall.name, args: codeCall.args, ok, ...(error ? { error } : {}) });
+          toolCalls.push({ name: codeCall.name, args: codeCall.args, ok, resultOk: ok && reportsOk(payload), ...(error ? { error } : {}) });
           messages.push({
             role: "tool",
             tool_call_id: syntheticId,
@@ -704,7 +717,7 @@ export async function runBotTurn({
         }
       }
 
-      toolCalls.push({ name, args, ok, ...(error ? { error } : {}) });
+      toolCalls.push({ name, args, ok, resultOk: ok && reportsOk(payload), ...(error ? { error } : {}) });
       messages.push({
         role: "tool",
         tool_call_id: call.id,

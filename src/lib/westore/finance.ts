@@ -64,8 +64,15 @@ export function monthFigures(stats: WestoreStats): MonthFigures {
   };
 }
 
+/**
+ * The full sync is hourly too, and its finance step lands a few seconds later or earlier into each
+ * run: without the slack, a run 59:50 after the last capture would skip it and finance would be
+ * read every other hour.
+ */
+const FINANCE_SLACK_MS = 5 * 60_000;
+
 export function isFinanceDue(lastCapturedAt: Date | null, now: Date): boolean {
-  return !lastCapturedAt || now.getTime() - lastCapturedAt.getTime() >= FINANCE_EVERY_MS;
+  return !lastCapturedAt || now.getTime() - lastCapturedAt.getTime() >= FINANCE_EVERY_MS - FINANCE_SLACK_MS;
 }
 
 const MONTH_KEY = /^\d{4}-(0[1-9]|1[0-2])$/;

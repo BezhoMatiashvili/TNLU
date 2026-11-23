@@ -283,8 +283,9 @@ type ChatInputs = {
 
 const CHATS_NOTE =
   "newChats: the customer's first message ever was that day. botReplies counts customer messages the bot answered " +
-  "(a burst answered in one reply counts each message). waitingForUs: the customer wrote last, 15 min to 24 h before " +
-  "asOf, and nobody answered yet (Meta lets the Page reply for 24 h).";
+  "(a burst answered in one reply counts each message). botReplies.notSent.owner_answered is not a failure: the owner " +
+  "replied to those messages in the chat first, so the bot stayed quiet on purpose. waitingForUs: the customer wrote " +
+  "last, 15 min to 24 h before asOf, and nobody answered yet (Meta lets the Page reply for 24 h).";
 
 /** The day's chat figures. Pure. */
 export function summarizeChats(input: ChatInputs, window: DayWindow, isTestConversation: IsTestConversation) {

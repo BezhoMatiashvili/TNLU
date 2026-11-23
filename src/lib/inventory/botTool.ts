@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import type { BotAction, BotTool } from "@/lib/bot/llm";
 import { requireEnv } from "@/lib/meta/client";
-import type { ProductWithImages } from "@/lib/inventory/images";
+import { MAX_IMAGES_PER_PRODUCT, type ProductWithImages } from "@/lib/inventory/images";
 
 /**
  * The bot's photo-sending tool.
@@ -89,6 +89,8 @@ export function buildProductImagesTool(
       "and when you first recommend one specific product. Only products marked 'photos: yes' in the " +
       "catalog can be sent. The photos are attached automatically right after your reply — mention " +
       "them in one short sentence and NEVER paste links or describe a URL. Max 3 products per reply. " +
+      "When the customer asks for photos of a product or asks to see it, set allPhotos so they get " +
+      "every photo of it; a photo you attach on your own with a first recommendation is just one. " +
       (alreadySent.length > 0
         ? `Photos of these skus were already sent earlier in this conversation and will be skipped unless allPhotos is set: ${alreadySent.join(", ")}. `
         : "") +
@@ -106,8 +108,8 @@ export function buildProductImagesTool(
         allPhotos: {
           type: "boolean",
           description:
-            "Only when the customer explicitly asks for more angles/photos of ONE product: sends up to 3 " +
-            "photos of that single product, including ones already sent.",
+            "Set when the customer asks for photos of ONE product or asks to see it: sends ALL photos of " +
+            "that single product, including ones already sent.",
         },
       },
       required: ["skus"],
@@ -163,8 +165,9 @@ export function buildProductImagesTool(
 
 /**
  * Turns every send_product_images action of a turn into a concrete, capped list of
- * images: the primary photo per product, or up to MAX_IMAGES_PER_REPLY photos of one
- * product when allPhotos was requested. Pure, so it is easy to test.
+ * images: the primary photo per product, or every photo of one product when allPhotos was
+ * requested — the owner wants a customer who asks for photos to see all of them (30 Oct).
+ * Pure, so it is easy to test.
  */
 export function planImageSends(
   actions: BotAction[],
@@ -179,18 +182,19 @@ export function planImageSends(
     if (!isSendProductImagesAction(action)) continue;
     const ids = action.productIds.filter((id): id is string => typeof id === "string");
     const allPhotos = action.allPhotos === true && ids.length === 1;
+    const cap = allPhotos ? MAX_IMAGES_PER_PRODUCT : MAX_IMAGES_PER_REPLY;
 
     for (const productId of ids) {
-      if (planned.length >= MAX_IMAGES_PER_REPLY) return planned;
+      if (planned.length >= cap) return planned;
       if (seenProducts.has(productId)) continue;
       const product = byId.get(productId);
       if (!product || product.images.length === 0) continue;
       if (!allPhotos && alreadySentSkus.has(product.sku.toLowerCase())) continue;
       seenProducts.add(productId);
 
-      const images = allPhotos ? product.images.slice(0, MAX_IMAGES_PER_REPLY) : product.images.slice(0, 1);
+      const images = allPhotos ? product.images : product.images.slice(0, 1);
       for (const image of images) {
-        if (planned.length >= MAX_IMAGES_PER_REPLY) return planned;
+        if (planned.length >= cap) return planned;
         planned.push({
           productId: product.id,
           sku: product.sku,
@@ -258,6 +262,23 @@ export function hasPhotoIntent(text: string): boolean {
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 
 /**
+ * The longest the photo-intent helper may take. It runs between the model and the send, inside the
+ * turn's lease (120 s from the claim, the model's own deadline already cut to 90 s), and its request had
+ * no deadline: a provider that accepted the connection and never answered held the turn until the runtime
+ * gave up five minutes later. The lease had expired under it by then, the customer's next message started a
+ * second turn, and the first one finally sent its reply on top of the second's. Eight seconds keeps the
+ * worst case (model 90 s, this, the pre-send thread read 2.75 s, the send) near 102 s of the 120. The catch
+ * below already logs and returns no photos, which leaves the customer where they were without the
+ * photo. BOT_PHOTO_INTENT_TIMEOUT_MS changes it without a deploy (the unit test shortens it).
+ */
+export const PHOTO_INTENT_TIMEOUT_MS = 8_000;
+
+function photoIntentTimeoutMs(): number {
+  const value = Number(process.env.BOT_PHOTO_INTENT_TIMEOUT_MS);
+  return Number.isFinite(value) && value > 0 ? value : PHOTO_INTENT_TIMEOUT_MS;
+}
+
+/**
  * Safety net for the case the model promises a photo in words but never called the tool:
  * one small JSON-mode call decides which catalog photos (if any) match what was said.
  * Runs only when the customer message or the reply mentions photos and the turn produced
@@ -278,6 +299,7 @@ export async function inferPhotoSkus(args: {
     const response = await fetch(OPENROUTER_URL, {
       method: "POST",
       headers: { Authorization: `Bearer ${requireEnv("OPENROUTER_API_KEY")}`, "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(photoIntentTimeoutMs()),
       body: JSON.stringify({
         model: process.env.OPENROUTER_MODEL || "google/gemini-2.5-flash-lite",
         temperature: 0,

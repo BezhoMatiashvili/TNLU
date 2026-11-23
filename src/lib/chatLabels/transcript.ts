@@ -1,4 +1,6 @@
 import { scrubForModel } from "@/lib/competitors/customerVoice";
+import { META_NOTICES } from "@/lib/meta/pageNotices";
+import { renderMessage, type MediaView } from "@/lib/bot/mediaCore";
 
 /**
  * The Jev state of one chat, the text CHAT_QUESTIONS (taxonomy.ts) are answered about: the
@@ -16,7 +18,10 @@ import { scrubForModel } from "@/lib/competitors/customerVoice";
  *     "[attachment]" only when the row shows one: the webhook stores the Messenger event (with
  *     its attachments) and, for a message without text, a Georgian placeholder text. The
  *     conversations sync asks Graph for from,message,created_time only, so its rows carry no
- *     attachment at all and an empty one is skipped;
+ *     attachment at all and an empty one is skipped. Where the bot has looked at the message's
+ *     photos and voice notes (lib/bot/media.ts, passed in as `media`) that is what counts instead:
+ *     a transcribed voice note is words the sender said, and a photo is "[photo]" whatever the row
+ *     itself shows;
  *   - Meta's own lines in the thread ("X replied to an ad.", the instant greeting, "X assigned
  *     this conversation to Y."): a short note without the customer's name, or nothing;
  *   - the middle of a very long chat. Its ending decides the outcome (did they order, was the
@@ -28,8 +33,14 @@ import { scrubForModel } from "@/lib/competitors/customerVoice";
 export type Speaker = "customer" | "bot" | "owner";
 export type TranscriptLine = { who: Speaker | "note"; text: string };
 
-/** The Message columns the transcript reads. senderType: customer | page_bot | page_human. */
-export type TranscriptMessage = { senderType: string; messageText: string | null; rawJson: unknown };
+/** What the transcript reads of a message's photo or voice note (a message_media row). */
+export type TranscriptMedia = Pick<MediaView, "kind" | "status" | "position" | "reason" | "text" | "details">;
+
+/**
+ * The Message columns the transcript reads. senderType: customer | page_bot | page_human. `media` is
+ * what the bot understood of the message's photos and voice notes, when it was asked for (facts.ts).
+ */
+export type TranscriptMessage = { senderType: string; messageText: string | null; rawJson: unknown; media?: readonly TranscriptMedia[] };
 
 /** An order saved from the chat (test orders already left out), with what it contained. */
 export type ChatOrder = { orderNumber: number; status: string; totalGel: number; items: string[] };
@@ -129,22 +140,47 @@ const PHOTO_PLACEHOLDER = /^\[მომხმარებელმა გამ�
  * (null) when it is inbox bookkeeping. The greeting matters: without the note, Jev reads an
  * automatic "how can we help you?" as the shop having answered.
  */
-const NOTICES: readonly { re: RegExp; note: string | null }[] = [
-  { re: /^[^\n]{1,120} replied to an ad\.?$/, note: "[the customer replied to an ad]" },
-  { re: /^[^\n]{1,120} (?:replied to a post|ответил\(-а\) на публикацию|უპასუხა პოსტს)\.?$/, note: "[the customer replied to a post]" },
-  { re: /^You are responding to a user comment to a post on your Page\b/, note: "[the chat started from a comment on a post]" },
-  { re: /^Hi\b[^\n!]{0,120}! Please let us know how we can help you[.!]?$/, note: "[automatic greeting]" },
-  { re: /^You missed a call from [^\n]{1,120}$/, note: "[missed call]" },
-  { re: /^This call was made outside of your set call hours\b/, note: "[missed call]" },
-  { re: /^You can call [^\n]{1,120} within the next 7 days\.?$/, note: null },
-  { re: /^[^\n]{1,120} assigned this conversation to [^\n]{1,120}$/, note: null },
-  { re: /^Auto-label added: /, note: null },
-];
+// The list itself lives in lib/meta/pageNotices.ts, shared with the bot's reply path.
+const NOTICES = META_NOTICES;
+
+const EPOCH = new Date(0);
+const PHOTOS_ONLY = /^\[photo\](?:\n\[photo\])*$/;
+
+/**
+ * A message whose photos and voice notes were looked at, as the transcript shows it: typed words and
+ * what a voice note said are text — the sender said them — each transcript marked as machine-written,
+ * and anything else the message carried is a bare tag. The reply path's own renderer does the work
+ * (mode "label": a photo's description and the text read off it are left out, because a screenshot
+ * that says "ვიყიდი" is not the customer saying it), so the notes are written once. Null when the
+ * media says nothing, and the row is then read as it always was.
+ */
+function viewMedia(message: TranscriptMessage, who: Speaker): MessageView | null {
+  if (!message.media || message.media.length === 0) return null;
+  const shown = renderMessage(
+    { senderType: message.senderType, messageText: message.messageText, createdTime: EPOCH },
+    message.media.map((item): MediaView => ({
+      ...item,
+      id: "",
+      messageId: "",
+      senderType: message.senderType,
+      attempts: 0,
+      startedAt: null,
+      createdAt: EPOCH,
+    })),
+    "label",
+  );
+  if (shown.text === "") return null;
+  if (shown.typed !== "" || shown.voice.length > 0) return { kind: "text", who, text: shown.text };
+  return { kind: "attachment", who, text: PHOTOS_ONLY.test(shown.text) ? "[photo]" : "[attachment]" };
+}
 
 /** One stored message as the transcript and the facts see it; null = not shown (empty, or bookkeeping). */
 export function viewMessage(message: TranscriptMessage): MessageView | null {
   const who = Object.prototype.hasOwnProperty.call(SPEAKERS, message.senderType) ? SPEAKERS[message.senderType] : undefined;
   if (!who) return null;
+  // First: the webhook's copy of a voice note says "an attachment", and that must not be all it says.
+  const heard = viewMedia(message, who);
+  if (heard) return heard;
   const tag = attachmentTag(message.rawJson);
   if (tag) return { kind: "attachment", who, text: tag };
   const text = (message.messageText ?? "").trim();
@@ -268,6 +304,46 @@ const costOfLines = (lines: readonly TranscriptLine[]) => lines.reduce((sum, lin
 const leftOut = (n: number): TranscriptLine => ({ who: "note", text: `[${n} earlier message${n === 1 ? "" : "s"} left out]` });
 const clipText = (text: string) => (text.length > MAX_MESSAGE_CHARS ? `${text.slice(0, MAX_MESSAGE_CHARS)}…` : text);
 
+/** How far back from the cut boundForMasking looks for a place no word and no number crosses. */
+const CUT_REACH = 64;
+
+/**
+ * `text` cut to at most `max` characters BEFORE it goes into a mask, and whether anything was cut. The masks
+ * (scrubForModel's e-mail and phone patterns, the learner's e-mail and link patterns) are quadratic on a long run
+ * without a gap: one 20,000-character message of "aaaa…" held the process for 0.6 to 2.2 s, in the process that also
+ * answers the webhook and the customers, and clipping AFTER the masking (as this file did) is too late
+ * (R2-LEARN-4). Bounded first, the cost is a few milliseconds a message whatever a customer sends.
+ *
+ * The cut falls where it cannot split a secret: a phone number, an IBAN or an e-mail cut in half is no longer
+ * recognised as one, and its first half would reach the model. So it never ends in half an emoji, steps back to the
+ * start of the word it fell in, and past the digit groups a number is made of ("599 12 34 56" cut after "599 12").
+ * Together the steps reach back at most CUT_REACH characters: an unbroken wall of text keeps its cut.
+ */
+export function boundForMasking(text: string, max: number): { text: string; cut: boolean } {
+  if (text.length <= max) return { text, cut: false };
+  let end = max;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  const floor = end - CUT_REACH;
+  const blank = (at: number) => /\s/.test(text.charAt(at));
+  if (!blank(end)) {
+    let start = end;
+    while (start > floor && !blank(start - 1)) start -= 1;
+    if (start > floor) end = start;
+  }
+  let numbers = end;
+  while (numbers > floor && /[\s\d()+\-.,]/.test(text.charAt(numbers - 1))) numbers -= 1;
+  if (numbers > floor) end = numbers;
+  return { text: text.slice(0, end), cut: true };
+}
+
+/** One message's text for the model: bounded, then phones and e-mails, then the customer's name, then the length limit. */
+function maskedLine(text: string, mask: (text: string) => string): string {
+  const bounded = boundForMasking(text, MAX_MESSAGE_CHARS);
+  const line = clipText(mask(scrubForModel(bounded.text) ?? ""));
+  return bounded.cut && !line.endsWith("…") ? `${line}…` : line;
+}
+
 /**
  * Lines that fit `budget` tokens: all of them when they fit; otherwise the first customer message
  * (with the note just before it, e.g. "[the customer replied to an ad]"), a "[N earlier messages
@@ -353,7 +429,7 @@ export function buildChatState(
     const view = viewMessage(message);
     if (!view) continue;
     // Phones and e-mails first: a name inside an e-mail address goes with the address.
-    const text = view.kind === "text" ? clipText(mask(scrubForModel(view.text) ?? "")) : view.text;
+    const text = view.kind === "text" ? maskedLine(view.text, mask) : view.text;
     lines.push({ who: view.who, text, customerText: isCustomerText(view) });
   }
   const orders = [...context.orders]

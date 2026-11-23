@@ -7,12 +7,40 @@ import { cn } from "@/lib/utils";
 import { ConversationBotToggle } from "@/components/conversation-bot-toggle";
 import { ScrollToButton } from "@/components/scroll-to-button";
 import { detailBadges, formatTbilisiDay } from "@/lib/dashboard/chatLabels";
+import { senderLabel, threadPageKinds } from "@/lib/dashboard/threadSenders";
 
-const SENDER_LABEL: Record<string, string> = {
-  customer: "Customer",
-  page_human: "You",
-  page_bot: "Bot",
-};
+/** What the bot made of one photo or voice note, as the thread shows it (a message_media row). */
+type MediaNote = { position: number; kind: string; status: string; reason: string | null; text: string | null };
+
+const MEDIA_LABEL: Record<string, string> = { image: "Photo", audio: "Voice message", video: "Video", file: "File" };
+const STATUS_LABEL: Record<string, string> = { pending: "being understood", done: "understood", failed: "not understood", skipped: "not looked at" };
+
+/**
+ * Under a message's bubble: what the bot heard or saw, so the owner can read what it answered. The
+ * transcript or description is what a model wrote (the bot's own words about the file, not the
+ * sender's), which is why it sits apart from the bubble and says so. Read in one query for the whole
+ * thread; a database without the table yet shows the thread as it was.
+ */
+async function loadMediaNotes(conversationId: string): Promise<Map<string, MediaNote[]>> {
+  const byMessage = new Map<string, MediaNote[]>();
+  try {
+    const rows = await prisma.messageMedia.findMany({
+      where: { conversationId, kind: { in: Object.keys(MEDIA_LABEL) } },
+      orderBy: [{ createdAt: "asc" }, { position: "asc" }],
+      select: { messageId: true, position: true, kind: true, status: true, reason: true, text: true },
+    });
+    for (const { messageId, ...note } of rows) {
+      // The bot's own photos are echoed back as rows too; they are not something it understood.
+      if (note.reason === "own_send") continue;
+      const list = byMessage.get(messageId);
+      if (list) list.push(note);
+      else byMessage.set(messageId, [note]);
+    }
+  } catch {
+    byMessage.clear();
+  }
+  return byMessage;
+}
 
 export default async function ConversationDetailPage(props: PageProps<"/conversations/[conversationId]">) {
   const { conversationId } = await props.params;
@@ -27,6 +55,8 @@ export default async function ConversationDetailPage(props: PageProps<"/conversa
     where: { conversationId },
     orderBy: { createdTime: "asc" },
   });
+  // Both read-only and neither can fail the page: a thread whose media or senders cannot be read is shown as it always was.
+  const [mediaNotes, pageKinds] = await Promise.all([loadMediaNotes(conversationId), threadPageKinds(conversation, messages)]);
 
   const { label } = conversation;
   const unread = conversation.unreadCount > 0;
@@ -85,6 +115,7 @@ export default async function ConversationDetailPage(props: PageProps<"/conversa
             <ul className="flex flex-col gap-3">
               {messages.map((m) => {
                 const fromCustomer = m.senderType === "customer";
+                const notes = mediaNotes.get(m.messageId) ?? [];
                 return (
                   <li
                     key={m.id}
@@ -101,8 +132,21 @@ export default async function ConversationDetailPage(props: PageProps<"/conversa
                     >
                       {m.messageText ?? <span className="italic text-foreground-muted">(no text content)</span>}
                     </div>
+                    {notes.length > 0 && (
+                      <ul className="flex max-w-[85%] flex-col gap-1 text-xs text-foreground-muted sm:max-w-lg">
+                        {notes.map((note) => (
+                          <li key={note.position} className="whitespace-pre-wrap wrap-anywhere">
+                            <span className="font-medium">{MEDIA_LABEL[note.kind] ?? note.kind}</span>
+                            {" · "}
+                            {STATUS_LABEL[note.status] ?? note.status}
+                            {note.reason ? ` (${note.reason.replace(/_/g, " ")})` : ""}
+                            {note.text ? <span className="block italic">“{note.text}”</span> : null}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                     <span className="text-xs text-foreground-muted">
-                      {SENDER_LABEL[m.senderType] ?? m.senderType} · {m.createdTime.toLocaleString()}
+                      {senderLabel(m.senderType, pageKinds.get(m.messageId))} · {m.createdTime.toLocaleString()}
                     </span>
                   </li>
                 );
